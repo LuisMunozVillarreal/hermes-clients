@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Resumen de llamadas</string>
+    <string name="privacy_explanation">Tu privacidad primero. Esta app lee el historial de llamadas de tu dispositivo y calcula un resumen local por contacto. Nada sale de tu móvil: no hay conexión a internet, no se suben datos, no hay telemetría ni publicidad. El resumen se calcula y se muestra únicamente en este dispositivo.</string>
+    <string name="cached_name_note">Nota: en este MVP solo se usa el nombre que el sistema guarda con cada llamada (CACHED_NAME). Algunas llamadas pueden aparecer sin nombre si el sistema no lo conservó. Todavía no se consulta tu agenda de contactos.</string>
+    <string name="btn_permission">Permitir acceso</string>
+    <string name="btn_refresh">Actualizar</string>
+    <string name="permission_granted">Permiso concedido</string>
+    <string name="status_denied">Permiso denegado. Sin tu permiso no se puede leer el historial de llamadas. Concédelo desde Ajustes → Aplicaciones → Resumen de llamadas → Permisos, o pulsa de nuevo «Permitir acceso».</string>
+    <string name="summary_hint">Pulsa «Actualizar» para generar el resumen.</string>
+    <string name="loading">Leyendo historial…</string>
+</resources>

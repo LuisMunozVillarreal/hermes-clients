@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+coverage.xml
+.venv/
+.env
+
+# Local runtime state
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+**/output/
+build/
+.DS_Store
+
+# Android (apps/call-log-companion)
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+app/build/
