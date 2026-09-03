@@ -1,17 +1,16 @@
 package com.lm3labs.calllogcompanion.domain
 
+import android.provider.CallLog
+
 /**
- * Traduce los códigos de tipo de CallLog.Calls.TYPE a [CallDirection].
- *
- * Los valores siguen el contrato de `android.provider.CallLog.Calls`:
- * 1 = entrante, 2 = saliente, 3 = perdida; el resto (buzón, rechazada,
- * bloqueada, respondida externamente) se trata como OTRAS.
+ * Maps `CallLog.Calls.TYPE` integer values to [CallDirection].
+ * Android CallLog types: 1 = incoming, 2 = outgoing, 3 = missed; all others map to OTHER.
  */
 object CallDirectionMapper {
 
-    const val TYPE_INCOMING = 1
-    const val TYPE_OUTGOING = 2
-    const val TYPE_MISSED = 3
+    const val TYPE_INCOMING = CallLog.Calls.INCOMING_TYPE
+    const val TYPE_OUTGOING = CallLog.Calls.OUTGOING_TYPE
+    const val TYPE_MISSED = CallLog.Calls.MISSED_TYPE
 
     fun fromCallLogType(type: Int): CallDirection = when (type) {
         TYPE_INCOMING -> CallDirection.INCOMING

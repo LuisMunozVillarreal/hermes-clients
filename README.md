@@ -1,7 +1,7 @@
 # Hermes Bridge
 
-- `apps/call-log-companion` — private Android app (Kotlin) that summarizes the
-  system call log locally by contact; no network, no upload, no telemetry
-  (see its README for install/limitations).
+- `apps/call-log-companion` — Android + receiver stack for minimized private
+  call summaries with explicit WireGuard tunnel control and authenticated HTTPS
+  upload.
 
 [Build and setup](apps/call-log-companion/README.md)

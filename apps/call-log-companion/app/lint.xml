@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Adaptive icons require this qualifier even though minSdk is newer; moving it breaks AAPT lookup. -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="src/main/res/mipmap-anydpi-v26" />
+    </issue>
+    <!-- 1.19 requires compileSdk 37 and AGP 9.1; this project is verified on SDK 36 / AGP 8.9.1. -->
+    <issue id="GradleDependency">
+        <ignore regexp="androidx.core:core-ktx:1.18.0" />
+    </issue>
+</lint>

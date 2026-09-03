@@ -1,4 +1,4 @@
-.PHONY: test build lint install
+.PHONY: test build lint install receiver-sync receiver-test receiver-run
 
 # Defaults for the development environment; override with `make JAVA_HOME=...`.
 JAVA_HOME ?= $(HOME)/.local/jdks/jdk-17.0.20.1+1
@@ -19,3 +19,12 @@ lint:
 
 install: build
 	adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+receiver-sync:
+	cd receiver && uv sync --extra dev
+
+receiver-test:
+	cd receiver && uv run pytest -q
+
+receiver-run:
+	cd receiver && uv run call-log-receiver

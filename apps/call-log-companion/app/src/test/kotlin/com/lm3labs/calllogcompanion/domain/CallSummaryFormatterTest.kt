@@ -16,16 +16,16 @@ class CallSummaryFormatterTest {
     }
 
     @Test
-    fun `labels directions in Spanish`() {
-        assertEquals("entrante", CallSummaryFormatter.directionLabel(CallDirection.INCOMING))
-        assertEquals("saliente", CallSummaryFormatter.directionLabel(CallDirection.OUTGOING))
-        assertEquals("perdida", CallSummaryFormatter.directionLabel(CallDirection.MISSED))
-        assertEquals("otra", CallSummaryFormatter.directionLabel(CallDirection.OTHER))
+    fun `labels directions in English`() {
+        assertEquals("incoming", CallSummaryFormatter.directionLabel(CallDirection.INCOMING))
+        assertEquals("outgoing", CallSummaryFormatter.directionLabel(CallDirection.OUTGOING))
+        assertEquals("missed", CallSummaryFormatter.directionLabel(CallDirection.MISSED))
+        assertEquals("other", CallSummaryFormatter.directionLabel(CallDirection.OTHER))
     }
 
     @Test
     fun `formats an empty summary list with a placeholder`() {
-        assertEquals("Sin llamadas con contacto.", CallSummaryFormatter.formatList(emptyList()))
+        assertEquals("No named calls.", CallSummaryFormatter.formatList(emptyList()))
     }
 
     @Test
@@ -37,12 +37,12 @@ class CallSummaryFormatterTest {
                 lastDirection = CallDirection.OUTGOING,
                 callCount = 3,
                 totalDurationSeconds = 90L,
-            )
+            ),
         )
         val text = CallSummaryFormatter.formatList(summaries)
         assertTrue(text.contains("Alice"))
         assertTrue(text.contains("3"))
-        assertTrue(text.contains("saliente"))
+        assertTrue(text.contains("outgoing"))
         assertTrue(text.contains("1 min 30 s"))
     }
 }

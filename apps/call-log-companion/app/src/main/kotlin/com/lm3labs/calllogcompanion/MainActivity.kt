@@ -1,103 +1,211 @@
 package com.lm3labs.calllogcompanion
 
 import android.Manifest
-import android.app.Activity
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.TextView
-import com.lm3labs.calllogcompanion.data.CallLogRepository
-import com.lm3labs.calllogcompanion.domain.CallLogAggregator
-import com.lm3labs.calllogcompanion.domain.CallSummaryFormatter
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.lm3labs.calllogcompanion.ui.MainUiState
+import com.lm3labs.calllogcompanion.ui.MainViewModel
+import kotlinx.coroutines.launch
+import androidx.core.net.toUri
 
-/**
- * Pantalla única del MVP: explica la privacidad, permite pedir el permiso de
- * lectura del historial de llamadas y muestra el resumen local por contacto.
- * Todo el procesado ocurre en el dispositivo; no hay red ni persistencia.
- */
-class MainActivity : Activity() {
+private const val WG_CONTROL_PERMISSION = "com.wireguard.android.permission.CONTROL_TUNNELS"
+private const val STATE_RENDERED_SAVE_REVISION = "rendered_save_revision"
 
-    private val aggregator = CallLogAggregator()
+class MainActivity : ComponentActivity() {
+    private val viewModel: MainViewModel by viewModels()
 
+    private lateinit var editTunnelName: EditText
+    private lateinit var editBaseOrigin: EditText
+    private lateinit var editBearerToken: EditText
     private lateinit var statusText: TextView
-    private lateinit var permissionButton: Button
-    private lateinit var refreshButton: Button
+    private lateinit var scheduleStatusText: TextView
     private lateinit var summaryText: TextView
+    private lateinit var refreshButton: Button
+    private lateinit var callLogPermissionButton: Button
+    private lateinit var wireGuardPermissionButton: Button
+    private lateinit var syncButton: Button
+    private lateinit var cancelSyncButton: Button
+    private lateinit var syncProgress: ProgressBar
+    private lateinit var helpText: TextView
+    private var renderedSaveRevision: Int = 0
+    private var configHydrated = false
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        viewModel.onPermissionStateChanged(result)
+        if (viewModel.hasReadPermission()) {
+            viewModel.refreshSummary()
+        }
+        when {
+            !viewModel.hasReadPermission() -> {
+                val rationale = shouldShowRequestPermissionRationale(Manifest.permission.READ_CALL_LOG)
+                viewModel.showPermissionStatus(
+                    getString(if (rationale) R.string.status_rationale_read else R.string.status_perm_needed),
+                )
+            }
+            !viewModel.hasControlPermission() -> {
+                viewModel.showPermissionStatus(getString(R.string.permission_direct_only))
+            }
+            else -> viewModel.showPermissionStatus("")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_main)
+        configHydrated = savedInstanceState != null
+        renderedSaveRevision = savedInstanceState?.getInt(STATE_RENDERED_SAVE_REVISION) ?: 0
 
+        editTunnelName = findViewById(R.id.edit_tunnel_name)
+        editBaseOrigin = findViewById(R.id.edit_base_origin)
+        editBearerToken = findViewById(R.id.edit_bearer_token)
+        val preserveUserInput = View.OnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) configHydrated = true
+        }
+        editTunnelName.onFocusChangeListener = preserveUserInput
+        editBaseOrigin.onFocusChangeListener = preserveUserInput
+        editBearerToken.onFocusChangeListener = preserveUserInput
         statusText = findViewById(R.id.tv_status)
-        permissionButton = findViewById(R.id.btn_permission)
-        refreshButton = findViewById(R.id.btn_refresh)
+        scheduleStatusText = findViewById(R.id.tv_schedule_status)
         summaryText = findViewById(R.id.tv_summary)
+        syncProgress = findViewById(R.id.progress_sync)
 
-        permissionButton.setOnClickListener { requestCallLogPermission() }
-        refreshButton.setOnClickListener { refreshSummary() }
+        callLogPermissionButton = findViewById(R.id.btn_permission)
+        callLogPermissionButton.setOnClickListener {
+            permissionLauncher.launch(arrayOf(Manifest.permission.READ_CALL_LOG))
+        }
 
-        renderState()
-    }
+        wireGuardPermissionButton = findViewById(R.id.btn_wireguard_permission)
+        wireGuardPermissionButton.setOnClickListener {
+            permissionLauncher.launch(arrayOf(WG_CONTROL_PERMISSION))
+        }
 
-    private fun hasPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+        findViewById<Button>(R.id.btn_save).setOnClickListener {
+            configHydrated = true
+            viewModel.saveConfig(
+                editTunnelName.text.toString(),
+                editBaseOrigin.text.toString(),
+                editBearerToken.text.toString(),
+            )
+        }
 
-    private fun requestCallLogPermission() {
-        requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG), REQUEST_CALL_LOG)
-    }
+        refreshButton = findViewById(R.id.btn_refresh)
+        refreshButton.setOnClickListener {
+            val showing = summaryText.visibility == View.VISIBLE
+            summaryText.visibility = if (showing) View.GONE else View.VISIBLE
+            refreshButton.setText(if (showing) R.string.btn_show_summary else R.string.btn_hide_summary)
+            if (!showing) viewModel.refreshSummary()
+        }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_CALL_LOG) {
-            renderState()
-            if (hasPermission()) {
-                refreshSummary()
+        helpText = findViewById(R.id.tv_help)
+        findViewById<Button>(R.id.btn_help).setOnClickListener {
+            helpText.visibility = if (helpText.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        findViewById<Button>(R.id.btn_test).setOnClickListener {
+            viewModel.testConnection()
+        }
+
+        syncButton = findViewById(R.id.btn_sync)
+        syncButton.setOnClickListener {
+            viewModel.syncNow()
+        }
+        cancelSyncButton = findViewById(R.id.btn_cancel_sync)
+        cancelSyncButton.setOnClickListener {
+            viewModel.cancelSync()
+        }
+
+        findViewById<TextView>(R.id.tv_summary).setOnLongClickListener {
+            if (!viewModel.hasControlPermission() || !viewModel.hasReadPermission()) {
+                openAppSettings()
+                true
+            } else {
+                false
             }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.uiState.collect { state ->
+                    render(state)
+                }
+            }
+        }
+
+        viewModel.refreshStaticState()
+        summaryText.text = getString(R.string.summary_hint)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshStaticState()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_RENDERED_SAVE_REVISION, renderedSaveRevision)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun render(state: MainUiState) {
+        if (state.configLoaded && !configHydrated) {
+            editTunnelName.setText(state.tunnelName)
+            editBaseOrigin.setText(state.baseOrigin)
+            configHydrated = true
+        }
+        statusText.text = state.status.ifBlank {
+            when {
+                state.permissionReadGranted && state.permissionControlGranted ->
+                    getString(R.string.permission_granted)
+                state.permissionReadGranted ->
+                    getString(R.string.permission_direct_only)
+                else -> getString(R.string.status_denied)
+            }
+        }
+        scheduleStatusText.text = state.scheduleStatus
+        syncProgress.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE
+        syncButton.isEnabled = !state.manualSyncActive
+        cancelSyncButton.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE
+        editBearerToken.setHint(
+            if (state.hasStoredConfig) R.string.token_saved_hint else R.string.hint_bearer_token,
+        )
+        callLogPermissionButton.isEnabled = !state.permissionReadGranted
+        callLogPermissionButton.setText(
+            if (state.permissionReadGranted) R.string.call_log_permission_granted else R.string.btn_permission,
+        )
+        wireGuardPermissionButton.isEnabled = !state.permissionControlGranted
+        wireGuardPermissionButton.setText(
+            if (state.permissionControlGranted) R.string.wireguard_permission_granted
+            else R.string.btn_wireguard_permission,
+        )
+        summaryText.text = state.summaryText.ifBlank { getString(R.string.summary_hint) }
+        refreshButton.isEnabled = state.permissionReadGranted && !state.loadingSummary
+        if (state.savedConfigRevision > renderedSaveRevision) {
+            renderedSaveRevision = state.savedConfigRevision
+            editBearerToken.text.clear()
         }
     }
 
-    private fun renderState() {
-        if (hasPermission()) {
-            permissionButton.isEnabled = false
-            permissionButton.text = getString(R.string.permission_granted)
-            refreshButton.isEnabled = true
-            statusText.text = ""
-            if (summaryText.text.isEmpty()) {
-                summaryText.text = getString(R.string.summary_hint)
-            }
-        } else {
-            permissionButton.isEnabled = true
-            permissionButton.text = getString(R.string.btn_permission)
-            refreshButton.isEnabled = false
-            statusText.text = getString(R.string.status_denied)
-            summaryText.text = getString(R.string.summary_hint)
-        }
-    }
-
-    private fun refreshSummary() {
-        if (!hasPermission()) {
-            renderState()
-            return
-        }
-        refreshButton.isEnabled = false
-        summaryText.text = getString(R.string.loading)
-
-        Thread {
-            val calls = CallLogRepository.queryCalls(applicationContext)
-            val summaries = aggregator.aggregate(calls)
-            val text = CallSummaryFormatter.formatList(summaries)
-            runOnUiThread {
-                summaryText.text = text
-                refreshButton.isEnabled = true
-            }
-        }.start()
-    }
-
-    companion object {
-        private const val REQUEST_CALL_LOG = 1001
+    private fun openAppSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                "package:$packageName".toUri(),
+            ),
+        )
     }
 }

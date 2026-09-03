@@ -4,7 +4,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Formatea resúmenes de llamadas para mostrarlos en la UI (sin lógica Android). */
+/** Formats call summaries for display without Android-specific logic. */
 object CallSummaryFormatter {
 
     fun formatDuration(totalSeconds: Long): String {
@@ -18,20 +18,20 @@ object CallSummaryFormatter {
     }
 
     fun directionLabel(direction: CallDirection): String = when (direction) {
-        CallDirection.INCOMING -> "entrante"
-        CallDirection.OUTGOING -> "saliente"
-        CallDirection.MISSED -> "perdida"
-        CallDirection.OTHER -> "otra"
+        CallDirection.INCOMING -> "incoming"
+        CallDirection.OUTGOING -> "outgoing"
+        CallDirection.MISSED -> "missed"
+        CallDirection.OTHER -> "other"
     }
 
     fun formatList(summaries: List<ContactSummary>): String {
-        if (summaries.isEmpty()) return "Sin llamadas con contacto."
+        if (summaries.isEmpty()) return "No named calls."
         val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
         return summaries.joinToString("\n\n") { summary ->
             val whenText = dateFormat.format(Date(summary.lastDateMillis))
             val duration = formatDuration(summary.totalDurationSeconds)
-            "• ${summary.contactName} — ${summary.callCount} llamada(s), $duration\n" +
-                "  Última: $whenText (${directionLabel(summary.lastDirection)})"
+            "• ${summary.contactName} — ${summary.callCount} call(s), $duration\n" +
+                "  Latest: $whenText (${directionLabel(summary.lastDirection)})"
         }
     }
 }

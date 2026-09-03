@@ -1,81 +1,80 @@
 # Call Log Companion
 
-App Android privada que resume localmente el historial de llamadas por contacto.
-Primer MVP funcional (corte vertical): Kotlin + Gradle, TDD en la lógica de dominio,
-adapter real sobre `CallLog.Calls` y una UI mínima en español. **Toda la información
-permanece en el dispositivo.**
+A private system composed of an Android application and an authenticated HTTPS receiver. The app keeps the local MVP summary and can send a minimized snapshot to the receiver through the home network or an existing tunnel in the official WireGuard app.
 
-## Qué hace
+## Data
 
-1. Pide el permiso `READ_CALL_LOG` (solo lectura, con explicación previa).
-2. Lee el historial de llamadas del sistema.
-3. Excluye las llamadas sin contacto y agrupa el resto por contacto (sin distinguir
-   mayúsculas/minúsculas).
-4. Por cada contacto muestra: nombre representativo, fecha y dirección de la última
-   llamada, número total de llamadas y duración total.
-5. Ordena el resumen de más reciente a más antigua.
+The local summary keeps `CallLog.Calls.CACHED_NAME`, the latest call time and direction, call count, and total duration. The remote payload is limited to 500 named contacts and contains only:
 
-## Privacidad
+- `contact`
+- `last_call_at`
+- `last_direction`
+- `call_count`
 
-- **Sin conexión a internet.** El `AndroidManifest.xml` no declara `INTERNET`, por lo que
-  la app no puede enviar nada a la red.
-- **Sin subida, sin telemetría, sin publicidad, sin datos ficticios.** No se inyectan
-  registros de ejemplo: si el sistema no tiene datos, la lista queda vacía.
-- **Cálculo local.** El resumen se computa y se muestra solo en el dispositivo; no se
-  persiste nada fuera del propio `CallLog` del sistema.
-- **Sin copia de seguridad.** `android:allowBackup="false"` impide que los datos de la app
-  se incluyan en copias de seguridad en la nube o transferencias de dispositivo.
-- El permiso se solicita con una explicación de privacidad visible antes y junto a la
-  petición, y se muestra un estado claro cuando se deniega.
+It never uploads phone numbers, durations, unnamed calls, recordings, raw call rows, or the full address book. It does not request `READ_CONTACTS`.
 
-## Instalación por adb
+## Network selection and WireGuard
 
-Requisitos: JDK 17 completo y Android SDK (con `platforms;android-36` y
-`build-tools;35.0.0`). El wrapper usa Gradle 8.11.1, AGP 8.9.1 y Kotlin 2.0.21.
+1. Install and configure the official `com.wireguard.android` application first.
+2. Verify the tunnel manually.
+3. Enable **Allow remote control** in WireGuard settings.
+4. Install Call Log Companion and grant call-log and WireGuard-control permissions. The UI explains each permission separately.
+5. Enter the private HTTPS receiver origin, exact tunnel name, and bearer token.
+
+The app first probes the private receiver over Android's current non-VPN network. If the receiver answers, the app keeps that direct network. If it is unreachable, the app requests `SET_TUNNEL_UP`, waits for the VPN network, and stores the tunnel-name plus `networkHandle` pairing. It never needs location or Wi-Fi-name access and never sends `SET_TUNNEL_DOWN`.
+
+HTTPS sockets and DNS are bound to the selected Android `Network`. DNS names must resolve exclusively to RFC1918 or IPv6 ULA addresses; public or mixed answers are rejected.
+
+## Security and permissions
+
+- `READ_CALL_LOG`: generate the local summary.
+- `CONTROL_TUNNELS`: request the official WireGuard app to activate the configured tunnel when direct receiver access fails.
+- `INTERNET` and `ACCESS_NETWORK_STATE`: authenticated HTTPS and network constraints.
+- `WAKE_LOCK` and `RECEIVE_BOOT_COMPLETED`: reliable periodic WorkManager execution.
+- No `READ_CONTACTS`.
+- The bearer token is encrypted with a non-exportable Android Keystore AES-GCM key and a fresh IV per write.
+- The UI never displays the stored token again; the token field hint explicitly reports when a token is stored and explains that entering another one replaces it.
+- Application backup and device-transfer backup are disabled.
+
+Hourly synchronization uses unique periodic work and is scheduled only with valid configuration and call-log access. Every worker invocation checks the prerequisites again. Manual sync exposes each network, WireGuard, read, and upload stage, reports specific WireGuard failures, and provides a cancel action while work is active.
+
+## HTTPS contract
+
+The origin must be HTTPS without a path, trailing slash, credentials, query, or fragment. Fixed endpoints:
+
+- `GET /v1/health`
+- `POST /v1/call-summaries`
+
+Both require the same revocable bearer token.
+
+## Android development
 
 ```bash
-export JAVA_HOME=/ruta/a/un/jdk17   # p. ej. ~/.local/jdks/jdk-17.0.20.1+1
-export PATH="$JAVA_HOME/bin:$PATH"
-export ANDROID_HOME=/ruta/al/sdk     # p. ej. ~/Android/Sdk
-
-./gradlew test          # tests JVM de la lógica de dominio
-./gradlew lintDebug     # análisis estático
-./gradlew assembleDebug # genera el APK de debug
-
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+cd apps/call-log-companion
+make test
+make lint
+make build
 ```
 
-O con `make` (usa por defecto los paths del entorno de desarrollo; se pueden sobrescribir
-con `JAVA_HOME` / `ANDROID_HOME`):
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Receiver
 
 ```bash
-make build       # assembleDebug
-make test        # ./gradlew test
-make install     # build + adb install
+cd apps/call-log-companion/receiver
+uv sync --extra dev
+uv run pytest -q
 ```
 
-## Limitaciones del MVP
+Start it with runtime-only values that are never committed:
 
-- **Solo llamadas del registro del sistema.** Se lee `CallLog.Calls`; las llamadas que no
-  aparezcan en ese proveedor (por ejemplo, muchas de WhatsApp) no se ven.
-- **Nombre = `CACHED_NAME`.** Se usa el nombre que el sistema guarda junto a cada llamada,
-  no la agenda de contactos. Si el sistema no conservó ese nombre, la llamada se muestra
-  como "sin contacto" y queda excluida del resumen. Leer la agenda requeriría el permiso
-  `READ_CONTACTS`, que se deja deliberadamente fuera de este MVP.
-- **Sin persistencia propia.** La app no guarda historial entre sesiones; cada «Actualizar»
-  vuelve a leer el proveedor.
-
-## Estructura
-
-```
-app/src/main/kotlin/com/lm3labs/calllogcompanion/
-  MainActivity.kt                      # UI: privacidad, permiso, actualizar, resumen
-  data/CallLogRepository.kt            # adapter delgado sobre CallLog.Calls
-  domain/CallLogModel.kt               # Call, CallDirection, ContactSummary, CallLogAggregator
-  domain/CallDirectionMapper.kt        # TYPE de CallLog -> CallDirection (puro)
-  domain/CallSummaryFormatter.kt       # formato de duración/lista (puro, sin Android)
-app/src/test/kotlin/...                # tests JVM (TDD) del dominio
+```bash
+export CALL_LOG_INGEST_TOKEN='<random-token-of-at-least-32-characters>'
+export CALL_LOG_INGEST_OUTPUT='<private-runtime-dir>/call-log-latest.json'
+export CALL_LOG_INGEST_BIND='<wireguard-address>'
+export CALL_LOG_INGEST_TLS_CERT='<private-runtime-dir>/server.crt'
+export CALL_LOG_INGEST_TLS_KEY='<private-runtime-dir>/server.key'
+uv run call-log-receiver --port 8443
 ```
 
-`namespace`/`applicationId`: `com.lm3labs.calllogcompanion` · compile/target SDK 36 ·
-minSdk 28 · build-tools 35.0.0.
+The receiver rejects wildcard/public binds, requires TLS, and atomically writes a mode-`0600` latest snapshot. See `receiver/README.md`.

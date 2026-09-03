@@ -1,15 +1,6 @@
 package com.lm3labs.calllogcompanion.domain
 
-/** Dirección de una llamada según el registro del sistema. */
-enum class CallDirection { INCOMING, OUTGOING, MISSED, OTHER }
-
-/**
- * Llamada tal y como la lee la app del registro del sistema.
- *
- * @param name nombre asociado (CACHED_NAME del sistema); puede ser null o vacío.
- * @param dateMillis fecha en epoch ms.
- * @param durationSeconds duración en segundos.
- */
+/** A call row as read from Android's system call log. */
 data class Call(
     val name: String?,
     val dateMillis: Long,
@@ -19,7 +10,7 @@ data class Call(
     val hasContact: Boolean get() = !name.isNullOrBlank()
 }
 
-/** Resumen agregado de un contacto (nombre + totales de llamadas). */
+/** Aggregated contact summary: cached name plus call totals. */
 data class ContactSummary(
     val contactName: String,
     val lastDateMillis: Long,
@@ -28,7 +19,7 @@ data class ContactSummary(
     val totalDurationSeconds: Long,
 )
 
-/** Agrega llamadas por contacto, excluyendo las que no tienen contacto. */
+/** Aggregates named calls by contact and excludes unnamed rows. */
 class CallLogAggregator {
 
     fun aggregate(calls: List<Call>): List<ContactSummary> {
@@ -42,7 +33,7 @@ class CallLogAggregator {
                     lastDateMillis = latest.dateMillis,
                     lastDirection = latest.direction,
                     callCount = group.size,
-                    totalDurationSeconds = group.sumOf { it.durationSeconds },
+                    totalDurationSeconds = group.sumOf { maxOf(0L, it.durationSeconds) },
                 )
             }
             .sortedByDescending { it.lastDateMillis }
