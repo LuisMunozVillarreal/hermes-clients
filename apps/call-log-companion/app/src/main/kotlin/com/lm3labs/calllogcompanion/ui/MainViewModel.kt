@@ -12,6 +12,7 @@ import com.lm3labs.calllogcompanion.data.CallLogRepository
 import com.lm3labs.calllogcompanion.data.CallLogReadResult
 import com.lm3labs.calllogcompanion.data.KEY_SYNC_FAILURE
 import com.lm3labs.calllogcompanion.data.KEY_SYNC_STAGE
+import com.lm3labs.calllogcompanion.data.LastSyncReceiptStore
 import com.lm3labs.calllogcompanion.data.NetworkOutcome
 import com.lm3labs.calllogcompanion.data.NetworkPrivateDns
 import com.lm3labs.calllogcompanion.data.SyncClient
@@ -29,8 +30,10 @@ import com.lm3labs.calllogcompanion.data.buildReceiverTlsConfig
 import com.lm3labs.calllogcompanion.data.indicatesReachableReceiver
 import com.lm3labs.calllogcompanion.data.isValidBearerToken
 import com.lm3labs.calllogcompanion.data.syncStatusResource
+import com.lm3labs.calllogcompanion.data.formatLastSyncReceipt
 import com.lm3labs.calllogcompanion.domain.CallSummaryFormatter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +61,8 @@ data class MainUiState(
     val savedConfigRevision: Int = 0,
     val configLoaded: Boolean = false,
     val manualSyncActive: Boolean = false,
+    val lastSyncHeading: String = "",
+    val lastSyncDetails: String = "",
 )
 
 fun defaultPrivateOrigin(): String = ""
@@ -89,11 +94,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = CallLogRepository(appContext)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(appContext)
     private val receiverTls = buildReceiverTlsConfig(appContext)
+    private val lastSyncReceiptStore = LastSyncReceiptStore(appContext)
     private val saveRevision = AtomicInteger(0)
     private val operationRevision = AtomicInteger(0)
     private val saveMutex = Mutex()
     private val manualSyncMutex = Mutex()
     private val manualSyncGate = ManualSyncGate()
+    private val manualSyncRestoration = ManualSyncRestorationBarrier()
     @Volatile
     private var manualSyncWorkId: java.util.UUID? = null
     private var manualSyncObserver: Job? = null
@@ -102,14 +109,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState
 
     init {
+        observeLastSyncReceipt()
         refreshStaticState()
-        manualSyncGate.tryStart()
-        update {
-            it.copy(
-                status = appContext.getString(R.string.status_sync_queued),
-                manualSyncActive = true,
-            )
-        }
         restoreManualSync()
     }
 
@@ -258,27 +259,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncNow() {
-        if (!manualSyncGate.tryStart()) {
-            update { it.withStatusUnlessManual(appContext.getString(R.string.status_sync_running)) }
-            return
-        }
-        update {
-            it.copy(
-                status = appContext.getString(R.string.status_sync_queued),
-                manualSyncActive = true,
-            )
-        }
         viewModelScope.launch(Dispatchers.IO) {
+            if (!manualSyncRestoration.awaitRestored()) {
+                update {
+                    it.withStatusUnlessManual(appContext.getString(R.string.status_sync_state_unavailable))
+                }
+                return@launch
+            }
             manualSyncMutex.withLock {
-                if (!manualSyncGate.canSchedule()) {
-                    manualSyncGate.finish()
-                    update {
-                        it.copy(
-                            status = appContext.getString(R.string.status_sync_cancelled),
-                            manualSyncActive = false,
-                        )
-                    }
+                if (!manualSyncGate.tryStart()) {
+                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_sync_running)) }
                     return@withLock
+                }
+                update {
+                    it.copy(
+                        status = appContext.getString(R.string.status_sync_queued),
+                        manualSyncActive = true,
+                    )
                 }
                 val prereq = currentPrerequisites()
                 if (!prereq.isSatisfied()) {
@@ -302,6 +299,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@withLock
                 }
                 manualSyncWorkId = workId
+                if (manualSyncGate.isCancelling()) scheduler.cancelManual(workId)
                 observeManualSync(workId)
             }
         }
@@ -350,58 +348,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun restoreManualSync() {
         viewModelScope.launch(Dispatchers.IO) {
-            manualSyncMutex.withLock {
-                val workId = scheduler.currentManualWorkId()
-                if (workId == null) {
-                    update {
-                        it.copy(
-                            status = statusAfterMissingManualWork(
-                                it.status,
-                                appContext.getString(R.string.status_sync_queued),
-                                appContext.getString(R.string.status_sync_cancel_requested),
-                            ),
-                            manualSyncActive = false,
-                        )
+            var admissionAllowed = false
+            try {
+                manualSyncMutex.withLock {
+                    val workId = scheduler.currentManualWorkId()
+                    if (workId == null) {
+                        update {
+                            it.copy(
+                                status = statusAfterMissingManualWork(
+                                    it.status,
+                                    appContext.getString(R.string.status_sync_queued),
+                                    appContext.getString(R.string.status_sync_cancel_requested),
+                                ),
+                                manualSyncActive = false,
+                            )
+                        }
+                        manualSyncGate.finish()
+                        return@withLock
                     }
-                    manualSyncGate.finish()
-                    return@withLock
-                }
-                manualSyncWorkId = workId
-                if (manualSyncGate.isCancelling()) {
-                    scheduler.cancelManual(workId)
-                    observeManualSync(workId)
-                    return@withLock
-                }
-                val info = runCatching { scheduler.workInfo(workId) }.getOrNull()
-                if (info == null) {
-                    if (manualSyncWorkId == workId) manualSyncWorkId = null
-                    update {
-                        it.copy(
-                            status = statusAfterMissingManualWork(
-                                it.status,
-                                appContext.getString(R.string.status_sync_queued),
-                                appContext.getString(R.string.status_sync_cancel_requested),
-                            ),
-                            manualSyncActive = false,
-                        )
+                    val info = scheduler.workInfo(workId)
+                    if (info == null) {
+                        update {
+                            it.copy(
+                                status = statusAfterMissingManualWork(
+                                    it.status,
+                                    appContext.getString(R.string.status_sync_queued),
+                                    appContext.getString(R.string.status_sync_cancel_requested),
+                                ),
+                                manualSyncActive = false,
+                            )
+                        }
+                        manualSyncGate.finish()
+                        return@withLock
                     }
-                    manualSyncGate.finish()
-                    return@withLock
-                }
-                if (info.state.isFinished) {
+                    if (info.state.isFinished) {
+                        val stage = SyncStage.fromWireValue(info.progress.getString(KEY_SYNC_STAGE))
+                        val failure = SyncFailure.fromWireValue(info.outputData.getString(KEY_SYNC_FAILURE))
+                        update {
+                            it.copy(
+                                status = appContext.getString(syncStatusResource(info.state, stage, failure)),
+                                manualSyncActive = false,
+                            )
+                        }
+                        manualSyncGate.finish()
+                        return@withLock
+                    }
+
+                    manualSyncGate.tryStart()
+                    manualSyncWorkId = workId
                     val stage = SyncStage.fromWireValue(info.progress.getString(KEY_SYNC_STAGE))
-                    val failure = SyncFailure.fromWireValue(info.outputData.getString(KEY_SYNC_FAILURE))
-                    if (manualSyncWorkId == workId) manualSyncWorkId = null
                     update {
                         it.copy(
-                            status = appContext.getString(syncStatusResource(info.state, stage, failure)),
-                            manualSyncActive = false,
+                            status = appContext.getString(syncStatusResource(info.state, stage, null)),
+                            manualSyncActive = true,
                         )
                     }
-                    manualSyncGate.finish()
-                    return@withLock
+                    if (manualSyncGate.isCancelling()) scheduler.cancelManual(workId)
+                    observeManualSync(workId)
                 }
-                observeManualSync(workId)
+                admissionAllowed = true
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                manualSyncWorkId = null
+                manualSyncGate.finish()
+                update {
+                    it.copy(
+                        status = appContext.getString(R.string.status_sync_state_unavailable),
+                        manualSyncActive = false,
+                    )
+                }
+            } finally {
+                manualSyncRestoration.complete(admissionAllowed)
+            }
+        }
+    }
+
+    private fun observeLastSyncReceipt() {
+        viewModelScope.launch(Dispatchers.IO) {
+            lastSyncReceiptStore.observe().collect { receipt ->
+                val display = receipt?.let(::formatLastSyncReceipt)
+                update {
+                    it.copy(
+                        lastSyncHeading = display?.heading ?: "",
+                        lastSyncDetails = display?.details ?: "",
+                    )
+                }
             }
         }
     }

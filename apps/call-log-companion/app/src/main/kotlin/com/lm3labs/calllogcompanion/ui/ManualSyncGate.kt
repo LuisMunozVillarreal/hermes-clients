@@ -1,6 +1,17 @@
 package com.lm3labs.calllogcompanion.ui
 
+import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.atomic.AtomicInteger
+
+class ManualSyncRestorationBarrier {
+    private val restored = CompletableDeferred<Boolean>()
+
+    suspend fun awaitRestored(): Boolean = restored.await()
+
+    fun complete(admissionAllowed: Boolean) {
+        restored.complete(admissionAllowed)
+    }
+}
 
 class ManualSyncGate {
     private val state = AtomicInteger(IDLE)

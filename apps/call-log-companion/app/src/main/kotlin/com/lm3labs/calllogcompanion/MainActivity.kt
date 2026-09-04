@@ -16,6 +16,8 @@ import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.lm3labs.calllogcompanion.ui.MainUiState
 import com.lm3labs.calllogcompanion.ui.MainViewModel
 import kotlinx.coroutines.launch
@@ -23,6 +25,9 @@ import androidx.core.net.toUri
 
 private const val WG_CONTROL_PERMISSION = "com.wireguard.android.permission.CONTROL_TUNNELS"
 private const val STATE_RENDERED_SAVE_REVISION = "rendered_save_revision"
+
+fun formatInstalledVersion(versionName: String, versionCode: Int): String =
+    "Version $versionName ($versionCode)"
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -40,6 +45,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var cancelSyncButton: Button
     private lateinit var syncProgress: ProgressBar
     private lateinit var helpText: TextView
+    private lateinit var lastSyncHeading: TextView
+    private lateinit var lastSyncDetails: TextView
+    private lateinit var lastSyncOverview: TextView
     private var renderedSaveRevision: Int = 0
     private var configHydrated = false
 
@@ -83,7 +91,22 @@ class MainActivity : ComponentActivity() {
         statusText = findViewById(R.id.tv_status)
         scheduleStatusText = findViewById(R.id.tv_schedule_status)
         summaryText = findViewById(R.id.tv_summary)
+        lastSyncHeading = findViewById(R.id.tv_last_sync_heading)
+        lastSyncDetails = findViewById(R.id.tv_last_sync_details)
+        lastSyncOverview = findViewById(R.id.tv_last_sync_overview)
         syncProgress = findViewById(R.id.progress_sync)
+
+        val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)
+        bottomNavigation.setOnItemSelectedListener { item ->
+            showPage(item.itemId)
+            true
+        }
+        findViewById<Button>(R.id.btn_view_synced).setOnClickListener {
+            bottomNavigation.selectedItemId = R.id.nav_synced
+        }
+        findViewById<Button>(R.id.btn_about).setOnClickListener {
+            showAbout()
+        }
 
         callLogPermissionButton = findViewById(R.id.btn_permission)
         callLogPermissionButton.setOnClickListener {
@@ -179,7 +202,8 @@ class MainActivity : ComponentActivity() {
         scheduleStatusText.text = state.scheduleStatus
         syncProgress.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE
         syncButton.isEnabled = !state.manualSyncActive
-        cancelSyncButton.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE
+        cancelSyncButton.visibility = View.VISIBLE
+        cancelSyncButton.isEnabled = state.manualSyncActive
         editBearerToken.setHint(
             if (state.hasStoredConfig) R.string.token_saved_hint else R.string.hint_bearer_token,
         )
@@ -193,11 +217,34 @@ class MainActivity : ComponentActivity() {
             else R.string.btn_wireguard_permission,
         )
         summaryText.text = state.summaryText.ifBlank { getString(R.string.summary_hint) }
+        lastSyncHeading.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }
+        lastSyncOverview.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }
+        lastSyncDetails.text = state.lastSyncDetails.ifBlank {
+            getString(R.string.no_successful_sync_details)
+        }
         refreshButton.isEnabled = state.permissionReadGranted && !state.loadingSummary
         if (state.savedConfigRevision > renderedSaveRevision) {
             renderedSaveRevision = state.savedConfigRevision
             editBearerToken.text.clear()
         }
+    }
+
+    private fun showPage(selectedId: Int) {
+        findViewById<View>(R.id.page_overview).visibility =
+            if (selectedId == R.id.nav_overview) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.page_synced).visibility =
+            if (selectedId == R.id.nav_synced) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.page_settings).visibility =
+            if (selectedId == R.id.nav_settings) View.VISIBLE else View.GONE
+    }
+
+    private fun showAbout() {
+        val installedVersion = formatInstalledVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.app_name)
+            .setMessage(getString(R.string.about_message, installedVersion))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun openAppSettings() {

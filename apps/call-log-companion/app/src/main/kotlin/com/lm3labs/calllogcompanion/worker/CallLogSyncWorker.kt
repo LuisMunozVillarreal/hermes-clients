@@ -11,6 +11,7 @@ import com.lm3labs.calllogcompanion.data.CallLogReadResult
 import com.lm3labs.calllogcompanion.data.CallLogRepository
 import com.lm3labs.calllogcompanion.data.KEY_SYNC_FAILURE
 import com.lm3labs.calllogcompanion.data.KEY_SYNC_STAGE
+import com.lm3labs.calllogcompanion.data.LastSyncReceiptStore
 import com.lm3labs.calllogcompanion.data.NetworkOutcome
 import com.lm3labs.calllogcompanion.data.NetworkPrivateDns
 import com.lm3labs.calllogcompanion.data.SyncClient
@@ -34,6 +35,9 @@ private const val PERMISSION_READ_CALL_LOG = android.Manifest.permission.READ_CA
 fun shouldRetryWorker(runAttemptCount: Int): Boolean =
     runAttemptCount + 1 < MAX_WORKER_ATTEMPTS
 
+fun receiptPersistenceFailure(receiptSaved: Boolean): SyncFailure? =
+    if (receiptSaved) null else SyncFailure.RECEIPT_PERSISTENCE
+
 class CallLogSyncWorker(
     context: Context,
     params: WorkerParameters,
@@ -42,6 +46,7 @@ class CallLogSyncWorker(
     private val repository = CallLogRepository(context)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(context)
     private val receiverTls = buildReceiverTlsConfig(context)
+    private val lastSyncReceiptStore = LastSyncReceiptStore(context)
 
     override suspend fun doWork(): Result = executionGate.runExclusive {
         withContext(Dispatchers.IO) {
@@ -87,7 +92,11 @@ class CallLogSyncWorker(
             is NetworkOutcome.Success -> {
                 publishStage(SyncStage.UPLOADING)
                 when (client.upload(payload)) {
-                    is NetworkOutcome.Success -> Result.success()
+                    is NetworkOutcome.Success -> {
+                        receiptPersistenceFailure(lastSyncReceiptStore.saveSuccessfulPayload(payload))
+                            ?.let(::fail)
+                            ?: Result.success()
+                    }
                     is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
                     is NetworkOutcome.Failure -> fail(SyncFailure.UPLOAD_REJECTED)
                 }

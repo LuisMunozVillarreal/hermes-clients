@@ -13,6 +13,16 @@ The local summary keeps `CallLog.Calls.CACHED_NAME`, the latest call time and di
 
 It never uploads phone numbers, durations, unnamed calls, recordings, raw call rows, or the full address book. It does not request `READ_CONTACTS`.
 
+## Android interface
+
+The Material 3 interface separates the app into three destinations:
+
+- **Overview**: live sync status, hourly schedule, **Sync now**, and an always-visible **Cancel sync** control that becomes enabled while manual work is active.
+- **Synced**: the exact minimized payload from the latest upload acknowledged by the receiver, plus a separate preview of what the next upload would contain.
+- **Settings**: receiver, WireGuard, token, permission, connection-test, and privacy controls.
+
+**About** in the top app bar displays the installed version name and build number. The latest successful payload is encrypted at rest with Android Keystore, excluded from backups, and shown only inside the screenshot-protected application.
+
 ## Network selection and WireGuard
 
 1. Install and configure the official `com.wireguard.android` application first.
@@ -32,11 +42,11 @@ HTTPS sockets and DNS are bound to the selected Android `Network`. DNS names mus
 - `INTERNET` and `ACCESS_NETWORK_STATE`: authenticated HTTPS and network constraints.
 - `WAKE_LOCK` and `RECEIVE_BOOT_COMPLETED`: reliable periodic WorkManager execution.
 - No `READ_CONTACTS`.
-- The bearer token is encrypted with a non-exportable Android Keystore AES-GCM key and a fresh IV per write.
+- The bearer token and latest successful upload receipt are encrypted with a non-exportable Android Keystore AES-GCM key and a fresh IV per write.
 - The UI never displays the stored token again; the token field hint explicitly reports when a token is stored and explains that entering another one replaces it.
 - Application backup and device-transfer backup are disabled.
 
-Hourly synchronization uses unique periodic work and is scheduled only with valid configuration and call-log access. Every worker invocation checks the prerequisites again. Manual sync exposes each network, WireGuard, read, and upload stage, reports specific WireGuard failures, and provides a cancel action while work is active.
+Hourly synchronization uses unique periodic work and is scheduled only with valid configuration and call-log access. Every worker invocation checks the prerequisites again. Manual sync exposes each network, WireGuard, read, and upload stage, reports specific WireGuard failures, and keeps its cancel action discoverable throughout the app.
 
 ## HTTPS contract
 
