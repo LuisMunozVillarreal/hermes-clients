@@ -68,4 +68,30 @@ class SyncConfigStoreTest {
         assertNull(store.loadForSync())
         assertFalse(preferences.contains("encrypted_token"))
     }
+
+    @Test
+    fun `saving settings with a blank token preserves the encrypted token already on device`() {
+        val store = SyncConfigStore(context, protector)
+        val token = UUID.randomUUID().toString()
+        assertTrue(store.save("first", "https://gateway", token).saved)
+
+        assertTrue(store.save("", "https://gateway", "").saved)
+        val config = requireNotNull(store.loadForSync())
+
+        assertEquals("", config.tunnelName)
+        assertEquals(token, config.token)
+    }
+
+    @Test
+    fun `direct connection configuration does not require a WireGuard tunnel name`() {
+        val store = SyncConfigStore(context, protector)
+        val token = UUID.randomUUID().toString()
+
+        assertTrue(store.save("", "https://gateway", token).saved)
+        val config = requireNotNull(store.loadForSync())
+
+        assertEquals("", config.tunnelName)
+        assertEquals("https://gateway", config.baseOrigin)
+        assertEquals(token, config.token)
+    }
 }

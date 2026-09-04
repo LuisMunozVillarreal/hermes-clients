@@ -26,6 +26,7 @@ enum class SyncFailure {
     MISSING_CONFIG,
     WIREGUARD_MISSING,
     WIREGUARD_PERMISSION,
+    WIREGUARD_TUNNEL_MISSING,
     ACTIVE_VPN_UNVERIFIED,
     WIREGUARD_ACTIVATION,
     WIREGUARD_TIMEOUT,
@@ -62,6 +63,7 @@ fun syncStatusResource(
     WorkInfo.State.FAILED -> when (failure) {
         SyncFailure.WIREGUARD_MISSING -> R.string.status_test_wireguard_missing
         SyncFailure.WIREGUARD_PERMISSION -> R.string.status_sync_wireguard_permission
+        SyncFailure.WIREGUARD_TUNNEL_MISSING -> R.string.status_sync_tunnel_missing
         SyncFailure.ACTIVE_VPN_UNVERIFIED -> R.string.status_test_vpn_unverified
         SyncFailure.WIREGUARD_ACTIVATION,
         SyncFailure.WIREGUARD_PERSISTENCE,

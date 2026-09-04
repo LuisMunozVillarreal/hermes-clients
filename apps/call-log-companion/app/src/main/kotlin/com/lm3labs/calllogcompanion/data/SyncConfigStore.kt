@@ -87,16 +87,16 @@ class SyncConfigStore(
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadMeta(): SyncConfigMeta? {
-        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim()
+        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim().orEmpty()
         val origin = prefs.getString(PREF_ORIGIN, null)?.trim()
-        return if (tunnel.isNullOrBlank() || origin.isNullOrBlank()) null else SyncConfigMeta(tunnel, origin)
+        return if (origin.isNullOrBlank()) null else SyncConfigMeta(tunnel, origin)
     }
 
     fun loadForSync(): SyncConfig? {
-        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim()
+        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim().orEmpty()
         val origin = prefs.getString(PREF_ORIGIN, null)?.trim()
         val envelope = prefs.getString(PREF_TOKEN, null)
-        if (tunnel.isNullOrBlank() || origin.isNullOrBlank() || envelope.isNullOrBlank()) return null
+        if (origin.isNullOrBlank() || envelope.isNullOrBlank()) return null
         val validatedOrigin = normalizeHttpsOrigin(origin)
         if (!validatedOrigin.isValid || validatedOrigin.normalized != origin) return null
 
@@ -115,13 +115,19 @@ class SyncConfigStore(
         val tunnel = tunnelName.trim()
         val origin = baseOrigin.trim()
         val trimmedToken = token.trim()
-        if (tunnel.isBlank() || origin.isBlank() || !isValidBearerToken(trimmedToken)) {
+        if (origin.isBlank()) {
             return SyncSaveResult(false, false)
         }
-        val envelope = try {
-            tokenProtector.encrypt(trimmedToken)
-        } catch (_: Exception) {
-            return SyncSaveResult(false, false)
+        val envelope = if (trimmedToken.isBlank()) {
+            prefs.getString(PREF_TOKEN, null)?.takeIf { it.isNotBlank() }
+                ?: return SyncSaveResult(false, false)
+        } else {
+            if (!isValidBearerToken(trimmedToken)) return SyncSaveResult(false, false)
+            try {
+                tokenProtector.encrypt(trimmedToken)
+            } catch (_: Exception) {
+                return SyncSaveResult(false, false)
+            }
         }
         val saved = prefs.edit()
             .putString(PREF_TUNNEL, tunnel)

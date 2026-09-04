@@ -20,7 +20,8 @@
     <string name="settings_subtitle">Manage the private receiver, WireGuard tunnel and Android permissions.</string>
     <string name="permissions_title">Permissions</string>
     <string name="config_heading">Private connection</string>
-    <string name="hint_tunnel_name">Exact WireGuard tunnel name</string>
+    <string name="hint_tunnel_name">WireGuard tunnel name</string>
+    <string name="tunnel_name_helper">Optional at home; required only for WireGuard fallback.</string>
     <string name="hint_base_origin">Private HTTPS origin</string>
     <string name="hint_bearer_token">Bearer token</string>
     <string name="btn_permission">Allow call log access</string>
@@ -40,19 +41,20 @@
     <string name="token_saved_hint">Bearer token saved securely — enter a new token only to replace it</string>
     <string name="permission_granted">Call log and WireGuard permissions granted</string>
     <string name="permission_direct_only">Call log access granted. WireGuard fallback permission is not granted.</string>
-    <string name="status_denied">Call log access is not granted.</string>
+    <string name="status_denied">Call log access is not granted. Check Settings.</string>
     <string name="status_call_log_unavailable">Android could not read the call log; the last remote snapshot was not replaced.</string>
     <string name="status_rationale_read">Call log access is required to generate the local summary.</string>
     <string name="status_rationale_wg">WireGuard control is required when the private receiver is not reachable directly.</string>
     <string name="status_wireguard_missing">WireGuard is not installed or accessible.</string>
     <string name="status_wireguard_permission_revoked">WireGuard fallback permission is not granted.</string>
-    <string name="status_config_missing">Complete the tunnel name, HTTPS origin, and bearer token in Settings.</string>
+    <string name="status_config_missing">Complete the private HTTPS origin and bearer token in Settings.</string>
     <string name="status_save_ok">Configuration saved. The bearer token remains encrypted on this device.</string>
+    <string name="status_saving_configuration">Saving configuration…</string>
     <string name="status_invalid_origin">Invalid origin. Use HTTPS without a path, query, fragment, or credentials.</string>
-    <string name="status_saving_failed">Not saved. Complete all three fields and use a valid token.</string>
+    <string name="status_saving_failed">Not saved. Enter a private HTTPS origin and a valid bearer token. The WireGuard tunnel name is optional for direct access.</string>
     <string name="status_sync_scheduled">Hourly sync is enabled.</string>
     <string name="status_sync_not_scheduled">Hourly sync is paused until call log access and a saved configuration are available.</string>
-    <string name="status_test_ok">Connection verified.</string>
+    <string name="status_test_ok">Connection test passed. The private receiver is reachable and accepted the credentials.</string>
     <string name="status_testing_connection">Testing private connection…</string>
     <string name="status_test_forbidden">The bearer token is invalid or unauthorized.</string>
     <string name="status_test_wireguard_missing">WireGuard is unavailable. Install it and enable remote control.</string>
@@ -71,6 +73,7 @@
     <string name="status_sync_checking_receiver">Checking the receiver through the selected private network…</string>
     <string name="status_sync_uploading">Uploading the minimized call summary…</string>
     <string name="status_sync_wireguard_permission">WireGuard control permission is missing. Grant it in this app and enable “Allow remote control” in WireGuard.</string>
+    <string name="status_sync_tunnel_missing">The direct connection is unavailable. Add the exact WireGuard tunnel name in Settings to use fallback.</string>
     <string name="status_sync_wireguard_timeout">WireGuard was requested, but no VPN network appeared. Check the exact tunnel name and enable “Allow remote control” in WireGuard.</string>
     <string name="status_sync_succeeded">Sync completed successfully.</string>
     <string name="status_sync_failed">Sync failed. Check permissions, configuration, WireGuard, and network access.</string>
@@ -81,4 +84,5 @@
     <string name="summary_hint">Tap “Show local preview”.</string>
     <string name="loading">Reading call log…</string>
     <string name="status_perm_needed">Grant call log access in the app or Android Settings.</string>
+    <string name="settings_feedback_initial">Save or test the private connection to see the result here.</string>
 </resources>

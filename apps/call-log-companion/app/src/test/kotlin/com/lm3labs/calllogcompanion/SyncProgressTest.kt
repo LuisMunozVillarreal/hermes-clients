@@ -50,6 +50,10 @@ class SyncProgressTest {
             syncStatusResource(WorkInfo.State.FAILED, null, SyncFailure.WIREGUARD_PERMISSION),
         )
         assertEquals(
+            R.string.status_sync_tunnel_missing,
+            syncStatusResource(WorkInfo.State.FAILED, null, SyncFailure.WIREGUARD_TUNNEL_MISSING),
+        )
+        assertEquals(
             R.string.status_sync_wireguard_timeout,
             syncStatusResource(WorkInfo.State.FAILED, null, SyncFailure.WIREGUARD_TIMEOUT),
         )

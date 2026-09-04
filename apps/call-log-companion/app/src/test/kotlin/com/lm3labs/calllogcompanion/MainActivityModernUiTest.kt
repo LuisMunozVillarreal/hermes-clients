@@ -3,6 +3,10 @@ package com.lm3labs.calllogcompanion
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
@@ -12,6 +16,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -85,20 +90,70 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `about and cancel controls remain discoverable`() {
+    fun `about remains discoverable and cancel is hidden only in settings`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val about = activity.findViewById<Button>(R.id.btn_about)
         val cancel = activity.findViewById<Button>(R.id.btn_cancel_sync)
         val persistentControls = activity.findViewById<View>(R.id.persistent_sync_controls)
+        val navigation = activity.findViewById<BottomNavigationView>(R.id.bottom_navigation)
 
         assertEquals("About", about.text.toString())
         assertEquals(View.VISIBLE, cancel.visibility)
         assertFalse(cancel.isEnabled)
         assertEquals(persistentControls, cancel.parent)
 
+        navigation.selectedItemId = R.id.nav_synced
+        assertEquals(View.VISIBLE, persistentControls.visibility)
+        navigation.selectedItemId = R.id.nav_settings
+        assertEquals(View.GONE, persistentControls.visibility)
+
         about.performClick()
         val dialog = requireNotNull(ShadowDialog.getLatestDialog())
         val installedVersion = formatInstalledVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message).text.contains(installedVersion))
+    }
+
+    @Test
+    fun `toolbar title is inset below the status bar`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val toolbar = activity.findViewById<View>(R.id.top_app_bar)
+        val initialTop = toolbar.paddingTop
+
+        ViewCompat.dispatchApplyWindowInsets(
+            toolbar,
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 36, 0, 0))
+                .build(),
+        )
+
+        assertEquals(initialTop + 36, toolbar.paddingTop)
+    }
+
+    @Test
+    fun `save configuration reports feedback inside settings`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val feedback = activity.findViewById<TextView>(R.id.tv_settings_feedback)
+        assertNotNull(feedback)
+
+        activity.findViewById<Button>(R.id.btn_save).performClick()
+
+        assertEquals(
+            activity.getString(R.string.status_invalid_origin),
+            feedback.text.toString(),
+        )
+    }
+
+    @Test
+    fun `test connection reports feedback inside settings`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val feedback = activity.findViewById<TextView>(R.id.tv_settings_feedback)
+        assertNotNull(feedback)
+
+        activity.findViewById<Button>(R.id.btn_test).performClick()
+
+        assertEquals(
+            activity.getString(R.string.status_testing_connection),
+            feedback.text.toString(),
+        )
     }
 }

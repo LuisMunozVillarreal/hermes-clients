@@ -22,6 +22,9 @@ import com.lm3labs.calllogcompanion.ui.MainUiState
 import com.lm3labs.calllogcompanion.ui.MainViewModel
 import kotlinx.coroutines.launch
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 
 private const val WG_CONTROL_PERMISSION = "com.wireguard.android.permission.CONTROL_TUNNELS"
 private const val STATE_RENDERED_SAVE_REVISION = "rendered_save_revision"
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var lastSyncHeading: TextView
     private lateinit var lastSyncDetails: TextView
     private lateinit var lastSyncOverview: TextView
+    private lateinit var settingsFeedbackText: TextView
     private var renderedSaveRevision: Int = 0
     private var configHydrated = false
 
@@ -77,6 +81,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_main)
+        val topAppBar = findViewById<View>(R.id.top_app_bar)
+        val initialToolbarTopPadding = topAppBar.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(topAppBar) { view, insets ->
+            view.updatePadding(
+                top = initialToolbarTopPadding +
+                    insets.getInsets(WindowInsetsCompat.Type.statusBars()).top,
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(topAppBar)
         configHydrated = savedInstanceState != null
         renderedSaveRevision = savedInstanceState?.getInt(STATE_RENDERED_SAVE_REVISION) ?: 0
 
@@ -95,6 +109,7 @@ class MainActivity : ComponentActivity() {
         lastSyncHeading = findViewById(R.id.tv_last_sync_heading)
         lastSyncDetails = findViewById(R.id.tv_last_sync_details)
         lastSyncOverview = findViewById(R.id.tv_last_sync_overview)
+        settingsFeedbackText = findViewById(R.id.tv_settings_feedback)
         syncProgress = findViewById(R.id.progress_sync)
 
         val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)
@@ -231,6 +246,9 @@ class MainActivity : ComponentActivity() {
         lastSyncDetails.text = state.lastSyncDetails.ifBlank {
             getString(R.string.no_successful_sync_details)
         }
+        settingsFeedbackText.text = state.settingsFeedback.ifBlank {
+            getString(R.string.settings_feedback_initial)
+        }
         refreshButton.isEnabled = state.permissionReadGranted && !state.loadingSummary
         if (state.savedConfigRevision > renderedSaveRevision) {
             renderedSaveRevision = state.savedConfigRevision
@@ -245,6 +263,8 @@ class MainActivity : ComponentActivity() {
             if (selectedId == R.id.nav_synced) View.VISIBLE else View.GONE
         findViewById<View>(R.id.page_settings).visibility =
             if (selectedId == R.id.nav_settings) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.persistent_sync_controls).visibility =
+            if (selectedId == R.id.nav_settings) View.GONE else View.VISIBLE
     }
 
     private fun showAbout() {

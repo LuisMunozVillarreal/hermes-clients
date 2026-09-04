@@ -17,9 +17,9 @@ It never uploads phone numbers, durations, unnamed calls, recordings, raw call r
 
 The Material 3 interface separates the app into three destinations:
 
-- **Overview**: live sync status, hourly schedule, **Sync now**, and an always-visible **Cancel sync** control that becomes enabled while manual work is active.
+- **Overview**: live sync status, hourly schedule, **Sync now**, and **Cancel sync**, which becomes enabled while manual work is active.
 - **Synced**: the exact minimized payload from the latest upload acknowledged by the receiver, plus a separate preview of what the next upload would contain.
-- **Settings**: receiver, WireGuard, token, permission, connection-test, and privacy controls.
+- **Settings**: receiver, WireGuard, token, permission, connection-test, and privacy controls. Save and connection-test outcomes appear inline here; **Cancel sync** is intentionally omitted from this destination.
 
 **About** in the top app bar displays the installed version name and build number. The latest successful payload is encrypted at rest with Android Keystore, excluded from backups, and shown only inside the screenshot-protected application.
 
@@ -29,7 +29,7 @@ The Material 3 interface separates the app into three destinations:
 2. Verify the tunnel manually.
 3. Enable **Allow remote control** in WireGuard settings.
 4. Install Call Log Companion and grant call-log and WireGuard-control permissions. The UI explains each permission separately.
-5. Enter the private HTTPS receiver origin, exact tunnel name, and bearer token.
+5. Enter the private HTTPS receiver origin and bearer token. The exact tunnel name is optional while direct access works and is required only for WireGuard fallback.
 
 The app first probes the private receiver over Android's current non-VPN network. If the receiver answers, the app keeps that direct network. If it is unreachable, the app requests `SET_TUNNEL_UP`, waits for the VPN network, and stores the tunnel-name plus `networkHandle` pairing. It never needs location or Wi-Fi-name access and never sends `SET_TUNNEL_DOWN`.
 

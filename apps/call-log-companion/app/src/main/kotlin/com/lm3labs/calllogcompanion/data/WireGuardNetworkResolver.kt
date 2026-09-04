@@ -13,12 +13,15 @@ sealed class WireGuardNetworkResult {
     data object ActiveVpnNotVerified : WireGuardNetworkResult()
     data object MissingPackage : WireGuardNetworkResult()
     data object PermissionMissing : WireGuardNetworkResult()
+    data object TunnelNameMissing : WireGuardNetworkResult()
     data object ActivationFailed : WireGuardNetworkResult()
     data object TimedOut : WireGuardNetworkResult()
     data object PersistenceFailed : WireGuardNetworkResult()
 }
 
 enum class ProbeDecision { USE_DIRECT, VERIFY_VPN, REPROBE, FALLBACK_TO_WIREGUARD, RETRY, REJECT }
+
+fun missingWireGuardTunnelForFallback(tunnelName: String): Boolean = tunnelName.isBlank()
 
 fun decideAfterDirectProbe(
     probedNetwork: Network,
@@ -91,7 +94,11 @@ class WireGuardNetworkResolver(context: Context) {
         var handoffs = 0
         while (true) {
             when (verifier.transportKind(current)) {
-                NetworkTransportKind.VPN -> return verifiedVpn(tunnelName, current)
+                NetworkTransportKind.VPN -> return if (missingWireGuardTunnelForFallback(tunnelName)) {
+                    WireGuardNetworkResult.TunnelNameMissing
+                } else {
+                    verifiedVpn(tunnelName, current)
+                }
                 NetworkTransportKind.UNKNOWN -> return WireGuardNetworkResult.ActivationFailed
                 NetworkTransportKind.NON_VPN -> Unit
             }
@@ -156,6 +163,9 @@ class WireGuardNetworkResolver(context: Context) {
         }
 
         if (!stillCurrent()) return WireGuardNetworkResult.ActivationFailed
+        if (missingWireGuardTunnelForFallback(tunnelName)) {
+            return WireGuardNetworkResult.TunnelNameMissing
+        }
         verifier.activeVpnNetwork()?.let { return verifiedVpn(tunnelName, it) }
         when (controller.setTunnelUp(tunnelName)) {
             WireGuardResult.Success -> Unit

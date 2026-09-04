@@ -28,7 +28,7 @@ import com.lm3labs.calllogcompanion.data.WireGuardNetworkResult
 import com.lm3labs.calllogcompanion.data.normalizeHttpsOrigin
 import com.lm3labs.calllogcompanion.data.buildReceiverTlsConfig
 import com.lm3labs.calllogcompanion.data.indicatesReachableReceiver
-import com.lm3labs.calllogcompanion.data.isValidBearerToken
+import com.lm3labs.calllogcompanion.data.missingSyncPrerequisiteResource
 import com.lm3labs.calllogcompanion.data.syncStatusResource
 import com.lm3labs.calllogcompanion.data.formatLastSyncReceipt
 import com.lm3labs.calllogcompanion.domain.CallSummaryFormatter
@@ -63,6 +63,7 @@ data class MainUiState(
     val manualSyncActive: Boolean = false,
     val lastSyncHeading: String = "",
     val lastSyncDetails: String = "",
+    val settingsFeedback: String = "",
 )
 
 fun defaultPrivateOrigin(): String = ""
@@ -133,13 +134,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveConfig(tunnelName: String, baseOrigin: String, token: String) {
         operationRevision.incrementAndGet()
         val revision = saveRevision.incrementAndGet()
+        update {
+            it.copy(settingsFeedback = appContext.getString(R.string.status_saving_configuration))
+        }
         val normalizedOrigin = normalizeHttpsOrigin(baseOrigin)
         if (!normalizedOrigin.isValid || normalizedOrigin.normalized == null) {
-            update { it.withStatusUnlessManual(appContext.getString(R.string.status_invalid_origin)) }
-            return
-        }
-        if (tunnelName.isBlank() || !isValidBearerToken(token)) {
-            update { it.withStatusUnlessManual(appContext.getString(R.string.status_saving_failed)) }
+            update { it.copy(settingsFeedback = appContext.getString(R.string.status_invalid_origin)) }
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -149,11 +149,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } ?: return@launch
             if (revision != saveRevision.get()) return@launch
             if (!result.saved) {
-                update { it.withStatusUnlessManual(appContext.getString(R.string.status_saving_failed)) }
+                update { it.copy(settingsFeedback = appContext.getString(R.string.status_saving_failed)) }
                 return@launch
             }
             refreshStaticStateOnIo(
-                statusOverride = appContext.getString(R.string.status_save_ok),
+                settingsFeedbackOverride = appContext.getString(R.string.status_save_ok),
                 incrementSaveRevision = true,
                 expectedSaveRevision = revision,
             )
@@ -194,10 +194,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testConnection() {
         val operation = operationRevision.incrementAndGet()
-        update { it.withStatusUnlessManual(appContext.getString(R.string.status_testing_connection)) }
+        update { it.copy(settingsFeedback = appContext.getString(R.string.status_testing_connection)) }
         viewModelScope.launch(Dispatchers.IO) {
             val cfg = currentConfigOrFail { message ->
-                update { state -> state.withStatusUnlessManual(message) }
+                update { state -> state.copy(settingsFeedback = message) }
             } ?: return@launch
             val resolution = wireGuardNetworkResolver.resolve(
                 tunnelName = cfg.tunnelName,
@@ -210,25 +210,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val vpnNetwork = when (resolution) {
                 is WireGuardNetworkResult.Ready -> resolution.network
                 WireGuardNetworkResult.MissingPackage -> {
-                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_test_wireguard_missing)) }
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_missing)) }
                     return@launch
                 }
                 WireGuardNetworkResult.PermissionMissing -> {
-                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_test_wireguard_permission)) }
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_permission)) }
+                    return@launch
+                }
+                WireGuardNetworkResult.TunnelNameMissing -> {
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_sync_tunnel_missing)) }
                     return@launch
                 }
                 WireGuardNetworkResult.ActiveVpnNotVerified -> {
-                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_test_vpn_unverified)) }
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_unverified)) }
                     return@launch
                 }
                 WireGuardNetworkResult.TimedOut -> {
-                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_test_vpn_missing)) }
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_missing)) }
                     return@launch
                 }
                 WireGuardNetworkResult.ActivationFailed,
                 WireGuardNetworkResult.PersistenceFailed,
                 -> {
-                    update { it.withStatusUnlessManual(appContext.getString(R.string.status_test_wireguard_unknown)) }
+                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_unknown)) }
                     return@launch
                 }
             }
@@ -239,7 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (operation != operationRevision.get()) return@launch
             when (configResult) {
                 is NetworkOutcome.Success -> update { state ->
-                    state.withStatusUnlessManual(appContext.getString(R.string.status_test_ok))
+                    state.copy(settingsFeedback = appContext.getString(R.string.status_test_ok))
                 }
                 is NetworkOutcome.Failure -> {
                     val error = when (configResult.reason) {
@@ -248,11 +252,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         else -> R.string.status_test_retryable
                     }
                     update { state ->
-                        state.withStatusUnlessManual(appContext.getString(error))
+                        state.copy(settingsFeedback = appContext.getString(error))
                     }
                 }
                 is NetworkOutcome.Retryable -> update { state ->
-                    state.withStatusUnlessManual(appContext.getString(R.string.status_test_retryable))
+                    state.copy(settingsFeedback = appContext.getString(R.string.status_test_retryable))
                 }
             }
         }
@@ -282,7 +286,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     manualSyncGate.finish()
                     update {
                         it.copy(
-                            status = appContext.getString(R.string.status_config_missing),
+                            status = appContext.getString(missingSyncPrerequisiteResource(prereq)),
                             manualSyncActive = false,
                         )
                     }
@@ -444,7 +448,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshStaticStateOnIo(
-        statusOverride: String? = null,
+        settingsFeedbackOverride: String? = null,
         incrementSaveRevision: Boolean = false,
         expectedSaveRevision: Int? = null,
     ) {
@@ -470,9 +474,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 permissionControlGranted = permissionControlGranted(),
                 wireGuardInstalled = wireGuardController.isWireGuardInstalled(),
                 scheduleStatus = scheduleStatus,
-                status = statusOverride?.let { candidate ->
-                    preserveManualSyncStatus(it.manualSyncActive, it.status, candidate)
-                } ?: it.status,
+                settingsFeedback = settingsFeedbackOverride ?: it.settingsFeedback,
                 savedConfigRevision = if (incrementSaveRevision) {
                     it.savedConfigRevision + 1
                 } else {
@@ -521,10 +523,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val config = store.loadForSync()
         if (config == null) {
             onFailure(appContext.getString(R.string.status_config_missing))
-            return null
-        }
-        if (!permissionReadGranted()) {
-            onFailure(appContext.getString(R.string.status_denied))
             return null
         }
         return config

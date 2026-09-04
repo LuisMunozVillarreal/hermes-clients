@@ -64,6 +64,9 @@ class CallLogSyncWorker(
             is WireGuardNetworkResult.Ready -> result.network
             WireGuardNetworkResult.MissingPackage -> return@withContext fail(SyncFailure.WIREGUARD_MISSING)
             WireGuardNetworkResult.PermissionMissing -> return@withContext fail(SyncFailure.WIREGUARD_PERMISSION)
+            WireGuardNetworkResult.TunnelNameMissing -> return@withContext fail(
+                SyncFailure.WIREGUARD_TUNNEL_MISSING,
+            )
             WireGuardNetworkResult.ActiveVpnNotVerified -> return@withContext fail(
                 SyncFailure.ACTIVE_VPN_UNVERIFIED,
             )

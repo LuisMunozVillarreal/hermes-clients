@@ -5,8 +5,11 @@ import com.lm3labs.calllogcompanion.data.NetworkTransportKind
 import com.lm3labs.calllogcompanion.data.ProbeDecision
 import com.lm3labs.calllogcompanion.data.confirmNetworkAfterActivationStage
 import com.lm3labs.calllogcompanion.data.decideAfterDirectProbe
+import com.lm3labs.calllogcompanion.data.missingWireGuardTunnelForFallback
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -83,6 +86,12 @@ class NetworkRouteDecisionTest {
         )
 
         assertEquals(ProbeDecision.REPROBE, decision)
+    }
+
+    @Test
+    fun `WireGuard fallback requires a tunnel name only after direct access fails`() {
+        assertFalse(missingWireGuardTunnelForFallback("Home tunnel"))
+        assertTrue(missingWireGuardTunnelForFallback("  "))
     }
 
     private fun network(netId: Int): Network = ShadowNetwork.newInstance(netId)

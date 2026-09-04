@@ -8,7 +8,8 @@
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/top_app_bar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
         android:background="@color/surface"
         android:elevation="0dp"
         android:paddingStart="8dp"
@@ -361,7 +362,8 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="16dp"
-                            android:hint="@string/hint_tunnel_name">
+                            android:hint="@string/hint_tunnel_name"
+                            app:helperText="@string/tunnel_name_helper">
 
                             <com.google.android.material.textfield.TextInputEditText
                                 android:id="@+id/edit_tunnel_name"
@@ -417,6 +419,16 @@
                             android:layout_height="56dp"
                             android:layout_marginTop="8dp"
                             android:text="@string/btn_test" />
+
+                        <TextView
+                            android:id="@+id/tv_settings_feedback"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:accessibilityLiveRegion="polite"
+                            android:text="@string/settings_feedback_initial"
+                            android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                            android:textColor="@color/on_surface_variant" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
