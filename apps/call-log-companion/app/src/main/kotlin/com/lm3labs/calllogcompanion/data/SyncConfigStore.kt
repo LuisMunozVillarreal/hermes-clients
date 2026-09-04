@@ -6,7 +6,6 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.nio.charset.StandardCharsets
-import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -100,15 +99,8 @@ class SyncConfigStore(
         val validatedOrigin = normalizeHttpsOrigin(origin)
         if (!validatedOrigin.isValid || validatedOrigin.normalized != origin) return null
 
-        return try {
-            SyncConfig(tunnel, origin, tokenProtector.decrypt(envelope))
-        } catch (_: GeneralSecurityException) {
-            clearCorruptToken()
-            null
-        } catch (_: Exception) {
-            clearCorruptToken()
-            null
-        }
+        val token = runCatching { tokenProtector.decrypt(envelope) }.getOrNull() ?: return null
+        return SyncConfig(tunnel, origin, token)
     }
 
     fun save(tunnelName: String, baseOrigin: String, token: String): SyncSaveResult {
@@ -119,8 +111,12 @@ class SyncConfigStore(
             return SyncSaveResult(false, false)
         }
         val envelope = if (trimmedToken.isBlank()) {
-            prefs.getString(PREF_TOKEN, null)?.takeIf { it.isNotBlank() }
+            val storedEnvelope = prefs.getString(PREF_TOKEN, null)?.takeIf { it.isNotBlank() }
                 ?: return SyncSaveResult(false, false)
+            val storedToken = runCatching { tokenProtector.decrypt(storedEnvelope) }.getOrNull()
+                ?: return SyncSaveResult(false, false)
+            if (!isValidBearerToken(storedToken)) return SyncSaveResult(false, false)
+            storedEnvelope
         } else {
             if (!isValidBearerToken(trimmedToken)) return SyncSaveResult(false, false)
             try {
@@ -142,6 +138,4 @@ class SyncConfigStore(
         .remove(PREF_ORIGIN)
         .remove(PREF_TOKEN)
         .commit()
-
-    private fun clearCorruptToken(): Boolean = prefs.edit().remove(PREF_TOKEN).commit()
 }

@@ -58,7 +58,7 @@ class SyncConfigStoreTest {
     }
 
     @Test
-    fun `corrupt ciphertext is cleared and requires pairing again`() {
+    fun `unreadable ciphertext is retained until the user replaces it`() {
         val store = SyncConfigStore(context, protector)
         val token = UUID.randomUUID().toString()
         assertTrue(store.save("tunnel", "https://gateway", token).saved)
@@ -66,7 +66,19 @@ class SyncConfigStoreTest {
         assertTrue(preferences.edit().putString("encrypted_token", "corrupt-envelope").commit())
 
         assertNull(store.loadForSync())
-        assertFalse(preferences.contains("encrypted_token"))
+        assertTrue(preferences.contains("encrypted_token"))
+    }
+
+    @Test
+    fun `blank token save does not accept an unreadable stored envelope`() {
+        val store = SyncConfigStore(context, protector)
+        val token = UUID.randomUUID().toString()
+        assertTrue(store.save("tunnel", "https://gateway", token).saved)
+        val preferences = context.getSharedPreferences("calllog_sync", Context.MODE_PRIVATE)
+        assertTrue(preferences.edit().putString("encrypted_token", "corrupt-envelope").commit())
+
+        assertFalse(store.save("tunnel", "https://gateway", "").saved)
+        assertTrue(preferences.contains("encrypted_token"))
     }
 
     @Test

@@ -17,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -87,6 +88,21 @@ class MainActivityModernUiTest {
             recreated.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId,
         )
         assertEquals(View.VISIBLE, recreated.findViewById<View>(R.id.page_settings).visibility)
+    }
+
+    @Test
+    fun `an empty restored activity state does not suppress persisted configuration hydration`() {
+        assertNull(restoredConfigDraft(Bundle()))
+
+        val savedState = Bundle().apply {
+            putString(STATE_DRAFT_TUNNEL_NAME, "Home tunnel")
+            putString(STATE_DRAFT_BASE_ORIGIN, "https://gateway")
+        }
+
+        assertEquals(
+            ConfigDraft("Home tunnel", "https://gateway"),
+            restoredConfigDraft(savedState),
+        )
     }
 
     @Test

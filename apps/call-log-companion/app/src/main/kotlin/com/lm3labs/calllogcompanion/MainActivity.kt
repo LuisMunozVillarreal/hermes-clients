@@ -29,6 +29,24 @@ import androidx.core.view.updatePadding
 private const val WG_CONTROL_PERMISSION = "com.wireguard.android.permission.CONTROL_TUNNELS"
 private const val STATE_RENDERED_SAVE_REVISION = "rendered_save_revision"
 private const val STATE_SELECTED_PAGE = "selected_page"
+internal const val STATE_DRAFT_TUNNEL_NAME = "draft_tunnel_name"
+internal const val STATE_DRAFT_BASE_ORIGIN = "draft_base_origin"
+
+data class ConfigDraft(val tunnelName: String, val baseOrigin: String)
+
+fun restoredConfigDraft(savedState: Bundle?): ConfigDraft? {
+    if (
+        savedState == null ||
+        !savedState.containsKey(STATE_DRAFT_TUNNEL_NAME) ||
+        !savedState.containsKey(STATE_DRAFT_BASE_ORIGIN)
+    ) {
+        return null
+    }
+    return ConfigDraft(
+        tunnelName = savedState.getString(STATE_DRAFT_TUNNEL_NAME).orEmpty(),
+        baseOrigin = savedState.getString(STATE_DRAFT_BASE_ORIGIN).orEmpty(),
+    )
+}
 
 fun formatInstalledVersion(versionName: String, versionCode: Int): String =
     "Version $versionName ($versionCode)"
@@ -91,12 +109,17 @@ class MainActivity : ComponentActivity() {
             insets
         }
         ViewCompat.requestApplyInsets(topAppBar)
-        configHydrated = savedInstanceState != null
+        val restoredDraft = restoredConfigDraft(savedInstanceState)
+        configHydrated = restoredDraft != null
         renderedSaveRevision = savedInstanceState?.getInt(STATE_RENDERED_SAVE_REVISION) ?: 0
 
         editTunnelName = findViewById(R.id.edit_tunnel_name)
         editBaseOrigin = findViewById(R.id.edit_base_origin)
         editBearerToken = findViewById(R.id.edit_bearer_token)
+        restoredDraft?.let { draft ->
+            editTunnelName.setText(draft.tunnelName)
+            editBaseOrigin.setText(draft.baseOrigin)
+        }
         val preserveUserInput = View.OnFocusChangeListener { _, hasFocus ->
             if (hasFocus) configHydrated = true
         }
@@ -205,6 +228,8 @@ class MainActivity : ComponentActivity() {
             STATE_SELECTED_PAGE,
             findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId,
         )
+        outState.putString(STATE_DRAFT_TUNNEL_NAME, editTunnelName.text.toString())
+        outState.putString(STATE_DRAFT_BASE_ORIGIN, editBaseOrigin.text.toString())
         super.onSaveInstanceState(outState)
     }
 
