@@ -1,5 +1,6 @@
 package com.lm3labs.calllogcompanion
 
+import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import androidx.test.core.app.ApplicationProvider
@@ -7,6 +8,7 @@ import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +55,36 @@ class MainActivityModernUiTest {
     }
 
     @Test
+    fun `sync progress uses a Material linear indicator`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+
+        assertTrue(activity.findViewById<View>(R.id.progress_sync) is LinearProgressIndicator)
+    }
+
+    @Test
+    fun `selected page survives activity recreation`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        controller.get().findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId =
+            R.id.nav_settings
+        val state = Bundle()
+        controller.saveInstanceState(state).pause().stop().destroy()
+
+        val recreated = Robolectric.buildActivity(MainActivity::class.java)
+            .create(state)
+            .start()
+            .restoreInstanceState(state)
+            .resume()
+            .visible()
+            .get()
+
+        assertEquals(
+            R.id.nav_settings,
+            recreated.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId,
+        )
+        assertEquals(View.VISIBLE, recreated.findViewById<View>(R.id.page_settings).visibility)
+    }
+
+    @Test
     fun `about and cancel controls remain discoverable`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val about = activity.findViewById<Button>(R.id.btn_about)
@@ -66,6 +98,7 @@ class MainActivityModernUiTest {
 
         about.performClick()
         val dialog = requireNotNull(ShadowDialog.getLatestDialog())
-        assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message).text.contains("Version 1.8 (9)"))
+        val installedVersion = formatInstalledVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message).text.contains(installedVersion))
     }
 }

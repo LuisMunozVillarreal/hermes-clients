@@ -25,6 +25,7 @@ import androidx.core.net.toUri
 
 private const val WG_CONTROL_PERMISSION = "com.wireguard.android.permission.CONTROL_TUNNELS"
 private const val STATE_RENDERED_SAVE_REVISION = "rendered_save_revision"
+private const val STATE_SELECTED_PAGE = "selected_page"
 
 fun formatInstalledVersion(versionName: String, versionCode: Int): String =
     "Version $versionName ($versionCode)"
@@ -101,6 +102,10 @@ class MainActivity : ComponentActivity() {
             showPage(item.itemId)
             true
         }
+        val selectedPage = savedInstanceState?.getInt(STATE_SELECTED_PAGE, R.id.nav_overview)
+            ?: R.id.nav_overview
+        bottomNavigation.selectedItemId = selectedPage
+        showPage(selectedPage)
         findViewById<Button>(R.id.btn_view_synced).setOnClickListener {
             bottomNavigation.selectedItemId = R.id.nav_synced
         }
@@ -181,6 +186,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(STATE_RENDERED_SAVE_REVISION, renderedSaveRevision)
+        outState.putInt(
+            STATE_SELECTED_PAGE,
+            findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId,
+        )
         super.onSaveInstanceState(outState)
     }
 

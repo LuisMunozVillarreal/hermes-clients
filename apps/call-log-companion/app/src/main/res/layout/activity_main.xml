@@ -92,7 +92,7 @@
                             android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
                             android:textColor="@color/on_primary_container" />
 
-                        <ProgressBar
+                        <com.google.android.material.progressindicator.LinearProgressIndicator
                             android:id="@+id/progress_sync"
                             style="@style/Widget.Material3.LinearProgressIndicator"
                             android:layout_width="match_parent"
