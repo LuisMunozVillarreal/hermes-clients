@@ -50,6 +50,8 @@
     <string name="status_denied">No data permission is granted. Allow call log or SMS access in Settings.</string>
     <string name="status_call_log_unavailable">Android could not read the call log; the last remote snapshot was not replaced.</string>
     <string name="status_sms_unavailable">Android could not read SMS messages; the last remote snapshot was not replaced.</string>
+    <string name="preview_call_log_unavailable">Android could not read the call log.</string>
+    <string name="preview_sms_unavailable">Android could not read SMS messages.</string>
     <string name="status_rationale_read">Call log access is required to include calls in the local summary.</string>
     <string name="status_rationale_sms">SMS access is required to include text messages. It is requested separately from call log access.</string>
     <string name="status_sms_denied">SMS access is denied. Enable it in Android Settings to include text messages.</string>
@@ -87,6 +89,7 @@
     <string name="status_sync_wireguard_timeout">WireGuard was requested, but no VPN network appeared. Check the exact tunnel name and enable “Allow remote control” in WireGuard.</string>
     <string name="status_sync_succeeded">Sync completed successfully.</string>
     <string name="status_sync_failed">Sync failed. Check permissions, configuration, WireGuard, and network access.</string>
+    <string name="status_sync_receiver_upgrade">The receiver does not support this upload route. Upgrade the receiver to the latest version.</string>
     <string name="status_sync_receipt_failed">The receiver accepted the upload, but this device could not securely save its receipt.</string>
     <string name="status_sync_state_unavailable">Sync is unavailable because Android could not verify the previous sync state. Reopen the app and try again.</string>
     <string name="status_sync_cancelled">Sync was cancelled.</string>

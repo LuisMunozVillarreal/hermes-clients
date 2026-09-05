@@ -185,7 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val callPreview = if (permissionReadGranted()) {
                 when (val result = repository.readCallSummary()) {
                     is CallLogReadResult.Success -> CallSummaryFormatter.formatList(result.summaries)
-                    CallLogReadResult.Unavailable -> appContext.getString(R.string.status_call_log_unavailable)
+                    CallLogReadResult.Unavailable -> appContext.getString(R.string.preview_call_log_unavailable)
                 }
             } else {
                 null
@@ -193,7 +193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val smsPreview = if (permissionSmsGranted()) {
                 when (val result = smsRepository.readRecentMessages()) {
                     is SmsReadResult.Success -> SmsMessageFormatter.formatMessages(result.messages)
-                    SmsReadResult.Unavailable -> appContext.getString(R.string.status_sms_unavailable)
+                    SmsReadResult.Unavailable -> appContext.getString(R.string.preview_sms_unavailable)
                 }
             } else {
                 null

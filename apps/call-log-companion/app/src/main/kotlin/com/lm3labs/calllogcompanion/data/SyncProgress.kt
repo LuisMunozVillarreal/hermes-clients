@@ -36,6 +36,7 @@ enum class SyncFailure {
     SMS_UNAVAILABLE,
     RECEIVER_UNAVAILABLE,
     UPLOAD_REJECTED,
+    RECEIVER_ROUTE_NOT_FOUND,
     RECEIPT_PERSISTENCE,
     ;
 
@@ -80,6 +81,7 @@ fun syncStatusResource(
         SyncFailure.UPLOAD_REJECTED,
         null,
         -> R.string.status_sync_failed
+        SyncFailure.RECEIVER_ROUTE_NOT_FOUND -> R.string.status_sync_receiver_upgrade
         SyncFailure.RECEIPT_PERSISTENCE -> R.string.status_sync_receipt_failed
     }
 }

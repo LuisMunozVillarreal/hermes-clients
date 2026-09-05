@@ -117,14 +117,20 @@ class CallLogSyncWorker(
         return@withContext when (runHealthWithRetry(client)) {
             is NetworkOutcome.Success -> {
                 publishStage(SyncStage.UPLOADING)
-                when (client.upload(payload)) {
+                when (val outcome = client.upload(payload)) {
                     is NetworkOutcome.Success -> {
                         receiptPersistenceFailure(lastSyncReceiptStore.saveSuccessfulPayload(payload))
                             ?.let(::fail)
                             ?: Result.success()
                     }
                     is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
-                    is NetworkOutcome.Failure -> fail(SyncFailure.UPLOAD_REJECTED)
+                    is NetworkOutcome.Failure -> fail(
+                        if (outcome.status == 404) {
+                            SyncFailure.RECEIVER_ROUTE_NOT_FOUND
+                        } else {
+                            SyncFailure.UPLOAD_REJECTED
+                        },
+                    )
                 }
             }
             is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
