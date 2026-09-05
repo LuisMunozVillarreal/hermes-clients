@@ -22,6 +22,6 @@ data class UploadSmsMessage(
 @Serializable
 data class UploadPayload(
     val generated_at: String,
-    val contacts: List<UploadContact>,
+    val contacts: List<UploadContact> = emptyList(),
     val messages: List<UploadSmsMessage> = emptyList(),
 )

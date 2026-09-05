@@ -109,6 +109,24 @@ class LastSyncReceiptStoreTest {
     }
 
     @Test
+    fun `sms-only receipt without contacts decodes and formats`() {
+        val payload = """
+            {
+              "generated_at": "2026-09-03T10:15:30Z",
+              "messages": [
+                {"address": "+155****1234", "body": "hi", "timestamp": "2026-09-03T09:30:00Z", "direction": "incoming", "read": true}
+              ]
+            }
+        """.trimIndent()
+
+        assertTrue(store.saveSuccessfulPayload(payload))
+        val rendered = formatLastSyncReceipt(requireNotNull(store.load()), ZoneId.of("UTC"))
+
+        assertEquals("3 Sep 2026, 10:15 · 0 contacts · 1 message", rendered.heading)
+        assertTrue(rendered.details.contains("+155****1234 · Incoming · Read · 3 Sep 2026, 09:30 — hi"))
+    }
+
+    @Test
     fun `observers receive a newly confirmed receipt`() = runTest {
         val payload = """{"generated_at":"2026-09-03T10:15:30Z","contacts":[]}"""
         val observed = async(start = CoroutineStart.UNDISPATCHED) {

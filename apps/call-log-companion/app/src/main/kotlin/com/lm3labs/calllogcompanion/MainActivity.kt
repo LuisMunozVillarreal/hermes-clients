@@ -71,6 +71,8 @@ fun permissionStatusResource(
     hasCallLogPermission -> R.string.permission_direct_only
     hasSmsPermission && hasControlPermission -> R.string.status_sms_wireguard
     hasSmsPermission -> R.string.status_sms_only
+    // Unreachable for the 8 valid permission combinations above; retained to satisfy Kotlin's
+    // when-expression exhaustiveness requirement.
     else -> R.string.status_denied
 }
 
@@ -132,7 +134,10 @@ class MainActivity : ComponentActivity() {
             viewModel.refreshStaticState()
             viewModel.refreshSummary()
         } else {
-            viewModel.showPermissionStatus(getString(R.string.status_rationale_sms))
+            val rationale = shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)
+            viewModel.showPermissionStatus(
+                getString(if (rationale) R.string.status_rationale_sms else R.string.status_sms_denied),
+            )
         }
     }
 

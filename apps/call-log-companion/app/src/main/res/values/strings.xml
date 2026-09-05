@@ -52,6 +52,7 @@
     <string name="status_sms_unavailable">Android could not read SMS messages; the last remote snapshot was not replaced.</string>
     <string name="status_rationale_read">Call log access is required to include calls in the local summary.</string>
     <string name="status_rationale_sms">SMS access is required to include text messages. It is requested separately from call log access.</string>
+    <string name="status_sms_denied">SMS access is denied. Enable it in Android Settings to include text messages.</string>
     <string name="status_rationale_wg">WireGuard control is required when the private receiver is not reachable directly.</string>
     <string name="status_wireguard_missing">WireGuard is not installed or accessible.</string>
     <string name="status_wireguard_permission_revoked">WireGuard fallback permission is not granted.</string>

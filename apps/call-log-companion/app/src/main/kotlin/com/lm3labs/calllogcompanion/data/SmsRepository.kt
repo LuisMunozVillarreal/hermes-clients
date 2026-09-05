@@ -3,12 +3,11 @@ package com.lm3labs.calllogcompanion.data
 import android.content.ContentResolver
 import android.content.Context
 import android.provider.Telephony
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_SMS_MESSAGES
 import com.lm3labs.calllogcompanion.domain.SmsDirectionMapper
 import com.lm3labs.calllogcompanion.domain.SmsMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-private const val MAX_SMS_MESSAGES = 500
 
 sealed class SmsReadResult {
     data class Success(val messages: List<SmsMessage>) : SmsReadResult()
