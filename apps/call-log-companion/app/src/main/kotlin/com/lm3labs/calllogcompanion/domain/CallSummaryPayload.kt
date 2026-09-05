@@ -1,7 +1,6 @@
 package com.lm3labs.calllogcompanion.domain
 
 import kotlinx.serialization.Serializable
-import java.time.Instant
 
 @Serializable
 data class UploadContact(
@@ -12,7 +11,17 @@ data class UploadContact(
 )
 
 @Serializable
+data class UploadSmsMessage(
+    val address: String,
+    val body: String,
+    val timestamp: String,
+    val direction: String,
+    val read: Boolean,
+)
+
+@Serializable
 data class UploadPayload(
     val generated_at: String,
     val contacts: List<UploadContact>,
+    val messages: List<UploadSmsMessage> = emptyList(),
 )

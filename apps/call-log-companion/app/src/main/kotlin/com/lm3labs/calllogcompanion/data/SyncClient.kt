@@ -24,7 +24,7 @@ private const val JSON_MIME = "application/json"
 
 object NormalizeConstants {
     const val HEALTH_PATH = "/v1/health"
-    const val SUMMARIES_PATH = "/v1/call-summaries"
+    const val PHONE_DATA_PATH = "/v1/phone-data"
 }
 
 sealed class NetworkOutcome {
@@ -82,7 +82,7 @@ class SyncClient(
     suspend fun upload(payloadJson: String): NetworkOutcome {
         val mediaType = JSON_MIME.toMediaType()
         val request = Request.Builder()
-            .url(configOrigin + NormalizeConstants.SUMMARIES_PATH)
+            .url(configOrigin + NormalizeConstants.PHONE_DATA_PATH)
             .post(payloadJson.toRequestBody(mediaType))
             .header("Authorization", "Bearer $token")
             .header("Content-Type", JSON_MIME)

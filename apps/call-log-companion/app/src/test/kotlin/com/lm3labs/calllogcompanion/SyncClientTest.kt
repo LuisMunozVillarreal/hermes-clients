@@ -84,7 +84,7 @@ class SyncClientTest {
         server.enqueue(MockResponse().setResponseCode(201))
         assertEquals(NetworkOutcome.Success, client.upload("{\"contacts\":[]}"))
         val request = server.takeRequest()
-        assertEquals("/v1/call-summaries", request.path)
+        assertEquals("/v1/phone-data", request.path)
         assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
         assertEquals("{\"contacts\":[]}", request.body.readUtf8())
 

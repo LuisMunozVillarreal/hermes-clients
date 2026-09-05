@@ -9,28 +9,60 @@ import org.junit.Test
 
 class SyncPrerequisitesTest {
     @Test
-    fun `sync requires call log access and valid config but not location access`() {
-        val satisfied = SyncPrerequisites(
-            hasReadPermission = true,
+    fun `sync requires valid config and at least one data permission`() {
+        val callOnly = SyncPrerequisites(
+            hasCallLogPermission = true,
+            hasSmsPermission = false,
             hasValidConfig = true,
         )
-        assertTrue(satisfied.isSatisfied())
-        assertFalse(satisfied.copy(hasReadPermission = false).isSatisfied())
-        assertFalse(satisfied.copy(hasValidConfig = false).isSatisfied())
+        assertTrue(callOnly.hasAnyDataPermission())
+        assertTrue(callOnly.isSatisfied())
+        assertTrue(callOnly.copy(hasSmsPermission = false).isSatisfied())
+
+        val smsOnly = SyncPrerequisites(
+            hasCallLogPermission = false,
+            hasSmsPermission = true,
+            hasValidConfig = true,
+        )
+        assertTrue(smsOnly.hasAnyDataPermission())
+        assertTrue(smsOnly.isSatisfied())
+
+        assertFalse(
+            SyncPrerequisites(false, false, true).isSatisfied(),
+        )
+        assertFalse(callOnly.copy(hasValidConfig = false).isSatisfied())
     }
 
     @Test
-    fun `missing call log access is reported before missing configuration`() {
+    fun `missing any data permission is reported before missing configuration`() {
         assertEquals(
             R.string.status_denied,
             missingSyncPrerequisiteResource(
-                SyncPrerequisites(hasReadPermission = false, hasValidConfig = false),
+                SyncPrerequisites(
+                    hasCallLogPermission = false,
+                    hasSmsPermission = false,
+                    hasValidConfig = false,
+                ),
             ),
         )
         assertEquals(
             R.string.status_config_missing,
             missingSyncPrerequisiteResource(
-                SyncPrerequisites(hasReadPermission = true, hasValidConfig = false),
+                SyncPrerequisites(
+                    hasCallLogPermission = true,
+                    hasSmsPermission = false,
+                    hasValidConfig = false,
+                ),
+            ),
+        )
+        assertEquals(
+            R.string.status_config_missing,
+            missingSyncPrerequisiteResource(
+                SyncPrerequisites(
+                    hasCallLogPermission = false,
+                    hasSmsPermission = true,
+                    hasValidConfig = false,
+                ),
             ),
         )
     }

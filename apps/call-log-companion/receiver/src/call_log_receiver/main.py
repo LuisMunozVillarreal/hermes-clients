@@ -18,18 +18,26 @@ import orjson
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 import uvicorn
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 LOGGER: Final = logging.getLogger("call_log_receiver")
-# Sized above the worst-case valid 500 × 120-character JSON contract, while still bounded.
-MAX_BODY_BYTES: Final = 1024 * 1024
+# Sized above the worst-case valid unified payload: 500 contacts (120-character names) plus
+# 500 SMS messages (4000-character bodies and 320-character addresses). Each character can be
+# up to 4 UTF-8 bytes, so the theoretical worst case is roughly
+#   500 × (4000 + 320 + ~80) × 4  ≈ 8.8 MiB  (messages)
+# + 500 × (120 + ~60) × 4         ≈ 0.4 MiB  (contacts)
+# ≈ 9.2 MiB before JSON structure. 16 MiB keeps a comfortable margin while still bounded.
+MAX_BODY_BYTES: Final = 16 * 1024 * 1024
 MAX_CONTACTS: Final = 500
 MAX_CONTACT_NAME_LENGTH: Final = 120
+MAX_SMS_MESSAGES: Final = 500
+MAX_ADDRESS_LENGTH: Final = 320
+MAX_BODY_LENGTH: Final = 4000
 MIN_TIMESTAMP: Final = datetime(2000, 1, 1, tzinfo=timezone.utc)
 MAX_CLOCK_SKEW: Final = timedelta(minutes=5)
-AUTHENTICATED_PATHS: Final = frozenset({"/v1/health", "/v1/call-summaries"})
+AUTHENTICATED_PATHS: Final = frozenset({"/v1/health", "/v1/phone-data", "/v1/call-summaries"})
 BEARER_TOKEN_PATTERN: Final = re.compile(r"^[A-Za-z0-9._~+\-/]+={0,2}$")
 PRIVATE_BIND_NETWORKS: Final = tuple(
     ipaddress.ip_network(network)
@@ -176,9 +184,40 @@ class ContactSummary(BaseModel):
         return _normalize_datetime(value)
 
 
+class SmsMessage(BaseModel):
+    address: StrictStr = Field(min_length=1, max_length=MAX_ADDRESS_LENGTH)
+    body: StrictStr = Field(max_length=MAX_BODY_LENGTH)
+    timestamp: datetime
+    direction: Literal["incoming", "outgoing", "other"]
+    read: StrictBool
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("address")
+    @classmethod
+    def trim_and_validate_address(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("invalid address")
+        return trimmed
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def require_timestamp_string(cls, value: object) -> object:
+        if not isinstance(value, str):
+            raise ValueError("timestamp must be an ISO-8601 string")
+        return value
+
+    @field_validator("timestamp")
+    @classmethod
+    def validate_timestamp(cls, value: datetime) -> datetime:
+        return _normalize_datetime(value)
+
+
 class CallSummariesPayload(BaseModel):
     generated_at: datetime
     contacts: list[ContactSummary] = Field(max_length=MAX_CONTACTS)
+    messages: list[SmsMessage] = Field(default_factory=list, max_length=MAX_SMS_MESSAGES)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -198,6 +237,12 @@ class CallSummariesPayload(BaseModel):
     def validate_call_order(self) -> "CallSummariesPayload":
         if any(contact.last_call_at > self.generated_at for contact in self.contacts):
             raise ValueError("call timestamp after snapshot generation")
+        return self
+
+    @model_validator(mode="after")
+    def validate_message_order(self) -> "CallSummariesPayload":
+        if any(message.timestamp > self.generated_at for message in self.messages):
+            raise ValueError("message timestamp after snapshot generation")
         return self
 
 
@@ -327,11 +372,18 @@ def build_app(token: str, output_path: Path) -> FastAPI:
     def health(_: None = Depends(authorize)):
         return {"status": "ok"}
 
-    @app.post("/v1/call-summaries", status_code=201)
-    def upload(payload: CallSummariesPayload, _: None = Depends(authorize)):
+    def store_snapshot(payload: CallSummariesPayload) -> dict[str, str]:
         if not _write_if_newer(output_path, payload.model_dump(mode="json")):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale snapshot")
         return {"status": "accepted"}
+
+    @app.post("/v1/call-summaries", status_code=201)
+    def upload_call_summaries(payload: CallSummariesPayload, _: None = Depends(authorize)):
+        return store_snapshot(payload)
+
+    @app.post("/v1/phone-data", status_code=201)
+    def upload_phone_data(payload: CallSummariesPayload, _: None = Depends(authorize)):
+        return store_snapshot(payload)
 
     return app
 

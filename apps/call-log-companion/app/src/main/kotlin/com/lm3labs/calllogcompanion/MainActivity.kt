@@ -51,6 +51,12 @@ fun restoredConfigDraft(savedState: Bundle?): ConfigDraft? {
 fun formatInstalledVersion(versionName: String, versionCode: Int): String =
     "Version $versionName ($versionCode)"
 
+fun isPreviewAvailable(
+    hasCallLogPermission: Boolean,
+    hasSmsPermission: Boolean,
+    loading: Boolean,
+): Boolean = (hasCallLogPermission || hasSmsPermission) && !loading
+
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
@@ -62,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var summaryText: TextView
     private lateinit var refreshButton: Button
     private lateinit var callLogPermissionButton: Button
+    private lateinit var smsPermissionButton: Button
     private lateinit var wireGuardPermissionButton: Button
     private lateinit var syncButton: Button
     private lateinit var cancelSyncButton: Button
@@ -92,6 +99,17 @@ class MainActivity : ComponentActivity() {
                 viewModel.showPermissionStatus(getString(R.string.permission_direct_only))
             }
             else -> viewModel.showPermissionStatus("")
+        }
+    }
+
+    private val smsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onSmsPermissionChanged(granted)
+        if (granted) {
+            viewModel.refreshStaticState()
+        } else {
+            viewModel.showPermissionStatus(getString(R.string.status_rationale_sms))
         }
     }
 
@@ -154,6 +172,11 @@ class MainActivity : ComponentActivity() {
         callLogPermissionButton = findViewById(R.id.btn_permission)
         callLogPermissionButton.setOnClickListener {
             permissionLauncher.launch(arrayOf(Manifest.permission.READ_CALL_LOG))
+        }
+
+        smsPermissionButton = findViewById(R.id.btn_sms_permission)
+        smsPermissionButton.setOnClickListener {
+            smsPermissionLauncher.launch(Manifest.permission.READ_SMS)
         }
 
         wireGuardPermissionButton = findViewById(R.id.btn_wireguard_permission)
@@ -245,6 +268,8 @@ class MainActivity : ComponentActivity() {
                     getString(R.string.permission_granted)
                 state.permissionReadGranted ->
                     getString(R.string.permission_direct_only)
+                state.permissionSmsGranted ->
+                    getString(R.string.status_sms_only)
                 else -> getString(R.string.status_denied)
             }
         }
@@ -260,6 +285,10 @@ class MainActivity : ComponentActivity() {
         callLogPermissionButton.setText(
             if (state.permissionReadGranted) R.string.call_log_permission_granted else R.string.btn_permission,
         )
+        smsPermissionButton.isEnabled = !state.permissionSmsGranted
+        smsPermissionButton.setText(
+            if (state.permissionSmsGranted) R.string.sms_permission_granted else R.string.btn_sms_permission,
+        )
         wireGuardPermissionButton.isEnabled = !state.permissionControlGranted
         wireGuardPermissionButton.setText(
             if (state.permissionControlGranted) R.string.wireguard_permission_granted
@@ -274,7 +303,11 @@ class MainActivity : ComponentActivity() {
         settingsFeedbackText.text = state.settingsFeedback.ifBlank {
             getString(R.string.settings_feedback_initial)
         }
-        refreshButton.isEnabled = state.permissionReadGranted && !state.loadingSummary
+        refreshButton.isEnabled = isPreviewAvailable(
+            hasCallLogPermission = state.permissionReadGranted,
+            hasSmsPermission = state.permissionSmsGranted,
+            loading = state.loadingSummary,
+        )
         if (state.savedConfigRevision > renderedSaveRevision) {
             renderedSaveRevision = state.savedConfigRevision
             editBearerToken.text.clear()

@@ -58,4 +58,20 @@ class SyncProgressTest {
             syncStatusResource(WorkInfo.State.FAILED, null, SyncFailure.WIREGUARD_TIMEOUT),
         )
     }
+
+    @Test
+    fun `running work exposes the SMS reading stage`() {
+        assertEquals(
+            R.string.status_sync_reading_sms,
+            syncStatusResource(WorkInfo.State.RUNNING, SyncStage.READING_SMS, null),
+        )
+    }
+
+    @Test
+    fun `failed work exposes SMS read failure`() {
+        assertEquals(
+            R.string.status_sms_unavailable,
+            syncStatusResource(WorkInfo.State.FAILED, null, SyncFailure.SMS_UNAVAILABLE),
+        )
+    }
 }

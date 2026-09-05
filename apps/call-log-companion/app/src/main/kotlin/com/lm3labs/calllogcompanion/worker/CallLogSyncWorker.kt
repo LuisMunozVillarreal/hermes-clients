@@ -14,6 +14,8 @@ import com.lm3labs.calllogcompanion.data.KEY_SYNC_STAGE
 import com.lm3labs.calllogcompanion.data.LastSyncReceiptStore
 import com.lm3labs.calllogcompanion.data.NetworkOutcome
 import com.lm3labs.calllogcompanion.data.NetworkPrivateDns
+import com.lm3labs.calllogcompanion.data.SmsReadResult
+import com.lm3labs.calllogcompanion.data.SmsRepository
 import com.lm3labs.calllogcompanion.data.SyncClient
 import com.lm3labs.calllogcompanion.data.SyncConfig
 import com.lm3labs.calllogcompanion.data.SyncConfigStore
@@ -31,6 +33,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_HEALTH_PROBES = 3
 private const val MAX_WORKER_ATTEMPTS = 3
 private const val PERMISSION_READ_CALL_LOG = android.Manifest.permission.READ_CALL_LOG
+private const val PERMISSION_READ_SMS = android.Manifest.permission.READ_SMS
 
 fun shouldRetryWorker(runAttemptCount: Int): Boolean =
     runAttemptCount + 1 < MAX_WORKER_ATTEMPTS
@@ -44,13 +47,16 @@ class CallLogSyncWorker(
 ) : CoroutineWorker(context, params) {
     private val store = SyncConfigStore(context)
     private val repository = CallLogRepository(context)
+    private val smsRepository = SmsRepository(context)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(context)
     private val receiverTls = buildReceiverTlsConfig(context)
     private val lastSyncReceiptStore = LastSyncReceiptStore(context)
 
     override suspend fun doWork(): Result = executionGate.runExclusive {
         withContext(Dispatchers.IO) {
-        if (!hasRequiredPermissions()) return@withContext fail(SyncFailure.MISSING_PERMISSION)
+        val hasCallLog = hasCallLogPermission()
+        val hasSms = hasSmsPermission()
+        if (!hasCallLog && !hasSms) return@withContext fail(SyncFailure.MISSING_PERMISSION)
         val config = store.loadForSync() ?: return@withContext fail(SyncFailure.MISSING_CONFIG)
         val selectedNetwork = when (
             val result = wireGuardNetworkResolver.resolve(
@@ -81,15 +87,32 @@ class CallLogSyncWorker(
             )
         }
 
-        publishStage(SyncStage.READING_CALL_LOG)
-        val summaries = when (val readResult = repository.readCallSummary()) {
-            is CallLogReadResult.Success -> readResult.summaries
-            CallLogReadResult.Unavailable -> return@withContext retryOrFail(
-                SyncFailure.CALL_LOG_UNAVAILABLE,
-            )
+        val summaries = if (hasCallLog) {
+            publishStage(SyncStage.READING_CALL_LOG)
+            when (val readResult = repository.readCallSummary()) {
+                is CallLogReadResult.Success -> readResult.summaries
+                CallLogReadResult.Unavailable -> return@withContext retryOrFail(
+                    SyncFailure.CALL_LOG_UNAVAILABLE,
+                )
+            }
+        } else {
+            emptyList()
         }
+
+        val messages = if (hasSms) {
+            publishStage(SyncStage.READING_SMS)
+            when (val readResult = smsRepository.readRecentMessages()) {
+                is SmsReadResult.Success -> readResult.messages
+                SmsReadResult.Unavailable -> return@withContext retryOrFail(
+                    SyncFailure.SMS_UNAVAILABLE,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         val client = createClient(config, selectedNetwork)
-        val payload = buildUploadPayloadJson(summaries)
+        val payload = buildUploadPayloadJson(summaries, messages)
         publishStage(SyncStage.CHECKING_RECEIVER)
         return@withContext when (runHealthWithRetry(client)) {
             is NetworkOutcome.Success -> {
@@ -140,10 +163,16 @@ class CallLogSyncWorker(
     private fun retryOrFail(reason: SyncFailure): Result =
         if (shouldRetryWorker(runAttemptCount)) Result.retry() else fail(reason)
 
-    private fun hasRequiredPermissions(): Boolean =
+    private fun hasCallLogPermission(): Boolean =
         ContextCompat.checkSelfPermission(
             applicationContext,
             PERMISSION_READ_CALL_LOG,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasSmsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            applicationContext,
+            PERMISSION_READ_SMS,
         ) == PackageManager.PERMISSION_GRANTED
 
     private companion object {

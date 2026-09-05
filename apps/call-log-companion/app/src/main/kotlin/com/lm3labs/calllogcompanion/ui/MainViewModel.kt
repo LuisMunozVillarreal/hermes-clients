@@ -22,6 +22,8 @@ import com.lm3labs.calllogcompanion.data.SyncFailure
 import com.lm3labs.calllogcompanion.data.SyncPrerequisites
 import com.lm3labs.calllogcompanion.data.SyncScheduler
 import com.lm3labs.calllogcompanion.data.SyncStage
+import com.lm3labs.calllogcompanion.data.SmsReadResult
+import com.lm3labs.calllogcompanion.data.SmsRepository
 import com.lm3labs.calllogcompanion.data.WireGuardController
 import com.lm3labs.calllogcompanion.data.WireGuardNetworkResolver
 import com.lm3labs.calllogcompanion.data.WireGuardNetworkResult
@@ -32,6 +34,7 @@ import com.lm3labs.calllogcompanion.data.missingSyncPrerequisiteResource
 import com.lm3labs.calllogcompanion.data.syncStatusResource
 import com.lm3labs.calllogcompanion.data.formatLastSyncReceipt
 import com.lm3labs.calllogcompanion.domain.CallSummaryFormatter
+import com.lm3labs.calllogcompanion.domain.SmsMessageFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -49,6 +52,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class MainUiState(
     val permissionReadGranted: Boolean = false,
+    val permissionSmsGranted: Boolean = false,
     val permissionControlGranted: Boolean = false,
     val wireGuardInstalled: Boolean = false,
     val tunnelName: String = "",
@@ -93,6 +97,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val wireGuardController = WireGuardController(appContext)
     private val scheduler = SyncScheduler(appContext)
     private val repository = CallLogRepository(appContext)
+    private val smsRepository = SmsRepository(appContext)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(appContext)
     private val receiverTls = buildReceiverTlsConfig(appContext)
     private val lastSyncReceiptStore = LastSyncReceiptStore(appContext)
@@ -118,12 +123,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onPermissionStateChanged(result: Map<String, Boolean>) {
         val updatedRead = result[Manifest.permission.READ_CALL_LOG] ?: permissionReadGranted()
         val updatedControl = result[WG_CONTROL_PERMISSION] ?: permissionControlGranted()
+        val updatedSms = result[Manifest.permission.READ_SMS] ?: permissionSmsGranted()
         update {
             it.copy(
                 permissionReadGranted = updatedRead,
+                permissionSmsGranted = updatedSms,
                 permissionControlGranted = updatedControl,
             )
         }
+        refreshSchedule()
+    }
+
+    fun onSmsPermissionChanged(granted: Boolean) {
+        update { it.copy(permissionSmsGranted = granted) }
         refreshSchedule()
     }
 
@@ -161,7 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshSummary() {
-        if (!permissionReadGranted()) {
+        if (!permissionReadGranted() && !permissionSmsGranted()) {
             update { it.withStatusUnlessManual(appContext.getString(R.string.status_denied)) }
             return
         }
@@ -170,24 +182,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .copy(loadingSummary = true)
         }
         viewModelScope.launch(Dispatchers.IO) {
-            when (val result = repository.readCallSummary()) {
-                is CallLogReadResult.Success -> update {
-                    it.copy(
-                        summaryText = CallSummaryFormatter.formatList(result.summaries),
-                        loadingSummary = false,
-                        status = preserveManualSyncStatus(it.manualSyncActive, it.status, ""),
-                    )
+            val callPreview = if (permissionReadGranted()) {
+                when (val result = repository.readCallSummary()) {
+                    is CallLogReadResult.Success -> CallSummaryFormatter.formatList(result.summaries)
+                    CallLogReadResult.Unavailable -> appContext.getString(R.string.status_call_log_unavailable)
                 }
-                CallLogReadResult.Unavailable -> update {
-                    it.copy(
-                        loadingSummary = false,
-                        status = preserveManualSyncStatus(
-                            it.manualSyncActive,
-                            it.status,
-                            appContext.getString(R.string.status_call_log_unavailable),
-                        ),
-                    )
+            } else {
+                null
+            }
+            val smsPreview = if (permissionSmsGranted()) {
+                when (val result = smsRepository.readRecentMessages()) {
+                    is SmsReadResult.Success -> SmsMessageFormatter.formatMessages(result.messages)
+                    SmsReadResult.Unavailable -> appContext.getString(R.string.status_sms_unavailable)
                 }
+            } else {
+                null
+            }
+            val combined = listOfNotNull(callPreview, smsPreview).joinToString("\n\n").ifBlank {
+                appContext.getString(R.string.status_call_log_unavailable)
+            }
+            update {
+                it.copy(
+                    summaryText = combined,
+                    loadingSummary = false,
+                    status = preserveManualSyncStatus(it.manualSyncActive, it.status, ""),
+                )
             }
         }
     }
@@ -471,6 +490,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasStoredConfig = fullConfigAvailable,
                 configLoaded = true,
                 permissionReadGranted = permissionReadGranted(),
+                permissionSmsGranted = permissionSmsGranted(),
                 permissionControlGranted = permissionControlGranted(),
                 wireGuardInstalled = wireGuardController.isWireGuardInstalled(),
                 scheduleStatus = scheduleStatus,
@@ -502,6 +522,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Manifest.permission.READ_CALL_LOG,
         ) == PackageManager.PERMISSION_GRANTED
 
+    private fun permissionSmsGranted(): Boolean =
+        ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+
     private fun permissionControlGranted(): Boolean =
         ContextCompat.checkSelfPermission(
             appContext,
@@ -510,11 +536,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun currentPrerequisites(): SyncPrerequisites =
         SyncPrerequisites(
-            hasReadPermission = permissionReadGranted(),
+            hasCallLogPermission = permissionReadGranted(),
+            hasSmsPermission = permissionSmsGranted(),
             hasValidConfig = store.loadForSync() != null,
         )
 
     fun hasReadPermission(): Boolean = permissionReadGranted()
+    fun hasSmsPermission(): Boolean = permissionSmsGranted()
     fun hasControlPermission(): Boolean = permissionControlGranted()
 
     private fun currentConfigOrFail(

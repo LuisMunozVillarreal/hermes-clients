@@ -46,7 +46,7 @@ class LastSyncReceiptStoreTest {
         val receipt = requireNotNull(store.load())
         val rendered = formatLastSyncReceipt(receipt, ZoneId.of("UTC"))
 
-        assertEquals("3 Sep 2026, 10:15 · 2 contacts", rendered.heading)
+        assertEquals("3 Sep 2026, 10:15 · 2 contacts · 0 messages", rendered.heading)
         assertTrue(rendered.details.contains("Alice · Incoming · 2 calls · 3 Sep 2026, 09:00"))
         assertTrue(rendered.details.contains("Bob · Outgoing · 1 call · 2 Sep 2026, 18:30"))
         assertFalse(rendered.details.contains("+44"))
@@ -82,8 +82,30 @@ class LastSyncReceiptStoreTest {
         assertTrue(store.saveSuccessfulPayload(payload))
         val rendered = formatLastSyncReceipt(requireNotNull(store.load()), ZoneId.of("UTC"))
 
-        assertEquals("3 Sep 2026, 10:15 · 0 contacts", rendered.heading)
-        assertEquals("No named contacts were included in this upload.", rendered.details)
+        assertEquals("3 Sep 2026, 10:15 · 0 contacts · 0 messages", rendered.heading)
+        assertEquals("No calls or SMS were included in this upload.", rendered.details)
+    }
+
+    @Test
+    fun `receipt shows SMS messages alongside calls`() {
+        val payload = """
+            {
+              "generated_at": "2026-09-03T10:15:30Z",
+              "contacts": [{"contact": "Alice", "last_call_at": "2026-09-03T09:00:00Z", "last_direction": "incoming", "call_count": 2}],
+              "messages": [
+                {"address": "+15551234", "body": "see you soon", "timestamp": "2026-09-03T09:30:00Z", "direction": "incoming", "read": false},
+                {"address": "+15559999", "body": "ok", "timestamp": "2026-09-03T09:31:00Z", "direction": "outgoing", "read": true}
+              ]
+            }
+        """.trimIndent()
+
+        assertTrue(store.saveSuccessfulPayload(payload))
+        val rendered = formatLastSyncReceipt(requireNotNull(store.load()), ZoneId.of("UTC"))
+
+        assertEquals("3 Sep 2026, 10:15 · 1 contact · 2 messages", rendered.heading)
+        assertTrue(rendered.details.contains("Alice · Incoming · 2 calls"))
+        assertTrue(rendered.details.contains("+15551234 · Incoming · Unread · 3 Sep 2026, 09:30 — see you soon"))
+        assertTrue(rendered.details.contains("+15559999 · Outgoing · Read · 3 Sep 2026, 09:31 — ok"))
     }
 
     @Test

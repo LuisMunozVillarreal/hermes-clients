@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 import pytest
 
 from call_log_receiver.main import (
+    MAX_ADDRESS_LENGTH,
     MAX_BODY_BYTES,
+    MAX_BODY_LENGTH,
+    MAX_SMS_MESSAGES,
     BodyLimitMiddleware,
     ConfigError,
     ReceiverConfig,
@@ -497,3 +500,154 @@ def test_bind_requires_private_non_wildcard_ip_literal(bind: str) -> None:
 @pytest.mark.parametrize("bind", ["10.0.0.2", "fd00::2"])
 def test_bind_accepts_private_wireguard_ip_literals(bind: str) -> None:
     assert _bound_bind_host(bind) == bind
+
+
+def valid_sms(
+    body: str = "hello",
+    address: str = "+15551234",
+    read: bool = True,
+) -> dict[str, object]:
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    return {
+        "address": address,
+        "body": body,
+        "timestamp": (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
+        "direction": "incoming",
+        "read": read,
+    }
+
+
+def valid_unified_payload() -> dict[str, object]:
+    payload = valid_payload()
+    payload["messages"] = [valid_sms()]
+    return payload
+
+
+def test_phone_data_endpoint_accepts_unified_payload(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+    payload = valid_unified_payload()
+
+    response = client.post("/v1/phone-data", headers=auth(token), json=payload)
+
+    assert response.status_code == 201
+    assert response.json() == {"status": "accepted"}
+    stored = json.loads(output.read_text())
+    assert stored["messages"][0]["body"] == "hello"
+    assert stored["messages"][0]["address"] == "+15551234"
+    assert stored["messages"][0]["direction"] == "incoming"
+    assert stored["messages"][0]["read"] is True
+
+
+def test_legacy_endpoint_defaults_messages_to_empty(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+
+    response = client.post("/v1/call-summaries", headers=auth(token), json=valid_payload())
+
+    assert response.status_code == 201
+    assert json.loads(output.read_text())["messages"] == []
+
+
+def test_phone_data_endpoint_is_authenticated(tmp_path: Path) -> None:
+    token = make_token()
+    client, _ = client_for(tmp_path, token)
+
+    assert client.post("/v1/phone-data", json=valid_unified_payload()).status_code == 401
+    assert (
+        client.post("/v1/phone-data", headers=auth(make_token()), json=valid_unified_payload()).status_code
+        == 401
+    )
+
+
+def test_sms_validation_is_strict_generic_and_does_not_echo_input(tmp_path: Path) -> None:
+    token = make_token()
+    client, _ = client_for(tmp_path, token)
+    payload = valid_unified_payload()
+    payload["messages"][0]["address"] = "REJECTED_ADDRESS_SENTINEL"  # type: ignore[index]
+    payload["messages"][0]["unexpected"] = "REJECTED_VALUE_SENTINEL"  # type: ignore[index]
+
+    response = client.post("/v1/phone-data", headers=auth(token), json=payload)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "invalid payload"}
+    assert "REJECTED_ADDRESS_SENTINEL" not in response.text
+    assert "REJECTED_VALUE_SENTINEL" not in response.text
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "blank_address",
+        "long_address",
+        "long_body",
+        "too_old_timestamp",
+        "future_timestamp",
+        "naive_timestamp",
+        "after_generation",
+        "unknown_direction",
+        "read_not_bool",
+        "timestamp_not_string",
+    ],
+)
+def test_sms_bounds_are_enforced(tmp_path: Path, mutation: str) -> None:
+    token = make_token()
+    client, _ = client_for(tmp_path, token)
+    payload = valid_unified_payload()
+    message = payload["messages"][0]  # type: ignore[index]
+    if mutation == "blank_address":
+        message["address"] = "   "
+    elif mutation == "long_address":
+        message["address"] = "A" * (MAX_ADDRESS_LENGTH + 1)
+    elif mutation == "long_body":
+        message["body"] = "B" * (MAX_BODY_LENGTH + 1)
+    elif mutation == "too_old_timestamp":
+        message["timestamp"] = "1999-12-31T23:59:59Z"
+    elif mutation == "future_timestamp":
+        message["timestamp"] = "2100-01-01T00:00:00Z"
+    elif mutation == "naive_timestamp":
+        message["timestamp"] = "2026-01-01T00:00:00"
+    elif mutation == "after_generation":
+        generated = datetime.now(timezone.utc).replace(microsecond=0)
+        payload["generated_at"] = generated.isoformat().replace("+00:00", "Z")
+        message["timestamp"] = (generated + timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+    elif mutation == "unknown_direction":
+        message["direction"] = "sideways"
+    elif mutation == "read_not_bool":
+        message["read"] = "true"
+    else:
+        message["timestamp"] = 1_700_000_000
+
+    response = client.post("/v1/phone-data", headers=auth(token), json=payload)
+    assert response.status_code == 422
+    assert response.json() == {"detail": "invalid payload"}
+
+
+def test_message_limit_is_enforced(tmp_path: Path) -> None:
+    token = make_token()
+    client, _ = client_for(tmp_path, token)
+    payload = valid_unified_payload()
+    payload["messages"] = [valid_sms()] * (MAX_SMS_MESSAGES + 1)
+    assert client.post("/v1/phone-data", headers=auth(token), json=payload).status_code == 422
+
+
+def test_maximum_unified_payload_fits_body_limit(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+    payload = valid_payload()
+    template = payload["contacts"][0]  # type: ignore[index]
+    payload["contacts"] = [
+        {**template, "contact": f"{index:03d}-" + "X" * 116}
+        for index in range(500)
+    ]
+    payload["messages"] = [
+        {**valid_sms(body="Y" * MAX_BODY_LENGTH, address="+" + "Z" * (MAX_ADDRESS_LENGTH - 1))}
+        for _ in range(MAX_SMS_MESSAGES)
+    ]
+
+    response = client.post("/v1/phone-data", headers=auth(token), json=payload)
+
+    assert response.status_code == 201
+    stored = json.loads(output.read_text())
+    assert len(stored["contacts"]) == 500
+    assert len(stored["messages"]) == MAX_SMS_MESSAGES

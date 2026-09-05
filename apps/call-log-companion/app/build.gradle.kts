@@ -13,8 +13,8 @@ android {
         applicationId = "com.lm3labs.calllogcompanion"
         minSdk = 28
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.8.3"
+        versionCode = 13
+        versionName = "2.0"
     }
 
     buildTypes {

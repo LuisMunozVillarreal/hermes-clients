@@ -65,15 +65,32 @@ fun formatLastSyncReceipt(
 ): LastSyncReceiptDisplay {
     val payload = receipt.payload
     val generatedAt = formatReceiptInstant(payload.generated_at, zoneId)
-    val count = payload.contacts.size
-    val heading = "$generatedAt · $count ${if (count == 1) "contact" else "contacts"}"
-    val details = if (payload.contacts.isEmpty()) {
-        "No named contacts were included in this upload."
-    } else {
-        payload.contacts.joinToString(separator = "\n") { contact ->
-            val direction = contact.last_direction.replaceFirstChar { it.titlecase(Locale.UK) }
-            val calls = "${contact.call_count} ${if (contact.call_count == 1) "call" else "calls"}"
-            "${contact.contact} · $direction · $calls · ${formatReceiptInstant(contact.last_call_at, zoneId)}"
+    val contactCount = payload.contacts.size
+    val smsCount = payload.messages.size
+    val heading = "$generatedAt · $contactCount ${if (contactCount == 1) "contact" else "contacts"}" +
+        " · $smsCount ${if (smsCount == 1) "message" else "messages"}"
+    val details = buildString {
+        if (payload.contacts.isNotEmpty()) {
+            append(
+                payload.contacts.joinToString(separator = "\n") { contact ->
+                    val direction = contact.last_direction.replaceFirstChar { it.titlecase(Locale.UK) }
+                    val calls = "${contact.call_count} ${if (contact.call_count == 1) "call" else "calls"}"
+                    "${contact.contact} · $direction · $calls · ${formatReceiptInstant(contact.last_call_at, zoneId)}"
+                },
+            )
+        }
+        if (payload.messages.isNotEmpty()) {
+            if (payload.contacts.isNotEmpty()) append("\n\n")
+            append(
+                payload.messages.joinToString(separator = "\n") { message ->
+                    val direction = message.direction.replaceFirstChar { it.titlecase(Locale.UK) }
+                    val readState = if (message.read) "Read" else "Unread"
+                    "${message.address} · $direction · $readState · ${formatReceiptInstant(message.timestamp, zoneId)} — ${message.body}"
+                },
+            )
+        }
+        if (payload.contacts.isEmpty() && payload.messages.isEmpty()) {
+            append("No calls or SMS were included in this upload.")
         }
     }
     return LastSyncReceiptDisplay(heading, details)

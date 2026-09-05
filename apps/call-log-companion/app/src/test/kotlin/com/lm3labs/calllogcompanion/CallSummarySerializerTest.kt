@@ -25,7 +25,7 @@ class CallSummarySerializerTest {
             )
         }
 
-        val parsed = Json.decodeFromString<UploadPayload>(buildUploadPayloadJson(summaries, now))
+        val parsed = Json.decodeFromString<UploadPayload>(buildUploadPayloadJson(summaries, generatedAt = now))
 
         assertEquals(500, parsed.contacts.size)
         assertEquals("2026-01-01T00:00:00Z", parsed.generated_at)
@@ -38,7 +38,7 @@ class CallSummarySerializerTest {
         val now = Instant.parse("2026-01-01T00:00:00Z")
         val summary = ContactSummary("Alice", now.toEpochMilli(), CallDirection.INCOMING, 2, 500L)
 
-        val json = buildUploadPayloadJson(listOf(summary), now)
+        val json = buildUploadPayloadJson(listOf(summary), generatedAt = now)
 
         assertTrue(json.contains("\"contact\":\"Alice\""))
         assertTrue(json.contains("\"call_count\":2"))
@@ -70,7 +70,7 @@ class CallSummarySerializerTest {
                         0L,
                     ),
                 ),
-                now,
+                generatedAt = now,
             ),
         )
 

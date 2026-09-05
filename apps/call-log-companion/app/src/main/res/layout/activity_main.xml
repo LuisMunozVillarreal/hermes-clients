@@ -463,6 +463,14 @@
                             android:text="@string/btn_permission" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_sms_permission"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="match_parent"
+                            android:layout_height="56dp"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/btn_sms_permission" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_wireguard_permission"
                             style="?attr/materialButtonOutlinedStyle"
                             android:layout_width="match_parent"

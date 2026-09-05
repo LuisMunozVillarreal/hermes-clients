@@ -12,6 +12,7 @@ enum class SyncStage {
     REQUESTING_WIREGUARD,
     WAITING_WIREGUARD,
     READING_CALL_LOG,
+    READING_SMS,
     CHECKING_RECEIVER,
     UPLOADING,
     ;
@@ -32,6 +33,7 @@ enum class SyncFailure {
     WIREGUARD_TIMEOUT,
     WIREGUARD_PERSISTENCE,
     CALL_LOG_UNAVAILABLE,
+    SMS_UNAVAILABLE,
     RECEIVER_UNAVAILABLE,
     UPLOAD_REJECTED,
     RECEIPT_PERSISTENCE,
@@ -54,6 +56,7 @@ fun syncStatusResource(
         SyncStage.REQUESTING_WIREGUARD -> R.string.status_sync_requesting_wireguard
         SyncStage.WAITING_WIREGUARD -> R.string.status_sync_waiting_wireguard
         SyncStage.READING_CALL_LOG -> R.string.status_sync_reading_calls
+        SyncStage.READING_SMS -> R.string.status_sync_reading_sms
         SyncStage.CHECKING_RECEIVER -> R.string.status_sync_checking_receiver
         SyncStage.UPLOADING -> R.string.status_sync_uploading
         null -> R.string.status_sync_running
@@ -70,6 +73,7 @@ fun syncStatusResource(
         -> R.string.status_test_wireguard_unknown
         SyncFailure.WIREGUARD_TIMEOUT -> R.string.status_sync_wireguard_timeout
         SyncFailure.CALL_LOG_UNAVAILABLE -> R.string.status_call_log_unavailable
+        SyncFailure.SMS_UNAVAILABLE -> R.string.status_sms_unavailable
         SyncFailure.MISSING_PERMISSION -> R.string.status_denied
         SyncFailure.MISSING_CONFIG -> R.string.status_config_missing
         SyncFailure.RECEIVER_UNAVAILABLE,

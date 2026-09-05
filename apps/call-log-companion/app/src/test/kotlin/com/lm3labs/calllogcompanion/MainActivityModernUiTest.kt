@@ -61,6 +61,14 @@ class MainActivityModernUiTest {
     }
 
     @Test
+    fun `SMS-only permission enables the local preview`() {
+        assertTrue(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = true, loading = false))
+        assertTrue(isPreviewAvailable(hasCallLogPermission = true, hasSmsPermission = false, loading = false))
+        assertFalse(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = false, loading = false))
+        assertFalse(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = true, loading = true))
+    }
+
+    @Test
     fun `sync progress uses a Material linear indicator`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
 
@@ -127,6 +135,28 @@ class MainActivityModernUiTest {
         val dialog = requireNotNull(ShadowDialog.getLatestDialog())
         val installedVersion = formatInstalledVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message).text.contains(installedVersion))
+    }
+
+    @Test
+    fun `sms permission is a separate control from call log permission`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val callLog = activity.findViewById<Button>(R.id.btn_permission)
+        val sms = activity.findViewById<Button>(R.id.btn_sms_permission)
+
+        assertEquals("Allow call log access", callLog.text.toString())
+        assertEquals("Allow SMS access", sms.text.toString())
+    }
+
+    @Test
+    fun `phone data copy distinguishes bounded SMS from minimized calls`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        assertEquals("Hermes Bridge", context.getString(R.string.app_name))
+        assertEquals(
+            "Send a bounded snapshot of your call summaries and SMS to your private receiver.",
+            context.getString(R.string.overview_subtitle),
+        )
+        assertTrue(context.getString(R.string.about_message).contains("full body"))
     }
 
     @Test

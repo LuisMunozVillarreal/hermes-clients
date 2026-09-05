@@ -1,13 +1,14 @@
-# Call Log Receiver
+# Hermes Bridge Receiver
 
-A private HTTPS receiver for minimized Call Log Companion snapshots. It must listen only on an explicitly configured private address, never on a public or wildcard interface.
+A private HTTPS receiver for minimized Hermes Bridge phone-data snapshots. It must listen only on an explicitly configured private address, never on a public or wildcard interface.
 
 ## Endpoints
 
 - `GET /v1/health` — authenticated.
-- `POST /v1/call-summaries` — authenticated.
+- `POST /v1/phone-data` — authenticated, accepts the unified calls + SMS payload.
+- `POST /v1/call-summaries` — authenticated, retained for older call-only clients; `messages` defaults to `[]`.
 
-The payload accepts at most 500 contacts and rejects extra fields:
+The unified payload accepts at most 500 contacts and 500 SMS messages and rejects extra fields:
 
 ```json
 {
@@ -19,11 +20,22 @@ The payload accepts at most 500 contacts and rejects extra fields:
       "last_direction": "outgoing",
       "call_count": 3
     }
+  ],
+  "messages": [
+    {
+      "address": "+15551234",
+      "body": "hello",
+      "timestamp": "2026-01-01T00:00:00Z",
+      "direction": "incoming",
+      "read": true
+    }
   ]
 }
 ```
 
-Names, counts, and timestamps are bounded. The HTTP body limit is 1 MiB, which covers the maximum 500-contact contract. Authentication and validation errors are generic and never reflect tokens or rejected values.
+SMS validation is strict: `address` is trimmed and bounded to 1–320 characters, `body` is bounded to 4000 characters (blank allowed), `timestamp` must be a timezone-aware ISO-8601 string between 2000 and the snapshot generation time (plus a small clock-skew allowance), `direction` is one of `incoming`/`outgoing`/`other`, and `read` must be a real boolean. Message timestamps may not postdate `generated_at`.
+
+The HTTP body limit is 16 MiB, derived from the worst-case valid unified payload: 500 contacts plus 500 messages of 4000-character bodies and 320-character addresses, each character up to 4 UTF-8 bytes (≈9.2 MiB before JSON structure), with a comfortable margin. Authentication and validation errors are generic and never reflect tokens, addresses, bodies, or other rejected values.
 
 ## Installation and tests
 
