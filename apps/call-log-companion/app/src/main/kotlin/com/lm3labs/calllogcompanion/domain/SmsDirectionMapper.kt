@@ -4,17 +4,18 @@ import android.provider.Telephony
 
 /**
  * Maps `Telephony.Sms.TYPE` integer values to [SmsDirection].
- * Android Telephony.Sms types: 1 = inbox (incoming), 2 = sent (outgoing);
+ * Android Telephony.Sms types: inbox is incoming; sent, outbox, failed and queued are outgoing;
  * drafts and all other types map to OTHER.
  */
 object SmsDirectionMapper {
 
-    const val TYPE_INCOMING = Telephony.Sms.MESSAGE_TYPE_INBOX
-    const val TYPE_OUTGOING = Telephony.Sms.MESSAGE_TYPE_SENT
-
     fun fromSmsType(type: Int): SmsDirection = when (type) {
-        TYPE_INCOMING -> SmsDirection.INCOMING
-        TYPE_OUTGOING -> SmsDirection.OUTGOING
+        Telephony.Sms.MESSAGE_TYPE_INBOX -> SmsDirection.INCOMING
+        Telephony.Sms.MESSAGE_TYPE_SENT,
+        Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+        Telephony.Sms.MESSAGE_TYPE_FAILED,
+        Telephony.Sms.MESSAGE_TYPE_QUEUED,
+        -> SmsDirection.OUTGOING
         else -> SmsDirection.OTHER
     }
 }

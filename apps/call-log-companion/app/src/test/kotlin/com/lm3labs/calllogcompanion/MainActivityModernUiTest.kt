@@ -69,6 +69,53 @@ class MainActivityModernUiTest {
     }
 
     @Test
+    fun `permission status treats SMS-only access as a valid data source`() {
+        assertEquals(
+            R.string.permission_direct_only,
+            permissionStatusResource(
+                hasCallLogPermission = false,
+                hasSmsPermission = true,
+                hasControlPermission = false,
+                shouldShowCallRationale = false,
+            ),
+        )
+        assertEquals(
+            0,
+            permissionStatusResource(
+                hasCallLogPermission = false,
+                hasSmsPermission = true,
+                hasControlPermission = true,
+                shouldShowCallRationale = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `summary settings shortcut accepts either phone-data permission`() {
+        assertFalse(
+            shouldOpenAppSettings(
+                hasControlPermission = true,
+                hasCallLogPermission = false,
+                hasSmsPermission = true,
+            ),
+        )
+        assertTrue(
+            shouldOpenAppSettings(
+                hasControlPermission = false,
+                hasCallLogPermission = false,
+                hasSmsPermission = true,
+            ),
+        )
+        assertTrue(
+            shouldOpenAppSettings(
+                hasControlPermission = true,
+                hasCallLogPermission = false,
+                hasSmsPermission = false,
+            ),
+        )
+    }
+
+    @Test
     fun `sync progress uses a Material linear indicator`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
 

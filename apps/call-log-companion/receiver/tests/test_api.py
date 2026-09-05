@@ -230,6 +230,15 @@ def test_body_limit_rejects_declared_and_actual_oversize(tmp_path: Path) -> None
     assert malformed.status_code == 400
 
 
+def test_unknown_path_is_not_buffered_by_upload_body_limit(tmp_path: Path) -> None:
+    token = make_token()
+    client, _ = client_for(tmp_path, token)
+
+    response = client.post("/not-an-upload", content=b"x" * (MAX_BODY_BYTES + 1))
+
+    assert response.status_code == 404
+
+
 def test_unauthorized_oversized_body_is_rejected_before_body_processing(tmp_path: Path) -> None:
     token = make_token()
     client, _ = client_for(tmp_path, token)
@@ -378,6 +387,7 @@ def test_invalid_stored_snapshot_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.anyio
 async def test_body_limit_handles_non_http_disconnect_and_replay() -> None:
+    token = make_token()
     calls: list[dict[str, object]] = []
 
     async def downstream(scope, receive, send):
@@ -388,7 +398,7 @@ async def test_body_limit_handles_non_http_disconnect_and_replay() -> None:
             await send({"type": "http.response.start", "status": 204, "headers": []})
             await send({"type": "http.response.body", "body": b"", "more_body": False})
 
-    middleware = BodyLimitMiddleware(downstream, expected_token=make_token())
+    middleware = BodyLimitMiddleware(downstream, expected_token=token)
 
     async def unused_receive():
         raise AssertionError("receive should not be called")
@@ -401,10 +411,16 @@ async def test_body_limit_handles_non_http_disconnect_and_replay() -> None:
 
     calls.clear()
 
+    authorized_scope = {
+        "type": "http",
+        "path": "/v1/health",
+        "headers": [(b"authorization", f"Bearer {token}".encode("ascii"))],
+    }
+
     async def disconnect_receive():
         return {"type": "http.disconnect"}
 
-    await middleware({"type": "http", "headers": []}, disconnect_receive, unused_send)
+    await middleware(authorized_scope, disconnect_receive, unused_send)
     assert calls == []
 
     request_messages = iter([
@@ -420,7 +436,7 @@ async def test_body_limit_handles_non_http_disconnect_and_replay() -> None:
     async def capture_send(message):
         sent.append(message)
 
-    await middleware({"type": "http", "headers": []}, request_receive, capture_send)
+    await middleware(authorized_scope, request_receive, capture_send)
     assert calls[1] == {"type": "http.request", "body": b"{}", "more_body": False}
     assert calls[2] == {"type": "http.request", "body": b"", "more_body": False}
     assert sent[0]["status"] == 204
@@ -537,6 +553,45 @@ def test_phone_data_endpoint_accepts_unified_payload(tmp_path: Path) -> None:
     assert stored["messages"][0]["address"] == "+15551234"
     assert stored["messages"][0]["direction"] == "incoming"
     assert stored["messages"][0]["read"] is True
+
+
+def test_legacy_endpoint_preserves_existing_sms_when_field_is_absent(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+    unified = valid_unified_payload()
+    unified["generated_at"] = "2026-01-01T00:00:00Z"
+    unified["contacts"][0]["last_call_at"] = "2025-12-31T23:59:00Z"  # type: ignore[index]
+    unified["messages"][0]["timestamp"] = "2025-12-31T23:58:00Z"  # type: ignore[index]
+    legacy = valid_payload(contact="Newer call")
+    legacy["generated_at"] = "2026-01-01T00:01:00Z"
+    legacy["contacts"][0]["last_call_at"] = "2026-01-01T00:00:30Z"  # type: ignore[index]
+
+    assert client.post("/v1/phone-data", headers=auth(token), json=unified).status_code == 201
+    assert client.post("/v1/call-summaries", headers=auth(token), json=legacy).status_code == 201
+
+    stored = json.loads(output.read_text())
+    assert stored["contacts"][0]["contact"] == "Newer call"
+    assert stored["messages"] == unified["messages"]
+
+
+def test_legacy_endpoint_explicit_empty_messages_replaces_snapshot(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+    unified = valid_unified_payload()
+    unified["generated_at"] = "2026-01-01T00:00:00Z"
+    unified["contacts"][0]["last_call_at"] = "2025-12-31T23:59:00Z"  # type: ignore[index]
+    unified["messages"][0]["timestamp"] = "2025-12-31T23:58:00Z"  # type: ignore[index]
+    legacy = valid_payload(contact="Newer call")
+    legacy["generated_at"] = "2026-01-01T00:01:00Z"
+    legacy["contacts"][0]["last_call_at"] = "2026-01-01T00:00:30Z"  # type: ignore[index]
+    legacy["messages"] = []
+
+    assert client.post("/v1/phone-data", headers=auth(token), json=unified).status_code == 201
+    assert client.post("/v1/call-summaries", headers=auth(token), json=legacy).status_code == 201
+
+    stored = json.loads(output.read_text())
+    assert stored["contacts"][0]["contact"] == "Newer call"
+    assert stored["messages"] == []
 
 
 def test_legacy_endpoint_defaults_messages_to_empty(tmp_path: Path) -> None:

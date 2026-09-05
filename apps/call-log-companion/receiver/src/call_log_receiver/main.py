@@ -75,7 +75,12 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        if scope.get("path") in AUTHENTICATED_PATHS and not _headers_are_authorized(
+        path = scope.get("path")
+        if path not in AUTHENTICATED_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        if not _headers_are_authorized(
             scope["headers"],
             self.expected_token,
         ):
@@ -330,7 +335,12 @@ def _parse_snapshot_time(value: object) -> datetime:
     return parsed
 
 
-def _write_if_newer(path: Path, payload: dict[str, object]) -> bool:
+def _write_if_newer(
+    path: Path,
+    payload: dict[str, object],
+    *,
+    preserve_existing_messages: bool = False,
+) -> bool:
     _ensure_parent_directory(path)
     lock_path = path.parent / f".{path.name}.lock"
     with lock_path.open("a+b") as lock_handle:
@@ -349,6 +359,8 @@ def _write_if_newer(path: Path, payload: dict[str, object]) -> bool:
                 payload.get("generated_at"),
             ):
                 return False
+            if preserve_existing_messages:
+                payload = {**payload, "messages": existing.get("messages", [])}
         _write_atomic_json(path, payload)
         return True
 
@@ -372,14 +384,25 @@ def build_app(token: str, output_path: Path) -> FastAPI:
     def health(_: None = Depends(authorize)):
         return {"status": "ok"}
 
-    def store_snapshot(payload: CallSummariesPayload) -> dict[str, str]:
-        if not _write_if_newer(output_path, payload.model_dump(mode="json")):
+    def store_snapshot(
+        payload: CallSummariesPayload,
+        *,
+        preserve_existing_messages: bool = False,
+    ) -> dict[str, str]:
+        if not _write_if_newer(
+            output_path,
+            payload.model_dump(mode="json"),
+            preserve_existing_messages=preserve_existing_messages,
+        ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale snapshot")
         return {"status": "accepted"}
 
     @app.post("/v1/call-summaries", status_code=201)
     def upload_call_summaries(payload: CallSummariesPayload, _: None = Depends(authorize)):
-        return store_snapshot(payload)
+        return store_snapshot(
+            payload,
+            preserve_existing_messages="messages" not in payload.model_fields_set,
+        )
 
     @app.post("/v1/phone-data", status_code=201)
     def upload_phone_data(payload: CallSummariesPayload, _: None = Depends(authorize)):

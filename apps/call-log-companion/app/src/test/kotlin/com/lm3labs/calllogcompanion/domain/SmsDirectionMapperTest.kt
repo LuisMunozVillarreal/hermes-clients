@@ -12,10 +12,16 @@ class SmsDirectionMapperTest {
     }
 
     @Test
+    fun `maps sent pipeline type codes to outgoing`() {
+        assertEquals(SmsDirection.OUTGOING, SmsDirectionMapper.fromSmsType(4))
+        assertEquals(SmsDirection.OUTGOING, SmsDirectionMapper.fromSmsType(5))
+        assertEquals(SmsDirection.OUTGOING, SmsDirectionMapper.fromSmsType(6))
+    }
+
+    @Test
     fun `maps draft and unknown type codes to OTHER`() {
         assertEquals(SmsDirection.OTHER, SmsDirectionMapper.fromSmsType(0))
         assertEquals(SmsDirection.OTHER, SmsDirectionMapper.fromSmsType(3))
-        assertEquals(SmsDirection.OTHER, SmsDirectionMapper.fromSmsType(6))
         assertEquals(SmsDirection.OTHER, SmsDirectionMapper.fromSmsType(-1))
     }
 }

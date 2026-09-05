@@ -57,6 +57,24 @@ fun isPreviewAvailable(
     loading: Boolean,
 ): Boolean = (hasCallLogPermission || hasSmsPermission) && !loading
 
+fun permissionStatusResource(
+    hasCallLogPermission: Boolean,
+    hasSmsPermission: Boolean,
+    hasControlPermission: Boolean,
+    shouldShowCallRationale: Boolean,
+): Int = when {
+    !hasCallLogPermission && !hasSmsPermission ->
+        if (shouldShowCallRationale) R.string.status_rationale_read else R.string.status_perm_needed
+    !hasControlPermission -> R.string.permission_direct_only
+    else -> 0
+}
+
+fun shouldOpenAppSettings(
+    hasControlPermission: Boolean,
+    hasCallLogPermission: Boolean,
+    hasSmsPermission: Boolean,
+): Boolean = !hasControlPermission || (!hasCallLogPermission && !hasSmsPermission)
+
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
@@ -85,21 +103,22 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         viewModel.onPermissionStateChanged(result)
-        if (viewModel.hasReadPermission()) {
+        val hasCallLogPermission = viewModel.hasReadPermission()
+        val hasSmsPermission = viewModel.hasSmsPermission()
+        if (hasCallLogPermission || hasSmsPermission) {
             viewModel.refreshSummary()
         }
-        when {
-            !viewModel.hasReadPermission() -> {
-                val rationale = shouldShowRequestPermissionRationale(Manifest.permission.READ_CALL_LOG)
-                viewModel.showPermissionStatus(
-                    getString(if (rationale) R.string.status_rationale_read else R.string.status_perm_needed),
-                )
-            }
-            !viewModel.hasControlPermission() -> {
-                viewModel.showPermissionStatus(getString(R.string.permission_direct_only))
-            }
-            else -> viewModel.showPermissionStatus("")
-        }
+        val statusResource = permissionStatusResource(
+            hasCallLogPermission = hasCallLogPermission,
+            hasSmsPermission = hasSmsPermission,
+            hasControlPermission = viewModel.hasControlPermission(),
+            shouldShowCallRationale = shouldShowRequestPermissionRationale(
+                Manifest.permission.READ_CALL_LOG,
+            ),
+        )
+        viewModel.showPermissionStatus(
+            if (statusResource == 0) "" else getString(statusResource),
+        )
     }
 
     private val smsPermissionLauncher = registerForActivityResult(
@@ -220,7 +239,13 @@ class MainActivity : ComponentActivity() {
         }
 
         findViewById<TextView>(R.id.tv_summary).setOnLongClickListener {
-            if (!viewModel.hasControlPermission() || !viewModel.hasReadPermission()) {
+            if (
+                shouldOpenAppSettings(
+                    hasControlPermission = viewModel.hasControlPermission(),
+                    hasCallLogPermission = viewModel.hasReadPermission(),
+                    hasSmsPermission = viewModel.hasSmsPermission(),
+                )
+            ) {
                 openAppSettings()
                 true
             } else {
