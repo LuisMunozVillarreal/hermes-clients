@@ -80,11 +80,20 @@ class MainActivityModernUiTest {
             ),
         )
         assertEquals(
-            R.string.status_sms_only,
+            R.string.status_sms_wireguard,
             permissionStatusResource(
                 hasCallLogPermission = false,
                 hasSmsPermission = true,
                 hasControlPermission = true,
+                shouldShowCallRationale = false,
+            ),
+        )
+        assertEquals(
+            R.string.permission_call_sms_direct_only,
+            permissionStatusResource(
+                hasCallLogPermission = true,
+                hasSmsPermission = true,
+                hasControlPermission = false,
                 shouldShowCallRationale = false,
             ),
         )

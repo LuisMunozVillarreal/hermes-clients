@@ -66,8 +66,10 @@ fun permissionStatusResource(
     !hasCallLogPermission && !hasSmsPermission ->
         if (shouldShowCallRationale) R.string.status_rationale_read else R.string.status_perm_needed
     hasCallLogPermission && hasSmsPermission && hasControlPermission -> R.string.permission_all_granted
+    hasCallLogPermission && hasSmsPermission -> R.string.permission_call_sms_direct_only
     hasCallLogPermission && hasControlPermission -> R.string.permission_granted
     hasCallLogPermission -> R.string.permission_direct_only
+    hasSmsPermission && hasControlPermission -> R.string.status_sms_wireguard
     hasSmsPermission -> R.string.status_sms_only
     else -> R.string.status_denied
 }
@@ -291,12 +293,16 @@ class MainActivity : ComponentActivity() {
         }
         statusText.text = state.status.ifBlank {
             when {
-                state.permissionReadGranted && state.permissionControlGranted && state.permissionSmsGranted ->
+                state.permissionReadGranted && state.permissionSmsGranted && state.permissionControlGranted ->
                     getString(R.string.permission_all_granted)
+                state.permissionReadGranted && state.permissionSmsGranted ->
+                    getString(R.string.permission_call_sms_direct_only)
                 state.permissionReadGranted && state.permissionControlGranted ->
                     getString(R.string.permission_granted)
                 state.permissionReadGranted ->
                     getString(R.string.permission_direct_only)
+                state.permissionSmsGranted && state.permissionControlGranted ->
+                    getString(R.string.status_sms_wireguard)
                 state.permissionSmsGranted ->
                     getString(R.string.status_sms_only)
                 else -> getString(R.string.status_denied)

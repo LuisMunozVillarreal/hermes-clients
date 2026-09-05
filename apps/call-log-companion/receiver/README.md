@@ -6,7 +6,7 @@ A private HTTPS receiver for minimized Hermes Bridge phone-data snapshots. It mu
 
 - `GET /v1/health` — authenticated.
 - `POST /v1/phone-data` — authenticated, accepts the unified calls + SMS payload.
-- `POST /v1/call-summaries` — authenticated, retained for older call-only clients; `messages` defaults to `[]`.
+- `POST /v1/call-summaries` — authenticated, retained for older call-only clients; an absent `messages` field preserves the last stored messages.
 
 The unified payload accepts at most 500 contacts and 500 SMS messages and rejects extra fields:
 
@@ -73,7 +73,7 @@ The receiver:
 5. uses `os.replace` and synchronizes the parent directory;
 6. removes temporary files after failure.
 
-It retains only the snapshot with the newest `generated_at`. Writers are serialized with a file lock, so a late stale upload cannot replace a newer snapshot.
+It retains only the snapshot with the newest `generated_at`. Writers are serialized with a file lock, so a late stale upload cannot replace a newer snapshot. A category the client omits (because its permission is not granted) is carried forward from the previous snapshot, so a call-only or SMS-only upload cannot wipe the other category's stored data.
 
 ## Hermes integration
 
