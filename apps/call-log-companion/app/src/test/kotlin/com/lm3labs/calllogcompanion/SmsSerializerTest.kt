@@ -1,6 +1,8 @@
 package com.lm3labs.calllogcompanion
 
 import com.lm3labs.calllogcompanion.data.buildUploadPayloadJson
+import com.lm3labs.calllogcompanion.domain.CallDirection
+import com.lm3labs.calllogcompanion.domain.ContactSummary
 import com.lm3labs.calllogcompanion.domain.SmsDirection
 import com.lm3labs.calllogcompanion.domain.SmsMessage
 import com.lm3labs.calllogcompanion.domain.UploadPayload
@@ -109,5 +111,25 @@ class SmsSerializerTest {
         val parsed = Json.decodeFromString<UploadPayload>(legacy)
         assertEquals(0, parsed.messages.size)
         assertTrue(parsed.contacts.isEmpty())
+    }
+
+    @Test
+    fun `omits a category whose permission is not granted`() {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val callOnly = buildUploadPayloadJson(
+            summaries = listOf(ContactSummary("Alice", now.toEpochMilli(), CallDirection.INCOMING, 1, 0L)),
+            messages = null,
+            generatedAt = now,
+        )
+        assertTrue(callOnly.contains("\"contacts\""))
+        assertFalse(callOnly.contains("\"messages\""))
+
+        val smsOnly = buildUploadPayloadJson(
+            summaries = null,
+            messages = listOf(SmsMessage("hi", "+1", now.toEpochMilli(), SmsDirection.INCOMING, true)),
+            generatedAt = now,
+        )
+        assertFalse(smsOnly.contains("\"contacts\""))
+        assertTrue(smsOnly.contains("\"messages\""))
     }
 }

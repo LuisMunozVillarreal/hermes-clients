@@ -96,7 +96,7 @@ class CallLogSyncWorker(
                 )
             }
         } else {
-            emptyList()
+            null
         }
 
         val messages = if (hasSms) {
@@ -108,7 +108,7 @@ class CallLogSyncWorker(
                 )
             }
         } else {
-            emptyList()
+            null
         }
 
         val client = createClient(config, selectedNetwork)

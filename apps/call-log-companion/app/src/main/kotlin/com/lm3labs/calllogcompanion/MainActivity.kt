@@ -65,8 +65,11 @@ fun permissionStatusResource(
 ): Int = when {
     !hasCallLogPermission && !hasSmsPermission ->
         if (shouldShowCallRationale) R.string.status_rationale_read else R.string.status_perm_needed
-    !hasControlPermission -> R.string.permission_direct_only
-    else -> 0
+    hasCallLogPermission && hasSmsPermission && hasControlPermission -> R.string.permission_all_granted
+    hasCallLogPermission && hasControlPermission -> R.string.permission_granted
+    hasCallLogPermission -> R.string.permission_direct_only
+    hasSmsPermission -> R.string.status_sms_only
+    else -> R.string.status_denied
 }
 
 fun shouldOpenAppSettings(
@@ -116,9 +119,7 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.READ_CALL_LOG,
             ),
         )
-        viewModel.showPermissionStatus(
-            if (statusResource == 0) "" else getString(statusResource),
-        )
+        viewModel.showPermissionStatus(getString(statusResource))
     }
 
     private val smsPermissionLauncher = registerForActivityResult(

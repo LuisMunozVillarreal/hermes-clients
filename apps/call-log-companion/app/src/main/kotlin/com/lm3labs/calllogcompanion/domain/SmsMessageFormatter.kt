@@ -7,6 +7,9 @@ import java.util.Locale
 /** Formats SMS messages for on-device preview without Android-specific logic. */
 object SmsMessageFormatter {
 
+    private const val MAX_ADDRESS_LENGTH = 320
+    private const val MAX_BODY_LENGTH = 4000
+
     fun formatMessages(messages: List<SmsMessage>): String {
         if (messages.isEmpty()) return "No SMS messages."
         val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
@@ -18,7 +21,9 @@ object SmsMessageFormatter {
                 SmsDirection.OTHER -> "other"
             }
             val read = if (message.read) "read" else "unread"
-            "• ${message.address} — $direction, $read\n  $whenText — ${message.body}"
+            val address = message.address.trim().take(MAX_ADDRESS_LENGTH)
+            val body = message.body.take(MAX_BODY_LENGTH)
+            "• $address — $direction, $read\n  $whenText — $body"
         }
     }
 }

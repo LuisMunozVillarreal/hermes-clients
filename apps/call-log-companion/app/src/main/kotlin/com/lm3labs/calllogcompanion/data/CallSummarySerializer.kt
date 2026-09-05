@@ -6,8 +6,10 @@ import com.lm3labs.calllogcompanion.domain.UploadContact
 import com.lm3labs.calllogcompanion.domain.UploadPayload
 import com.lm3labs.calllogcompanion.domain.UploadSmsMessage
 import com.lm3labs.calllogcompanion.domain.serialized
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import java.time.Instant
 
 private const val MAX_CONTACTS = 500
@@ -46,24 +48,29 @@ fun buildSmsUploadMessages(
         )
     }
 
+/**
+ * Serializes the upload payload. A category whose permission is not granted is passed as `null`
+ * and is omitted from the JSON so the receiver preserves any previously stored data for that
+ * category rather than silently wiping it.
+ */
 fun buildUploadPayloadJson(
-    summaries: List<ContactSummary>,
-    messages: List<SmsMessage> = emptyList(),
+    summaries: List<ContactSummary>?,
+    messages: List<SmsMessage>? = null,
     generatedAt: Instant = Instant.now(),
 ): String {
-    val ordered = summaries
-        .filter {
+    val orderedContacts = summaries
+        ?.filter {
             it.contactName.isNotBlank() &&
                 it.callCount > 0 &&
                 it.lastDateMillis >= MIN_UPLOAD_INSTANT.toEpochMilli() &&
                 it.lastDateMillis <= generatedAt.toEpochMilli()
         }
-        .sortedWith(
+        ?.sortedWith(
             compareByDescending<ContactSummary> { it.lastDateMillis }
                 .thenBy { it.contactName.lowercase() },
         )
-        .take(MAX_CONTACTS)
-        .map { summary ->
+        ?.take(MAX_CONTACTS)
+        ?.map { summary ->
             UploadContact(
                 contact = summary.contactName.trim().take(MAX_CONTACT_NAME_LENGTH),
                 last_call_at = Instant.ofEpochMilli(summary.lastDateMillis).toString(),
@@ -72,11 +79,17 @@ fun buildUploadPayloadJson(
             )
         }
 
-    return PAYLOAD_JSON.encodeToString(
-        UploadPayload(
-            generated_at = generatedAt.toString(),
-            contacts = ordered,
-            messages = buildSmsUploadMessages(messages, generatedAt),
-        ),
+    val payload = UploadPayload(
+        generated_at = generatedAt.toString(),
+        contacts = orderedContacts ?: emptyList(),
+        messages = messages?.let { buildSmsUploadMessages(it, generatedAt) } ?: emptyList(),
     )
+    val encoded = PAYLOAD_JSON.encodeToJsonElement(UploadPayload.serializer(), payload).jsonObject
+    return buildJsonObject {
+        for ((key, value) in encoded) {
+            if (key == "contacts" && summaries == null) continue
+            if (key == "messages" && messages == null) continue
+            put(key, value)
+        }
+    }.toString()
 }

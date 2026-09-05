@@ -71,7 +71,7 @@ class MainActivityModernUiTest {
     @Test
     fun `permission status treats SMS-only access as a valid data source`() {
         assertEquals(
-            R.string.permission_direct_only,
+            R.string.status_sms_only,
             permissionStatusResource(
                 hasCallLogPermission = false,
                 hasSmsPermission = true,
@@ -80,7 +80,7 @@ class MainActivityModernUiTest {
             ),
         )
         assertEquals(
-            0,
+            R.string.status_sms_only,
             permissionStatusResource(
                 hasCallLogPermission = false,
                 hasSmsPermission = true,

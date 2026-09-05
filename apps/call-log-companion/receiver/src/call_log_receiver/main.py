@@ -221,8 +221,8 @@ class SmsMessage(BaseModel):
 
 class CallSummariesPayload(BaseModel):
     generated_at: datetime
-    contacts: list[ContactSummary] = Field(max_length=MAX_CONTACTS)
-    messages: list[SmsMessage] = Field(default_factory=list, max_length=MAX_SMS_MESSAGES)
+    contacts: list[ContactSummary] | None = Field(default=None, max_length=MAX_CONTACTS)
+    messages: list[SmsMessage] | None = Field(default=None, max_length=MAX_SMS_MESSAGES)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -240,13 +240,17 @@ class CallSummariesPayload(BaseModel):
 
     @model_validator(mode="after")
     def validate_call_order(self) -> "CallSummariesPayload":
-        if any(contact.last_call_at > self.generated_at for contact in self.contacts):
+        if self.contacts is not None and any(
+            contact.last_call_at > self.generated_at for contact in self.contacts
+        ):
             raise ValueError("call timestamp after snapshot generation")
         return self
 
     @model_validator(mode="after")
     def validate_message_order(self) -> "CallSummariesPayload":
-        if any(message.timestamp > self.generated_at for message in self.messages):
+        if self.messages is not None and any(
+            message.timestamp > self.generated_at for message in self.messages
+        ):
             raise ValueError("message timestamp after snapshot generation")
         return self
 
@@ -339,6 +343,7 @@ def _write_if_newer(
     path: Path,
     payload: dict[str, object],
     *,
+    preserve_existing_contacts: bool = False,
     preserve_existing_messages: bool = False,
 ) -> bool:
     _ensure_parent_directory(path)
@@ -346,6 +351,7 @@ def _write_if_newer(
     with lock_path.open("a+b") as lock_handle:
         os.chmod(lock_path, 0o600)
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        existing: dict[str, object] | None = None
         if path.exists():
             if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
                 raise ConfigError("stored snapshot must be a private regular file")
@@ -359,13 +365,21 @@ def _write_if_newer(
                 payload.get("generated_at"),
             ):
                 return False
-            if preserve_existing_messages:
-                # The existing snapshot was written from an already-validated payload by this
-                # receiver (0600 + symlink-checked); carry its messages forward verbatim so a
-                # legacy call-only upload cannot drop SMS. Re-validating would reject legitimate
-                # stored data if validation rules ever evolve, so it is deliberately skipped.
-                payload = {**payload, "messages": existing.get("messages", [])}
-        _write_atomic_json(path, payload)
+        # A category the client omitted (permission not granted) is carried forward from the
+        # existing snapshot so a partial upload cannot silently wipe previously stored data.
+        # Existing data was written from an already-validated payload by this receiver (0600 +
+        # symlink-checked); re-validating would reject legitimate stored data if validation rules
+        # ever evolve, so it is deliberately skipped.
+        merged = dict(payload)
+        if preserve_existing_contacts:
+            merged["contacts"] = existing.get("contacts", []) if existing else []
+        else:
+            merged.setdefault("contacts", [])
+        if preserve_existing_messages:
+            merged["messages"] = existing.get("messages", []) if existing else []
+        else:
+            merged.setdefault("messages", [])
+        _write_atomic_json(path, merged)
         return True
 
 
@@ -388,25 +402,20 @@ def build_app(token: str, output_path: Path) -> FastAPI:
     def health(_: None = Depends(authorize)):
         return {"status": "ok"}
 
-    def store_snapshot(
-        payload: CallSummariesPayload,
-        *,
-        preserve_existing_messages: bool = False,
-    ) -> dict[str, str]:
+    def store_snapshot(payload: CallSummariesPayload) -> dict[str, str]:
+        provided = payload.model_fields_set
         if not _write_if_newer(
             output_path,
-            payload.model_dump(mode="json"),
-            preserve_existing_messages=preserve_existing_messages,
+            payload.model_dump(mode="json", exclude_none=True),
+            preserve_existing_contacts="contacts" not in provided,
+            preserve_existing_messages="messages" not in provided,
         ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale snapshot")
         return {"status": "accepted"}
 
     @app.post("/v1/call-summaries", status_code=201)
     def upload_call_summaries(payload: CallSummariesPayload, _: None = Depends(authorize)):
-        return store_snapshot(
-            payload,
-            preserve_existing_messages="messages" not in payload.model_fields_set,
-        )
+        return store_snapshot(payload)
 
     @app.post("/v1/phone-data", status_code=201)
     def upload_phone_data(payload: CallSummariesPayload, _: None = Depends(authorize)):
