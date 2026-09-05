@@ -64,7 +64,7 @@ fun permissionStatusResource(
     shouldShowCallRationale: Boolean,
 ): Int = when {
     !hasCallLogPermission && !hasSmsPermission ->
-        if (shouldShowCallRationale) R.string.status_rationale_read else R.string.status_perm_needed
+        if (shouldShowCallRationale) R.string.status_rationale_read else R.string.status_denied
     hasCallLogPermission && hasSmsPermission && hasControlPermission -> R.string.permission_all_granted
     hasCallLogPermission && hasSmsPermission -> R.string.permission_call_sms_direct_only
     hasCallLogPermission && hasControlPermission -> R.string.permission_granted
@@ -292,21 +292,14 @@ class MainActivity : ComponentActivity() {
             configHydrated = true
         }
         statusText.text = state.status.ifBlank {
-            when {
-                state.permissionReadGranted && state.permissionSmsGranted && state.permissionControlGranted ->
-                    getString(R.string.permission_all_granted)
-                state.permissionReadGranted && state.permissionSmsGranted ->
-                    getString(R.string.permission_call_sms_direct_only)
-                state.permissionReadGranted && state.permissionControlGranted ->
-                    getString(R.string.permission_granted)
-                state.permissionReadGranted ->
-                    getString(R.string.permission_direct_only)
-                state.permissionSmsGranted && state.permissionControlGranted ->
-                    getString(R.string.status_sms_wireguard)
-                state.permissionSmsGranted ->
-                    getString(R.string.status_sms_only)
-                else -> getString(R.string.status_denied)
-            }
+            getString(
+                permissionStatusResource(
+                    hasCallLogPermission = state.permissionReadGranted,
+                    hasSmsPermission = state.permissionSmsGranted,
+                    hasControlPermission = state.permissionControlGranted,
+                    shouldShowCallRationale = false,
+                ),
+            )
         }
         scheduleStatusText.text = state.scheduleStatus
         syncProgress.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE

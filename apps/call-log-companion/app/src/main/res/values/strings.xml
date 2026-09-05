@@ -92,6 +92,5 @@
     <string name="status_sync_cancel_requested">Cancelling sync…</string>
     <string name="summary_hint">Tap “Show local preview”.</string>
     <string name="loading">Reading phone data…</string>
-    <string name="status_perm_needed">Grant call log or SMS access in the app or Android Settings.</string>
     <string name="settings_feedback_initial">Save or test the private connection to see the result here.</string>
 </resources>

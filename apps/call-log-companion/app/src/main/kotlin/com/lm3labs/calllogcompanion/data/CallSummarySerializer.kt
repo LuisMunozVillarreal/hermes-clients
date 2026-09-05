@@ -1,6 +1,12 @@
 package com.lm3labs.calllogcompanion.data
 
 import com.lm3labs.calllogcompanion.domain.ContactSummary
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_ADDRESS_LENGTH
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_BODY_LENGTH
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_CONTACTS
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_CONTACT_NAME_LENGTH
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_SMS_MESSAGES
+import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MIN_UPLOAD_INSTANT
 import com.lm3labs.calllogcompanion.domain.SmsMessage
 import com.lm3labs.calllogcompanion.domain.UploadContact
 import com.lm3labs.calllogcompanion.domain.UploadPayload
@@ -11,13 +17,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import java.time.Instant
-
-private const val MAX_CONTACTS = 500
-private const val MAX_CONTACT_NAME_LENGTH = 120
-private const val MAX_SMS_MESSAGES = 500
-private const val MAX_ADDRESS_LENGTH = 320
-private const val MAX_BODY_LENGTH = 4000
-private val MIN_UPLOAD_INSTANT: Instant = Instant.parse("2000-01-01T00:00:00Z")
 
 private val PAYLOAD_JSON = Json {
     prettyPrint = false
