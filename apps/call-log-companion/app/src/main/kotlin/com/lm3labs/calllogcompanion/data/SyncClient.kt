@@ -114,6 +114,7 @@ class SyncClient(
                                 401, 403 -> NetworkOutcome.Failure("forbidden", code)
                                 400, 422 -> NetworkOutcome.Failure("validation", code)
                                 404 -> NetworkOutcome.Failure("route_not_found", code)
+                                413 -> NetworkOutcome.Failure("route_not_found", code)
                                 408, 429, in 500..599 -> NetworkOutcome.Retryable(
                                     "server_unavailable",
                                     code,

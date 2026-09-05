@@ -125,7 +125,7 @@ class CallLogSyncWorker(
                     }
                     is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
                     is NetworkOutcome.Failure -> fail(
-                        if (outcome.status == 404) {
+                        if (outcome.reason == "route_not_found") {
                             SyncFailure.RECEIVER_ROUTE_NOT_FOUND
                         } else {
                             SyncFailure.UPLOAD_REJECTED

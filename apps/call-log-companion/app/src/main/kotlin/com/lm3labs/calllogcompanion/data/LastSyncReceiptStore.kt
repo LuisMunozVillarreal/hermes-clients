@@ -37,8 +37,9 @@ class LastSyncReceiptStore(
     fun saveSuccessfulPayload(payloadJson: String): Boolean {
         if (decodePayload(payloadJson) == null) return false
         // The receipt is the bounded latest snapshot (≤500 contacts + ≤500 SMS of ≤4000-char
-        // bodies, ≈2 MiB JSON). It is encrypted at rest and excluded from backup/transfer;
-        // SharedPreferences is acceptable for this bounded, single-record store.
+        // bodies, up to ~8 MiB worst case with multibyte text). It is encrypted at rest and
+        // excluded from backup/transfer; SharedPreferences is acceptable for this bounded,
+        // single-record store.
         val encrypted = runCatching { payloadProtector.encrypt(payloadJson) }.getOrNull() ?: return false
         return prefs.edit().putString(PREF_PAYLOAD, encrypted).commit()
     }

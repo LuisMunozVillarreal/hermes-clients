@@ -11,7 +11,7 @@
     <string name="latest_upload_title">Latest successful upload</string>
     <string name="btn_view_synced">View synced data</string>
     <string name="synced_title">Synced data</string>
-    <string name="synced_subtitle">The exact bounded snapshot saved after the receiver confirms an upload, including SMS message bodies.</string>
+    <string name="synced_subtitle">The exact payload this device last uploaded and the receiver confirmed, including SMS message bodies. Data the receiver carried forward from an earlier sync is not shown here.</string>
     <string name="no_successful_sync">No successful upload recorded yet</string>
     <string name="no_successful_sync_details">Complete a sync to see its timestamp, call summaries and SMS messages here. Calls never include phone numbers, durations or recordings; SMS includes address, body, timestamp, direction and read state.</string>
     <string name="local_preview_title">Current local preview</string>
@@ -38,7 +38,7 @@
     <string name="btn_hide_summary">Hide local preview</string>
     <string name="btn_help">Help and privacy</string>
     <string name="help_text">The app first checks whether the private receiver is reachable directly. If it is not, the app requests the configured WireGuard tunnel and waits for Android to expose its VPN network. No location or Wi-Fi-name permission is used.\n\nCalls: uploads contain only CACHED_NAME, last-call time and direction, and call count. Phone numbers, durations, recordings, and raw call rows are never uploaded.\n\nSMS: the latest 500 messages are read newest-first with their address, body, timestamp, direction, and read state. Unsent drafts are not synced. SMS access is requested separately from call log access. MMS, the address book, and READ_CONTACTS are never used.\n\nThe bearer token is encrypted with Android Keystore. Enable “Allow remote control” in WireGuard.</string>
-    <string name="about_message">%1$s\n\nHermes Bridge privately syncs phone data to your configured receiver. The Synced tab shows the exact latest payload confirmed by the receiver.\n\nCalls stay minimized: no phone numbers, durations, recordings or call contents are uploaded. SMS includes the address, body (up to 4000 characters), timestamp, direction and read state. Unsent drafts are not synced. No MMS, address book or READ_CONTACTS access is used. Data goes only to your private configured receiver.</string>
+    <string name="about_message">%1$s\n\nHermes Bridge privately syncs phone data to your configured receiver. The Synced tab shows the exact payload this device last uploaded and the receiver confirmed.\n\nCalls stay minimized: no phone numbers, durations, recordings or call contents are uploaded. SMS includes the address, body (up to 4000 characters), timestamp, direction and read state. Unsent drafts are not synced. No MMS, address book or READ_CONTACTS access is used. Data goes only to your private configured receiver.</string>
 
     <string name="token_saved_hint">Bearer token saved securely — enter a new token only to replace it</string>
     <string name="permission_granted">Call log and WireGuard permissions granted</string>
@@ -89,7 +89,7 @@
     <string name="status_sync_wireguard_timeout">WireGuard was requested, but no VPN network appeared. Check the exact tunnel name and enable “Allow remote control” in WireGuard.</string>
     <string name="status_sync_succeeded">Sync completed successfully.</string>
     <string name="status_sync_failed">Sync failed. Check permissions, configuration, WireGuard, and network access.</string>
-    <string name="status_sync_receiver_upgrade">The receiver does not support this upload route. Upgrade the receiver to the latest version.</string>
+    <string name="status_sync_receiver_upgrade">The receiver does not support this upload. Upgrade the receiver to the latest version.</string>
     <string name="status_sync_receipt_failed">The receiver accepted the upload, but this device could not securely save its receipt.</string>
     <string name="status_sync_state_unavailable">Sync is unavailable because Android could not verify the previous sync state. Reopen the app and try again.</string>
     <string name="status_sync_cancelled">Sync was cancelled.</string>

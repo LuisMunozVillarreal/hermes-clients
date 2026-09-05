@@ -32,7 +32,7 @@ It does not read MMS or the address book, and it does not request `READ_CONTACTS
 The Material 3 interface separates the app into three destinations:
 
 - **Overview**: live sync status, hourly schedule, **Sync now**, and **Cancel sync**, which becomes enabled while manual work is active.
-- **Synced**: the exact minimized payload from the latest upload acknowledged by the receiver, including SMS messages, plus a separate preview of what the next upload would contain.
+- **Synced**: the exact payload this device last uploaded and the receiver acknowledged, including SMS messages, plus a separate preview of what the next upload would contain. It reflects this device's data at upload time; data the receiver carried forward from an earlier sync (because a permission was later revoked) is not re-shown here.
 - **Settings**: receiver, WireGuard, token, permission, connection-test, and privacy controls. Call log and SMS access are requested as **separate** permissions; each has its own button and rationale. Save and connection-test outcomes appear inline here; **Cancel sync** is intentionally omitted from this destination.
 
 **About** in the top app bar displays the installed version name and build number and discloses exactly what is uploaded. The latest successful payload is encrypted at rest with Android Keystore, excluded from backups, and shown only inside the screenshot-protected application.
