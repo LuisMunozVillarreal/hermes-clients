@@ -403,12 +403,15 @@ def build_app(token: str, output_path: Path) -> FastAPI:
         return {"status": "ok"}
 
     def store_snapshot(payload: CallSummariesPayload) -> dict[str, str]:
-        provided = payload.model_fields_set
+        # A category is preserved when it is absent OR explicitly null; only a provided list
+        # (including an empty one) replaces it. This keeps the "no permission => preserve" and
+        # "granted but empty => wipe" semantics distinct regardless of how a client encodes
+        # "not provided".
         if not _write_if_newer(
             output_path,
             payload.model_dump(mode="json", exclude_none=True),
-            preserve_existing_contacts="contacts" not in provided,
-            preserve_existing_messages="messages" not in provided,
+            preserve_existing_contacts=payload.contacts is None,
+            preserve_existing_messages=payload.messages is None,
         ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale snapshot")
         return {"status": "accepted"}

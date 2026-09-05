@@ -643,6 +643,26 @@ def test_phone_data_sms_only_preserves_existing_contacts(tmp_path: Path) -> None
     assert stored["messages"] == sms_only["messages"]
 
 
+def test_explicit_null_category_preserves_existing_data(tmp_path: Path) -> None:
+    token = make_token()
+    client, output = client_for(tmp_path, token)
+    unified = valid_unified_payload()
+    unified["generated_at"] = "2026-01-01T00:00:00Z"
+    unified["contacts"][0]["last_call_at"] = "2025-12-31T23:59:00Z"  # type: ignore[index]
+    unified["messages"][0]["timestamp"] = "2025-12-31T23:58:00Z"  # type: ignore[index]
+    null_messages = valid_payload(contact="Newer call")
+    null_messages["generated_at"] = "2026-01-01T00:01:00Z"
+    null_messages["contacts"][0]["last_call_at"] = "2026-01-01T00:00:30Z"  # type: ignore[index]
+    null_messages["messages"] = None
+
+    assert client.post("/v1/phone-data", headers=auth(token), json=unified).status_code == 201
+    assert client.post("/v1/phone-data", headers=auth(token), json=null_messages).status_code == 201
+
+    stored = json.loads(output.read_text())
+    assert stored["contacts"][0]["contact"] == "Newer call"
+    assert stored["messages"] == unified["messages"]
+
+
 def test_phone_data_endpoint_is_authenticated(tmp_path: Path) -> None:
     token = make_token()
     client, _ = client_for(tmp_path, token)
