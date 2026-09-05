@@ -2,7 +2,6 @@ package com.lm3labs.calllogcompanion.data
 
 import android.content.ContentResolver
 import android.content.Context
-import android.os.Bundle
 import android.provider.Telephony
 import com.lm3labs.calllogcompanion.domain.PhoneDataContract.MAX_SMS_MESSAGES
 import com.lm3labs.calllogcompanion.domain.SmsDirectionMapper
@@ -24,21 +23,18 @@ class SmsRepository(private val context: Context) {
             Telephony.Sms.TYPE,
             Telephony.Sms.READ,
         )
-        val queryArgs = Bundle().apply {
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}",
-            )
-            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${Telephony.Sms.DATE} DESC")
-            putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_SMS_MESSAGES)
-        }
         val resolver: ContentResolver = context.contentResolver
         try {
+            // TelephonyProvider's SmsProvider does not honor ContentResolver.QUERY_ARG_LIMIT
+            // (it drops the argument), so the 500-message bound is enforced in the cursor loop
+            // below rather than via a SQL LIMIT. Newest-first ordering means the loop stops
+            // after ~500 rows in practice.
             resolver.query(
                 Telephony.Sms.CONTENT_URI,
                 projection,
-                queryArgs,
+                "${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}",
                 null,
+                "${Telephony.Sms.DATE} DESC",
             ).use { cursor ->
                 if (cursor == null) return@withContext SmsReadResult.Unavailable
 
