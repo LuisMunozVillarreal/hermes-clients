@@ -199,7 +199,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             val combined = listOfNotNull(callPreview, smsPreview).joinToString("\n\n").ifBlank {
-                appContext.getString(R.string.status_call_log_unavailable)
+                // Only reachable if both permissions were revoked between the guard above and
+                // these reads; report the accurate no-permission state rather than a call-log
+                // error.
+                appContext.getString(R.string.status_denied)
             }
             update {
                 it.copy(
