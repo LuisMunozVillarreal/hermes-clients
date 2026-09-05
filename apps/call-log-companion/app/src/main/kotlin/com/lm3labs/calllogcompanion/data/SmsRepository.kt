@@ -29,7 +29,7 @@ class SmsRepository(private val context: Context) {
             resolver.query(
                 Telephony.Sms.CONTENT_URI,
                 projection,
-                null,
+                "${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}",
                 null,
                 "${Telephony.Sms.DATE} DESC",
             ).use { cursor ->

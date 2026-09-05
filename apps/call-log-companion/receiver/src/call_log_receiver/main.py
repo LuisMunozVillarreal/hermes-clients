@@ -360,6 +360,10 @@ def _write_if_newer(
             ):
                 return False
             if preserve_existing_messages:
+                # The existing snapshot was written from an already-validated payload by this
+                # receiver (0600 + symlink-checked); carry its messages forward verbatim so a
+                # legacy call-only upload cannot drop SMS. Re-validating would reject legitimate
+                # stored data if validation rules ever evolve, so it is deliberately skipped.
                 payload = {**payload, "messages": existing.get("messages", [])}
         _write_atomic_json(path, payload)
         return True

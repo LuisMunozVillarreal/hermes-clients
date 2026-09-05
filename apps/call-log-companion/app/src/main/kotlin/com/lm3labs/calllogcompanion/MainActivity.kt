@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
         viewModel.onSmsPermissionChanged(granted)
         if (granted) {
             viewModel.refreshStaticState()
+            viewModel.refreshSummary()
         } else {
             viewModel.showPermissionStatus(getString(R.string.status_rationale_sms))
         }
@@ -289,6 +290,8 @@ class MainActivity : ComponentActivity() {
         }
         statusText.text = state.status.ifBlank {
             when {
+                state.permissionReadGranted && state.permissionControlGranted && state.permissionSmsGranted ->
+                    getString(R.string.permission_all_granted)
                 state.permissionReadGranted && state.permissionControlGranted ->
                     getString(R.string.permission_granted)
                 state.permissionReadGranted ->

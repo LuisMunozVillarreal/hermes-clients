@@ -37,11 +37,12 @@
     <string name="btn_show_summary">Show local preview</string>
     <string name="btn_hide_summary">Hide local preview</string>
     <string name="btn_help">Help and privacy</string>
-    <string name="help_text">The app first checks whether the private receiver is reachable directly. If it is not, the app requests the configured WireGuard tunnel and waits for Android to expose its VPN network. No location or Wi-Fi-name permission is used.\n\nCalls: uploads contain only CACHED_NAME, last-call time and direction, and call count. Phone numbers, durations, recordings, and raw call rows are never uploaded.\n\nSMS: the latest 500 messages are read newest-first with their address, body, timestamp, direction, and read state. SMS access is requested separately from call log access. MMS, the address book, and READ_CONTACTS are never used.\n\nThe bearer token is encrypted with Android Keystore. Enable “Allow remote control” in WireGuard.</string>
-    <string name="about_message">%1$s\n\nHermes Bridge privately syncs phone data to your configured receiver. The Synced tab shows the exact latest payload confirmed by the receiver.\n\nCalls stay minimized: no phone numbers, durations, recordings or call contents are uploaded. SMS includes the address, full body, timestamp, direction and read state. No MMS, address book or READ_CONTACTS access is used. Data goes only to your private configured receiver.</string>
+    <string name="help_text">The app first checks whether the private receiver is reachable directly. If it is not, the app requests the configured WireGuard tunnel and waits for Android to expose its VPN network. No location or Wi-Fi-name permission is used.\n\nCalls: uploads contain only CACHED_NAME, last-call time and direction, and call count. Phone numbers, durations, recordings, and raw call rows are never uploaded.\n\nSMS: the latest 500 messages are read newest-first with their address, body, timestamp, direction, and read state. Unsent drafts are not synced. SMS access is requested separately from call log access. MMS, the address book, and READ_CONTACTS are never used.\n\nThe bearer token is encrypted with Android Keystore. Enable “Allow remote control” in WireGuard.</string>
+    <string name="about_message">%1$s\n\nHermes Bridge privately syncs phone data to your configured receiver. The Synced tab shows the exact latest payload confirmed by the receiver.\n\nCalls stay minimized: no phone numbers, durations, recordings or call contents are uploaded. SMS includes the address, body (up to 4000 characters), timestamp, direction and read state. Unsent drafts are not synced. No MMS, address book or READ_CONTACTS access is used. Data goes only to your private configured receiver.</string>
 
     <string name="token_saved_hint">Bearer token saved securely — enter a new token only to replace it</string>
     <string name="permission_granted">Call log and WireGuard permissions granted</string>
+    <string name="permission_all_granted">Call log, SMS and WireGuard permissions granted</string>
     <string name="permission_direct_only">Call log access granted. WireGuard fallback permission is not granted.</string>
     <string name="status_sms_only">SMS access granted. Call log access is not granted.</string>
     <string name="status_denied">No data permission is granted. Allow call log or SMS access in Settings.</string>
@@ -89,6 +90,6 @@
     <string name="status_sync_cancel_requested">Cancelling sync…</string>
     <string name="summary_hint">Tap “Show local preview”.</string>
     <string name="loading">Reading phone data…</string>
-    <string name="status_perm_needed">Grant call log access in the app or Android Settings.</string>
+    <string name="status_perm_needed">Grant call log or SMS access in the app or Android Settings.</string>
     <string name="settings_feedback_initial">Save or test the private connection to see the result here.</string>
 </resources>

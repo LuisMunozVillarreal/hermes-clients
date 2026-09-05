@@ -203,7 +203,7 @@ class MainActivityModernUiTest {
             "Send a bounded snapshot of your call summaries and SMS to your private receiver.",
             context.getString(R.string.overview_subtitle),
         )
-        assertTrue(context.getString(R.string.about_message).contains("full body"))
+        assertTrue(context.getString(R.string.about_message).contains("body (up to 4000 characters)"))
     }
 
     @Test
