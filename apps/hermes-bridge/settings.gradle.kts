@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CallLogCompanion"
+rootProject.name = "HermesBridge"
 include(":app")
