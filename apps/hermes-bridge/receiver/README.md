@@ -40,7 +40,7 @@ The HTTP body limit is 16 MiB, derived from the worst-case valid unified payload
 ## Installation and tests
 
 ```bash
-cd apps/call-log-companion/receiver
+cd apps/hermes-bridge/receiver
 uv sync --extra dev
 uv run pytest -q
 ```

@@ -76,7 +76,7 @@ All require the same revocable bearer token.
 
 ## Compatibility identifiers
 
-The rename to **Hermes Bridge** changes only visible branding. The following are retained so an in-place upgrade keeps existing encrypted configuration and schedules:
+The rename to **Hermes Bridge** updates visible branding and the repository source path to `apps/hermes-bridge`. Runtime compatibility identifiers remain unchanged so an in-place upgrade keeps existing encrypted configuration and schedules:
 
 - Android `applicationId` and namespace: `com.lm3labs.calllogcompanion`
 - Signing key and Keystore aliases
@@ -84,12 +84,12 @@ The rename to **Hermes Bridge** changes only visible branding. The following are
 - WorkManager work names: `call-log-companion-hourly-sync`, `call-log-companion-manual-sync`
 - Receiver environment variables: `CALL_LOG_INGEST_*`
 - Python console entrypoint/package: `call-log-receiver`
-- Repository folder: `apps/call-log-companion`
+- Repository folder: `apps/hermes-bridge`
 
 ## Android development
 
 ```bash
-cd apps/call-log-companion
+cd apps/hermes-bridge
 make test
 make lint
 make build
@@ -100,7 +100,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 ## Receiver
 
 ```bash
-cd apps/call-log-companion/receiver
+cd apps/hermes-bridge/receiver
 uv sync --extra dev
 uv run pytest -q
 ```

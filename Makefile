@@ -1,27 +1,27 @@
-.PHONY: help call-log-companion-test call-log-companion-build call-log-companion-lint call-log-companion-install call-log-companion-receiver-sync call-log-companion-receiver-test
+.PHONY: help hermes-bridge-test hermes-bridge-build hermes-bridge-lint hermes-bridge-install hermes-bridge-receiver-sync hermes-bridge-receiver-test
 
 help:
-	@echo "  make call-log-companion-build            Build the call-log-companion Android debug APK"
-	@echo "  make call-log-companion-test             Run call-log-companion JVM tests"
-	@echo "  make call-log-companion-lint             Lint call-log-companion"
-	@echo "  make call-log-companion-install          Build + adb install call-log-companion"
-	@echo "  make call-log-companion-receiver-sync     Sync call-log-companion receiver dependencies"
-	@echo "  make call-log-companion-receiver-test     Run receiver tests"
+	@echo "  make hermes-bridge-build            Build the hermes-bridge Android debug APK"
+	@echo "  make hermes-bridge-test             Run hermes-bridge JVM tests"
+	@echo "  make hermes-bridge-lint             Lint hermes-bridge"
+	@echo "  make hermes-bridge-install          Build + adb install hermes-bridge"
+	@echo "  make hermes-bridge-receiver-sync     Sync hermes-bridge receiver dependencies"
+	@echo "  make hermes-bridge-receiver-test     Run receiver tests"
 
-call-log-companion-test:
-	$(MAKE) -C apps/call-log-companion test
+hermes-bridge-test:
+	$(MAKE) -C apps/hermes-bridge test
 
-call-log-companion-build:
-	$(MAKE) -C apps/call-log-companion build
+hermes-bridge-build:
+	$(MAKE) -C apps/hermes-bridge build
 
-call-log-companion-lint:
-	$(MAKE) -C apps/call-log-companion lint
+hermes-bridge-lint:
+	$(MAKE) -C apps/hermes-bridge lint
 
-call-log-companion-install:
-	$(MAKE) -C apps/call-log-companion install
+hermes-bridge-install:
+	$(MAKE) -C apps/hermes-bridge install
 
-call-log-companion-receiver-sync:
-	$(MAKE) -C apps/call-log-companion receiver-sync
+hermes-bridge-receiver-sync:
+	$(MAKE) -C apps/hermes-bridge receiver-sync
 
-call-log-companion-receiver-test:
-	$(MAKE) -C apps/call-log-companion receiver-test
+hermes-bridge-receiver-test:
+	$(MAKE) -C apps/hermes-bridge receiver-test
