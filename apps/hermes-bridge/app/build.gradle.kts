@@ -5,12 +5,12 @@ plugins {
 }
 
 android {
-    namespace = "com.lm3labs.calllogcompanion"
+    namespace = "com.lm3labs.hermesbridge"
     compileSdk = 36
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.lm3labs.calllogcompanion"
+        applicationId = "com.lm3labs.hermesbridge"
         minSdk = 28
         targetSdk = 36
         versionCode = 13

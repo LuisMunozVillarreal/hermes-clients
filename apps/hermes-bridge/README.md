@@ -2,7 +2,7 @@
 
 A private system composed of an Android application and an authenticated HTTPS receiver. The app keeps a local preview and can send a minimized snapshot of calls and SMS to the receiver through the home network or an existing tunnel in the official WireGuard app.
 
-The visible product name is **Hermes Bridge**; internal Android and receiver identifiers are retained for upgrade compatibility (see [Compatibility identifiers](#compatibility-identifiers)).
+The Android application ID, namespace, and Kotlin package are **`com.lm3labs.hermesbridge`**. This is a separate Android app identity rather than an in-place upgrade of Call Log Companion, so existing encrypted receiver configuration and scheduled work are not migrated; configure Hermes Bridge again after installation.
 
 ## Data
 
@@ -74,16 +74,14 @@ The origin must be HTTPS without a path, trailing slash, credentials, query, or 
 
 All require the same revocable bearer token.
 
-## Compatibility identifiers
+## Package identity
 
-The rename to **Hermes Bridge** updates visible branding and the repository source path to `apps/hermes-bridge`. Runtime compatibility identifiers remain unchanged so an in-place upgrade keeps existing encrypted configuration and schedules:
+Hermes Bridge uses a new Android identity and therefore installs separately from Call Log Companion:
 
-- Android `applicationId` and namespace: `com.lm3labs.calllogcompanion`
-- Signing key and Keystore aliases
-- Preference names (including the encrypted config and receipt stores)
-- WorkManager work names: `call-log-companion-hourly-sync`, `call-log-companion-manual-sync`
-- Receiver environment variables: `CALL_LOG_INGEST_*`
-- Python console entrypoint/package: `call-log-receiver`
+- Android `applicationId` and namespace: `com.lm3labs.hermesbridge`
+- Kotlin source package: `com.lm3labs.hermesbridge`
+- Existing Call Log Companion encrypted preferences, receipts, permissions, and WorkManager schedules are not shared or migrated.
+- Receiver environment variables (`CALL_LOG_INGEST_*`) and the Python `call-log-receiver` package remain unchanged for receiver deployment compatibility.
 - Repository folder: `apps/hermes-bridge`
 
 ## Android development
