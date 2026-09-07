@@ -1,7 +1,7 @@
 [project]
 name = "call-log-receiver"
 version = "0.1.0"
-description = "Private FastAPI receiver for call log summaries"
+description = "Private FastAPI receiver for call and SMS summaries"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.116.0",
