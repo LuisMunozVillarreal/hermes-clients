@@ -27,6 +27,10 @@ fun buildSetTunnelUpSpec(tunnelName: String): WireGuardIntentSpec = WireGuardInt
 private fun WireGuardIntentSpec.toIntent(): Intent = Intent(action).apply {
     setPackage(packageName)
     putExtra(tunnelExtraKey, tunnelName)
+    // Broadcast dispatch can exclude stopped packages even for package-scoped intents.
+    // Explicitly include WireGuard so a user-requested activation is not filtered for that
+    // reason. Its CONTROL_TUNNELS permission and remote-control setting still apply.
+    addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
 }
 
 fun buildSetTunnelUpIntent(tunnelName: String): Intent =
