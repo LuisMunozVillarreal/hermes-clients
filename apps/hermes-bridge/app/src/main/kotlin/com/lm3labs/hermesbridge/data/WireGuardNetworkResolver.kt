@@ -3,6 +3,8 @@ package com.lm3labs.hermesbridge.data
 import android.content.Context
 import android.net.Network
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -162,6 +164,7 @@ class WireGuardNetworkResolver(context: Context) {
             }
         }
 
+        currentCoroutineContext().ensureActive()
         if (!stillCurrent()) return WireGuardNetworkResult.ActivationFailed
         if (missingWireGuardTunnelForFallback(tunnelName)) {
             return WireGuardNetworkResult.TunnelNameMissing

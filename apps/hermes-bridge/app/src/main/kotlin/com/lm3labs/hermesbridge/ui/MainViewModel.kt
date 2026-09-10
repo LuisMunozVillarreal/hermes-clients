@@ -110,6 +110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var manualSyncWorkId: java.util.UUID? = null
     private var manualSyncObserver: Job? = null
+    private var connectionTestJob: Job? = null
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState
@@ -145,6 +146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveConfig(tunnelName: String, baseOrigin: String, token: String) {
         operationRevision.incrementAndGet()
+        connectionTestJob?.cancel()
         val revision = saveRevision.incrementAndGet()
         update {
             it.copy(settingsFeedback = appContext.getString(R.string.status_saving_configuration))
@@ -225,8 +227,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testConnection() {
         val operation = operationRevision.incrementAndGet()
+        connectionTestJob?.cancel()
         update { it.copy(settingsFeedback = appContext.getString(R.string.status_testing_connection)) }
-        viewModelScope.launch(Dispatchers.IO) {
+        connectionTestJob = viewModelScope.launch(Dispatchers.IO) {
             val cfg = currentConfigOrFail { message ->
                 update { state -> state.copy(settingsFeedback = message) }
             } ?: return@launch
@@ -236,6 +239,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     indicatesReachableReceiver(createClient(cfg, network).checkHealth())
                 },
                 stillCurrent = { operation == operationRevision.get() },
+                onStage = { stage ->
+                    update {
+                        if (operation != operationRevision.get()) it else it.copy(
+                            settingsFeedback = appContext.getString(
+                                syncStatusResource(androidx.work.WorkInfo.State.RUNNING, stage, null),
+                            ),
+                        )
+                    }
+                },
             )
             if (operation != operationRevision.get()) return@launch
             val vpnNetwork = when (resolution) {
@@ -270,6 +282,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (operation != operationRevision.get()) return@launch
 
+            update {
+                if (operation != operationRevision.get()) it else it.copy(
+                    settingsFeedback = appContext.getString(R.string.status_sync_checking_receiver),
+                )
+            }
             val configResult = probeServer(cfg, vpnNetwork)
             if (operation != operationRevision.get()) return@launch
             when (configResult) {

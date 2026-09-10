@@ -49,6 +49,16 @@ The app first probes the private receiver over Android's current non-VPN network
 
 HTTPS sockets and DNS are bound to the selected Android `Network`. DNS names must resolve exclusively to RFC1918 or IPv6 ULA addresses; public or mixed answers are rejected.
 
+### Connection-test correction (2.0.1 / build 14)
+
+Settings **Test connection** uses the saved configuration and the same serialized private-route/WireGuard resolver as sync; it does not require call-log or SMS permission and does not upload phone data. It now shows the direct-probe, tunnel-request, VPN-wait, and receiver-check stages inline. Save configuration before testing edited fields.
+
+A repeated Test tap previously invalidated the old operation but left its HTTP probe running inside the shared resolver lock. New tests queued behind the obsolete probe, and the obsolete operation could no longer activate the tunnel. Repeated tests and configuration saves now cancel that probe through its coroutine/OkHttp cancellation path. Clearing the ViewModel also cancels it. The resolver checks coroutine cancellation before activation; an already-delivered UP request cannot be recalled, and the app never sends DOWN.
+
+The regression suite exercises real ViewModel, HTTP cancellation, resolver, and official-package broadcast paths with an isolated failing DNS fixture. It verifies activation without either phone-data permission. This reproduces the repeated-tap failure, not every possible device failure: physical-device validation must still check the saved tunnel name, custom permission, WireGuard **Allow remote control**, VPN appearance/pairing, and trusted receiver TLS.
+
+The launcher now uses a simple white bridge/connection mark on green, shared by adaptive, themed monochrome, round, and legacy fallback resources. Package identity remains `com.lm3labs.hermesbridge`.
+
 ## Security and permissions
 
 - `READ_CALL_LOG`: generate the call summary.
