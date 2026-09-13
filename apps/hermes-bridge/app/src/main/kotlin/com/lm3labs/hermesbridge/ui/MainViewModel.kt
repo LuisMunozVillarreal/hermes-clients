@@ -8,6 +8,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lm3labs.hermesbridge.R
+import com.lm3labs.hermesbridge.data.ConnectionDiagnosticEvent
+import com.lm3labs.hermesbridge.data.ConnectionDiagnostics
 import com.lm3labs.hermesbridge.data.CallLogRepository
 import com.lm3labs.hermesbridge.data.CallLogReadResult
 import com.lm3labs.hermesbridge.data.KEY_SYNC_FAILURE
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
@@ -147,6 +150,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveConfig(tunnelName: String, baseOrigin: String, token: String) {
         operationRevision.incrementAndGet()
         connectionTestJob?.cancel()
+        connectionDiagnostics.cancelActive()
         val revision = saveRevision.incrementAndGet()
         update {
             it.copy(settingsFeedback = appContext.getString(R.string.status_saving_configuration))
@@ -225,89 +229,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    val connectionDiagnostics = ConnectionDiagnostics()
+
     fun testConnection() {
+        val diagnostics = connectionDiagnostics.start()
+        var requestSent = false
         val operation = operationRevision.incrementAndGet()
         connectionTestJob?.cancel()
         update { it.copy(settingsFeedback = appContext.getString(R.string.status_testing_connection)) }
         connectionTestJob = viewModelScope.launch(Dispatchers.IO) {
-            val cfg = currentConfigOrFail { message ->
-                update { state -> state.copy(settingsFeedback = message) }
-            } ?: return@launch
-            val resolution = wireGuardNetworkResolver.resolve(
-                tunnelName = cfg.tunnelName,
-                directNetworkAccepted = { network ->
-                    indicatesReachableReceiver(createClient(cfg, network).checkHealth())
-                },
-                stillCurrent = { operation == operationRevision.get() },
-                onStage = { stage ->
-                    update {
-                        if (operation != operationRevision.get()) it else it.copy(
-                            settingsFeedback = appContext.getString(
-                                syncStatusResource(androidx.work.WorkInfo.State.RUNNING, stage, null),
-                            ),
-                        )
-                    }
-                },
-            )
-            if (operation != operationRevision.get()) return@launch
-            val vpnNetwork = when (resolution) {
-                is WireGuardNetworkResult.Ready -> resolution.network
-                WireGuardNetworkResult.MissingPackage -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_missing)) }
-                    return@launch
-                }
-                WireGuardNetworkResult.PermissionMissing -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_permission)) }
-                    return@launch
-                }
-                WireGuardNetworkResult.TunnelNameMissing -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_sync_tunnel_missing)) }
-                    return@launch
-                }
-                WireGuardNetworkResult.ActiveVpnNotVerified -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_unverified)) }
-                    return@launch
-                }
-                WireGuardNetworkResult.TimedOut -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_missing)) }
-                    return@launch
-                }
-                WireGuardNetworkResult.ActivationFailed,
-                WireGuardNetworkResult.PersistenceFailed,
-                -> {
-                    update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_unknown)) }
-                    return@launch
-                }
-            }
-
-            if (operation != operationRevision.get()) return@launch
-
-            update {
-                if (operation != operationRevision.get()) it else it.copy(
-                    settingsFeedback = appContext.getString(R.string.status_sync_checking_receiver),
+            try {
+                val cfg = currentConfigOrFail { message ->
+                    diagnostics.record(ConnectionDiagnosticEvent.CONFIG_UNAVAILABLE)
+                    update { state -> state.copy(settingsFeedback = message) }
+                } ?: return@launch
+                val resolution = wireGuardNetworkResolver.resolve(
+                    tunnelName = cfg.tunnelName,
+                    directNetworkAccepted = { network ->
+                        val result = createClient(cfg, network).checkHealth()
+                        diagnostics.recordReceiverOutcome(result)
+                        indicatesReachableReceiver(result)
+                    },
+                    stillCurrent = { operation == operationRevision.get() },
+                    onDiagnostic = { event, waitMs ->
+                        if (operation == operationRevision.get()) {
+                            if (event == ConnectionDiagnosticEvent.REQUEST_SENT) requestSent = true
+                            diagnostics.record(event, waitMs)
+                        }
+                    },
+                    onStage = { stage ->
+                        update {
+                            if (operation != operationRevision.get()) it else it.copy(
+                                settingsFeedback = appContext.getString(
+                                    syncStatusResource(androidx.work.WorkInfo.State.RUNNING, stage, null),
+                                ),
+                            )
+                        }
+                    },
                 )
-            }
-            val configResult = probeServer(cfg, vpnNetwork)
-            if (operation != operationRevision.get()) return@launch
-            when (configResult) {
-                is NetworkOutcome.Success -> update { state ->
-                    state.copy(settingsFeedback = appContext.getString(R.string.status_test_ok))
-                }
-                is NetworkOutcome.Failure -> {
-                    val error = when (configResult.reason) {
-                        "validation" -> R.string.status_test_validation
-                        "forbidden" -> R.string.status_test_forbidden
-                        else -> R.string.status_test_retryable
+                if (operation != operationRevision.get()) return@launch
+                val vpnNetwork = when (resolution) {
+                    is WireGuardNetworkResult.Ready -> resolution.network
+                    WireGuardNetworkResult.MissingPackage -> {
+                        update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_missing)) }
+                        return@launch
                     }
-                    update { state ->
-                        state.copy(settingsFeedback = appContext.getString(error))
+                    WireGuardNetworkResult.PermissionMissing -> {
+                        update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_permission)) }
+                        return@launch
+                    }
+                    WireGuardNetworkResult.TunnelNameMissing -> {
+                        update { it.copy(settingsFeedback = appContext.getString(R.string.status_sync_tunnel_missing)) }
+                        return@launch
+                    }
+                    WireGuardNetworkResult.ActiveVpnNotVerified -> {
+                        update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_unverified)) }
+                        return@launch
+                    }
+                    WireGuardNetworkResult.TimedOut -> {
+                        update { it.copy(settingsFeedback = if (requestSent) {
+                            ConnectionDiagnosticEvent.VPN_TIMEOUT.message + "."
+                        } else appContext.getString(R.string.status_test_vpn_missing)) }
+                        return@launch
+                    }
+                    WireGuardNetworkResult.ActivationFailed,
+                    WireGuardNetworkResult.PersistenceFailed,
+                    -> {
+                        update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_unknown)) }
+                        return@launch
                     }
                 }
-                is NetworkOutcome.Retryable -> update { state ->
-                    state.copy(settingsFeedback = appContext.getString(R.string.status_test_retryable))
+
+                if (operation != operationRevision.get()) return@launch
+
+                update {
+                    if (operation != operationRevision.get()) it else it.copy(
+                        settingsFeedback = appContext.getString(R.string.status_sync_checking_receiver),
+                    )
                 }
+                val configResult = probeServer(cfg, vpnNetwork, diagnostics)
+                if (operation != operationRevision.get()) return@launch
+                when (configResult) {
+                    is NetworkOutcome.Success -> update { state ->
+                        state.copy(settingsFeedback = appContext.getString(R.string.status_test_ok))
+                    }
+                    is NetworkOutcome.Failure -> {
+                        val error = when (configResult.reason) {
+                            "validation" -> R.string.status_test_validation
+                            "forbidden" -> R.string.status_test_forbidden
+                            else -> R.string.status_test_retryable
+                        }
+                        update { state ->
+                            state.copy(settingsFeedback = appContext.getString(error))
+                        }
+                    }
+                    is NetworkOutcome.Retryable -> update { state ->
+                        state.copy(settingsFeedback = appContext.getString(R.string.status_test_retryable))
+                    }
+                }
+            } finally {
+                diagnostics.finish(cancelled = !kotlinx.coroutines.currentCoroutineContext().isActive)
             }
         }
+    }
+
+    override fun onCleared() {
+        connectionDiagnostics.cancelActive()
     }
 
     fun syncNow() {
@@ -595,11 +622,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trustManager = receiverTls.trustManager,
         )
 
-    private suspend fun probeServer(config: SyncConfig, vpnNetwork: Network): NetworkOutcome {
+    private suspend fun probeServer(
+        config: SyncConfig,
+        vpnNetwork: Network,
+        diagnostics: ConnectionDiagnostics.Session,
+    ): NetworkOutcome {
         val client = createClient(config, vpnNetwork)
         val maxAttempts = 2
         repeat(maxAttempts) { index ->
-            when (val result = client.checkHealth()) {
+            diagnostics.record(ConnectionDiagnosticEvent.RECEIVER_CHECK)
+            val result = client.checkHealth()
+            diagnostics.recordReceiverOutcome(result)
+            when (result) {
                 is NetworkOutcome.Success -> return result
                 is NetworkOutcome.Failure -> {
                     return result

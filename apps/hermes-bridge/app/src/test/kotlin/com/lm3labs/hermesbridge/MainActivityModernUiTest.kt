@@ -44,6 +44,76 @@ class MainActivityModernUiTest {
     }
 
     @Test
+    fun `diagnostics survive rotation and remain observable after restart`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val model = androidx.lifecycle.ViewModelProvider(activity)[com.lm3labs.hermesbridge.ui.MainViewModel::class.java]
+        activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
+        val session = model.connectionDiagnostics.start()
+        controller.configurationChange()
+        session.record(com.lm3labs.hermesbridge.data.ConnectionDiagnosticEvent.VPN_WAIT, 500)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(model.connectionDiagnostics.text.value, controller.get().findViewById<TextView>(R.id.tv_connection_diagnostics).text.toString())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `copy diagnostics copies only history and Clear removes it`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val model = androidx.lifecycle.ViewModelProvider(activity)[com.lm3labs.hermesbridge.ui.MainViewModel::class.java]
+        activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
+        val session = model.connectionDiagnostics.start()
+        activity.findViewById<android.widget.EditText>(R.id.edit_bearer_token).setText("never-copy-this-token")
+        activity.findViewById<android.widget.EditText>(R.id.edit_tunnel_name).setText("never-copy-this-tunnel")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val copyId = activity.resources.getIdentifier("btn_copy_diagnostics", "id", activity.packageName)
+        val clearId = activity.resources.getIdentifier("btn_clear_diagnostics", "id", activity.packageName)
+        assertTrue("Copy diagnostics control is required", copyId != 0)
+        assertTrue("Clear control is required", clearId != 0)
+        activity.findViewById<Button>(copyId).performClick()
+        val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals(model.connectionDiagnostics.text.value, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertFalse(clipboard.primaryClip!!.getItemAt(0).text.contains("never-copy"))
+        activity.findViewById<Button>(clearId).performClick()
+        // A delayed callback from an in-flight operation must not repopulate cleared history.
+        session.record(com.lm3labs.hermesbridge.data.ConnectionDiagnosticEvent.VPN_WAIT, 500)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("", model.connectionDiagnostics.text.value)
+        assertEquals("No connection diagnostics yet.", activity.findViewById<TextView>(R.id.tv_connection_diagnostics).text.toString())
+        assertFalse(activity.findViewById<Button>(copyId).isEnabled)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `connection test displays timestamped diagnostics without phone permissions`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
+        activity.findViewById<Button>(R.id.btn_test).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val text = activity.findViewById<TextView>(R.id.tv_connection_diagnostics).text.toString()
+        assertTrue(text, text.contains("Connection test started"))
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        while (!activity.findViewById<TextView>(R.id.tv_connection_diagnostics).text.contains("Saved connection configuration unavailable") && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        assertTrue(activity.findViewById<TextView>(R.id.tv_connection_diagnostics).text.contains("Saved connection configuration unavailable"))
+        assertTrue(text, Regex("\\d{4}-\\d{2}-\\d{2}T.*Z.*\\+0 ms").containsMatchIn(text))
+    }
+
+    @Test
+    fun `settings exposes an empty connection diagnostics panel`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
+        val id = activity.resources.getIdentifier("tv_connection_diagnostics", "id", activity.packageName)
+        assertTrue("Settings needs a diagnostics panel", id != 0)
+        val panel = activity.findViewById<TextView>(id)
+        assertTrue(panel.isShown)
+        assertEquals("No connection diagnostics yet.", panel.text.toString())
+    }
+
+    @Test
     fun `primary controls are separate from synced data and settings`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val navigation = activity.findViewById<BottomNavigationView>(R.id.bottom_navigation)

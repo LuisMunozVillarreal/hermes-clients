@@ -1,6 +1,8 @@
 package com.lm3labs.hermesbridge
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -234,6 +236,18 @@ class MainActivity : ComponentActivity() {
             helpText.visibility = if (helpText.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
+        findViewById<Button>(R.id.btn_copy_diagnostics).setOnClickListener {
+            val text = viewModel.connectionDiagnostics.text.value
+            if (text.isNotEmpty()) {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                    ClipData.newPlainText(getString(R.string.diagnostics_title), text),
+                )
+            }
+        }
+        findViewById<Button>(R.id.btn_clear_diagnostics).setOnClickListener {
+            viewModel.connectionDiagnostics.clear()
+        }
+
         findViewById<Button>(R.id.btn_test).setOnClickListener {
             viewModel.testConnection()
         }
@@ -264,6 +278,14 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.connectionDiagnostics.text.collect { text ->
+                        findViewById<TextView>(R.id.tv_connection_diagnostics).text =
+                            text.ifEmpty { getString(R.string.diagnostics_empty) }
+                        findViewById<Button>(R.id.btn_copy_diagnostics).isEnabled = text.isNotEmpty()
+                        findViewById<Button>(R.id.btn_clear_diagnostics).isEnabled = text.isNotEmpty()
+                    }
+                }
                 viewModel.uiState.collect { state ->
                     render(state)
                 }

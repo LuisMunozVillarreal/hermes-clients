@@ -97,4 +97,9 @@
     <string name="summary_hint">Tap “Show local preview”.</string>
     <string name="loading">Reading phone data…</string>
     <string name="settings_feedback_initial">Save or test the private connection to see the result here.</string>
+    <string name="diagnostics_empty">No connection diagnostics yet.</string>
+    <string name="diagnostics_title">Connection diagnostics</string>
+    <string name="diagnostics_privacy">Test connection records up to 100 local events with UTC timestamps and elapsed times. History survives rotation, not closing the app session or process restart. No credentials, receiver addresses, tunnel names or phone data are recorded. Copy shares only this history through the clipboard. Clear removes history, not an already copied clipboard entry; it does not cancel a test.</string>
+    <string name="diagnostics_copy">Copy diagnostics</string>
+    <string name="diagnostics_clear">Clear</string>
 </resources>

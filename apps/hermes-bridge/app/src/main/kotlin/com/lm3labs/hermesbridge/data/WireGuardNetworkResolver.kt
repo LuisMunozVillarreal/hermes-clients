@@ -82,8 +82,22 @@ class WireGuardNetworkResolver(context: Context) {
         directNetworkAccepted: suspend (Network) -> Boolean,
         stillCurrent: () -> Boolean = { true },
         onStage: suspend (SyncStage) -> Unit = {},
+        onDiagnostic: ((ConnectionDiagnosticEvent, Long?) -> Unit)? = null,
     ): WireGuardNetworkResult = resolutionGate.runExclusive {
-        resolveExclusive(tunnelName, directNetworkAccepted, stillCurrent, onStage)
+        // Do not add package/permission queries to sync's direct path merely for diagnostics.
+        if (onDiagnostic != null) {
+            onDiagnostic(
+                if (controller.isWireGuardInstalled()) ConnectionDiagnosticEvent.WG_INSTALLED
+                else ConnectionDiagnosticEvent.WG_MISSING,
+                null,
+            )
+            onDiagnostic(
+                if (controller.controlPermissionGranted()) ConnectionDiagnosticEvent.CONTROL_GRANTED
+                else ConnectionDiagnosticEvent.CONTROL_MISSING,
+                null,
+            )
+        }
+        resolveExclusive(tunnelName, directNetworkAccepted, stillCurrent, onStage, onDiagnostic ?: { _, _ -> })
     }
 
     private suspend fun resolveExclusive(
@@ -91,22 +105,33 @@ class WireGuardNetworkResolver(context: Context) {
         directNetworkAccepted: suspend (Network) -> Boolean,
         stillCurrent: () -> Boolean,
         onStage: suspend (SyncStage) -> Unit,
+        onDiagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit,
     ): WireGuardNetworkResult {
-        var current = verifier.activeNetwork() ?: return WireGuardNetworkResult.TimedOut
+        var current = verifier.activeNetwork() ?: run {
+            onDiagnostic(ConnectionDiagnosticEvent.NETWORK_NONE, null)
+            return WireGuardNetworkResult.TimedOut
+        }
         var handoffs = 0
         while (true) {
             when (verifier.transportKind(current)) {
                 NetworkTransportKind.VPN -> return if (missingWireGuardTunnelForFallback(tunnelName)) {
+                    onDiagnostic(ConnectionDiagnosticEvent.VPN_OBSERVED, null)
                     WireGuardNetworkResult.TunnelNameMissing
                 } else {
-                    verifiedVpn(tunnelName, current)
+                    verifiedVpn(tunnelName, current, onDiagnostic)
                 }
-                NetworkTransportKind.UNKNOWN -> return WireGuardNetworkResult.ActivationFailed
+                NetworkTransportKind.UNKNOWN -> {
+                    onDiagnostic(ConnectionDiagnosticEvent.NETWORK_UNKNOWN, null)
+                    return WireGuardNetworkResult.ActivationFailed
+                }
                 NetworkTransportKind.NON_VPN -> Unit
             }
 
+            onDiagnostic(ConnectionDiagnosticEvent.NETWORK_DIRECT, null)
             onStage(SyncStage.CHECKING_DIRECT)
+            onDiagnostic(ConnectionDiagnosticEvent.DIRECT_CHECK, null)
             val directReachable = directNetworkAccepted(current)
+            if (!directReachable) onDiagnostic(ConnectionDiagnosticEvent.DIRECT_UNREACHABLE, null)
             if (!stillCurrent()) return WireGuardNetworkResult.ActivationFailed
             val activeAfterProbe = verifier.activeNetwork()
             val activeKind = activeAfterProbe?.let(verifier::transportKind)
@@ -119,11 +144,11 @@ class WireGuardNetworkResolver(context: Context) {
                     directReceiverReachable = directReachable,
                 )
             ) {
-                ProbeDecision.USE_DIRECT -> return WireGuardNetworkResult.Ready(
-                    current,
-                    usedWireGuard = false,
-                )
-                ProbeDecision.VERIFY_VPN -> return verifiedVpn(tunnelName, activeAfterProbe!!)
+                ProbeDecision.USE_DIRECT -> {
+                    onDiagnostic(ConnectionDiagnosticEvent.DIRECT_SELECTED, null)
+                    return WireGuardNetworkResult.Ready(current, usedWireGuard = false)
+                }
+                ProbeDecision.VERIFY_VPN -> return verifiedVpn(tunnelName, activeAfterProbe!!, onDiagnostic)
                 ProbeDecision.REPROBE -> {
                     handoffs += 1
                     if (handoffs > MAX_DIRECT_NETWORK_HANDOFFS) {
@@ -146,6 +171,7 @@ class WireGuardNetworkResolver(context: Context) {
                         ProbeDecision.VERIFY_VPN -> return verifiedVpn(
                             tunnelName,
                             activeBeforeActivation!!,
+                            onDiagnostic,
                         )
                         ProbeDecision.REPROBE -> {
                             handoffs += 1
@@ -169,9 +195,9 @@ class WireGuardNetworkResolver(context: Context) {
         if (missingWireGuardTunnelForFallback(tunnelName)) {
             return WireGuardNetworkResult.TunnelNameMissing
         }
-        verifier.activeVpnNetwork()?.let { return verifiedVpn(tunnelName, it) }
+        verifier.activeVpnNetwork()?.let { return verifiedVpn(tunnelName, it, onDiagnostic) }
         when (controller.setTunnelUp(tunnelName)) {
-            WireGuardResult.Success -> Unit
+            WireGuardResult.Success -> onDiagnostic(ConnectionDiagnosticEvent.REQUEST_SENT, null)
             WireGuardResult.MissingPackage -> return WireGuardNetworkResult.MissingPackage
             WireGuardResult.PermissionMissing -> return WireGuardNetworkResult.PermissionMissing
             WireGuardResult.Unknown -> return WireGuardNetworkResult.ActivationFailed
@@ -180,29 +206,42 @@ class WireGuardNetworkResolver(context: Context) {
             return WireGuardNetworkResult.PersistenceFailed
         }
 
+        val waitStarted = System.nanoTime()
         onStage(SyncStage.WAITING_WIREGUARD)
         repeat(10) { index ->
             verifier.activeVpnNetwork()?.let { network ->
+                onDiagnostic(ConnectionDiagnosticEvent.VPN_OBSERVED, (System.nanoTime() - waitStarted) / 1_000_000)
                 return if (sessionStore.record(tunnelName, network)) {
+                    onDiagnostic(ConnectionDiagnosticEvent.VPN_RECORDED, null)
                     WireGuardNetworkResult.Ready(network, usedWireGuard = true)
                 } else {
                     WireGuardNetworkResult.PersistenceFailed
                 }
             }
+            onDiagnostic(ConnectionDiagnosticEvent.VPN_WAIT, (System.nanoTime() - waitStarted) / 1_000_000)
             if (index < 9) delay(500L)
         }
+        onDiagnostic(ConnectionDiagnosticEvent.VPN_TIMEOUT, (System.nanoTime() - waitStarted) / 1_000_000)
         return WireGuardNetworkResult.TimedOut
     }
 
-    private fun verifiedVpn(tunnelName: String, network: Network): WireGuardNetworkResult =
-        if (
+    private fun verifiedVpn(
+        tunnelName: String,
+        network: Network,
+        onDiagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit,
+    ): WireGuardNetworkResult {
+        onDiagnostic(ConnectionDiagnosticEvent.VPN_OBSERVED, null)
+        return if (
             sessionStore.matches(tunnelName, network) ||
             sessionStore.adoptPendingActivation(tunnelName, network)
         ) {
+            onDiagnostic(ConnectionDiagnosticEvent.VPN_SELECTED, null)
             WireGuardNetworkResult.Ready(network, usedWireGuard = true)
         } else {
+            onDiagnostic(ConnectionDiagnosticEvent.VPN_UNVERIFIED, null)
             WireGuardNetworkResult.ActiveVpnNotVerified
         }
+    }
 
     private companion object {
         val resolutionGate = WireGuardResolutionGate()

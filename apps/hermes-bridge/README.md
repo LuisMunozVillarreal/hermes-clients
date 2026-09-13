@@ -59,6 +59,52 @@ The regression suite exercises real ViewModel, HTTP cancellation, resolver, and 
 
 The launcher now uses a simple white bridge/connection mark on green, shared by adaptive, themed monochrome, round, and legacy fallback resources. Package identity remains `com.lm3labs.hermesbridge`.
 
+### Connection diagnostics (2.0.3 / build 16)
+
+Settings now includes **Connection diagnostics**, **Copy diagnostics**, and **Clear**.
+Use **Test connection** with the saved configuration; phone-data permissions are still
+irrelevant to this test and no calls or SMS are read or uploaded. The test instruments
+the same serialized route resolver used by sync, not a second activation path.
+Background/manual sync are not added to this Settings test history.
+
+The newest 100 events are retained **in memory for the current app session**, including
+across tab changes and rotation. They are not persisted to disk, Android logs, backups,
+or the receiver; closing the activity session or losing the process discards them.
+Each line has an ISO UTC timestamp and monotonic elapsed milliseconds since that test
+started. VPN observations also include elapsed VPN wait time. **Copy diagnostics** copies
+only the displayed history to the Android clipboard; it never copies configuration
+fields or the phone-data preview. **Clear** invalidates old callbacks as well as removing
+history, so an in-flight test cannot repopulate it. It does not cancel the test, retract
+a sent UP request, or erase text already copied to the clipboard. Start a new test to
+record again after Clear.
+
+Events are a fixed allowlist: WireGuard package visibility/installation and Android
+control-permission observations; known/non-VPN/absent network state; direct receiver
+check and classified results; broadcast dispatch; VPN observations and local session
+matching; receiver health checks on an accepted network; cancellation and completion.
+No bearer tokens, keys, receiver addresses, tunnel names, network handles, phone numbers,
+call/SMS content, response bodies, or arbitrary exception/reason strings enter this
+history. Generic transport failures deliberately do not include DNS/TLS exception text.
+
+A successful `sendBroadcast` is reported as **request sent, activation not confirmed**.
+It is not an acknowledgement from WireGuard. Android exposing an active VPN also does
+not prove which tunnel it is; the existing local session-matching rule is unchanged.
+The existing wait remains ten observations separated by nine 500 ms delays (about
+4.5 seconds, plus scheduling time), with actual elapsed time shown. If no active VPN
+appears, Settings says: **Request sent, but Android exposed no active VPN before timeout;
+no acknowledgement is available, so the reason is unknown.** A missing starting network
+does not falsely claim that a request was sent.
+
+This release adds instrumentation, **not a speculative automatic-activation fix**.
+The control-permission observation cannot establish WireGuard's **Allow remote control**
+setting, configured tunnel validity, backend state, or OEM restrictions. Device validation
+is still required: compare a test with the tunnel stopped against one after manually
+starting it, then copy the history. No real receiver credentials or physical device were
+used in the automated tests. Repeated Test taps, saving configuration, and ViewModel
+clear cancel obsolete probes; closed sessions reject late diagnostic events. Rotation
+keeps the same operation rather than starting another one. Calls-only and SMS-only sync
+permission and omission/preservation semantics remain unchanged.
+
 ## Security and permissions
 
 - `READ_CALL_LOG`: generate the call summary.
@@ -104,6 +150,18 @@ make build
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+Verification uses a full JDK 17 and Android SDK platform 36 / build-tools 35.0.0.
+Run Gradle gates serially in one checkout, with at most two workers:
+
+```bash
+./gradlew test --max-workers=2
+./gradlew lintDebug --max-workers=2
+./gradlew assembleDebug --max-workers=2
+```
+
+If stale Kotlin incremental metadata produces unresolved references to unchanged
+top-level declarations, rerun with `-Pkotlin.incremental=false` (or a clean build)
+before modifying working source to accommodate a cache failure.
 
 ## Receiver
 
