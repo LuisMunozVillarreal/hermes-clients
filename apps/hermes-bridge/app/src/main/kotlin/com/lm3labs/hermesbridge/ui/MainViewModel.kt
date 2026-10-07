@@ -548,7 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 permissionReadGranted = permissionReadGranted(),
                 permissionSmsGranted = permissionSmsGranted(),
                 permissionControlGranted = permissionControlGranted(),
-                wireGuardInstalled = wireGuardController.isWireGuardInstalled(),
+                wireGuardInstalled = true,
                 scheduleStatus = scheduleStatus,
                 settingsFeedback = settingsFeedbackOverride ?: it.settingsFeedback,
                 savedConfigRevision = if (incrementSaveRevision) {
@@ -585,10 +585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) == PackageManager.PERMISSION_GRANTED
 
     private fun permissionControlGranted(): Boolean =
-        ContextCompat.checkSelfPermission(
-            appContext,
-            WG_CONTROL_PERMISSION,
-        ) == PackageManager.PERMISSION_GRANTED
+        com.lm3labs.hermesbridge.data.EmbeddedConfigStore(appContext).isEnabled()
 
     private fun currentPrerequisites(): SyncPrerequisites =
         SyncPrerequisites(

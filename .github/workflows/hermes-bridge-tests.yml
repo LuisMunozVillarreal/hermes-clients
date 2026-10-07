@@ -35,14 +35,22 @@ jobs:
           cache: gradle
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-      - name: Install Android platform and build tools
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+        with:
+          packages: platform-tools
+      - name: Set up Python for native build
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Android platform, build tools and NDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - name: Run Android tests
         run: ./gradlew test
       - name: Run Android lint
         run: ./gradlew lintDebug
       - name: Assemble debug APK
         run: ./gradlew assembleDebug
+      - name: Verify calls/SMS/VPN APK scope
+        run: python3 tools/test_apk_scope.py
 
   receiver:
     name: Hermes Bridge (receiver, 100% coverage)

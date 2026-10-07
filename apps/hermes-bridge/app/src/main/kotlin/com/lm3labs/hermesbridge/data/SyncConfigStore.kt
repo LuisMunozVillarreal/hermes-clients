@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -38,7 +39,12 @@ interface TokenProtector {
     fun decrypt(envelope: String): String
 }
 
-class AndroidKeystoreTokenProtector : TokenProtector {
+class AndroidKeystoreTokenProtector internal constructor(
+    private val keyAlias: String,
+    private val keyBackend: SecretKeyBackend,
+) : TokenProtector {
+    constructor(keyAlias: String = KEYS_ALIAS) : this(keyAlias, AndroidSecretKeyBackend)
+
     override fun encrypt(token: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
             init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
@@ -58,15 +64,35 @@ class AndroidKeystoreTokenProtector : TokenProtector {
         return String(cipher.doFinal(decoded.ciphertext), StandardCharsets.UTF_8)
     }
 
-    private fun getOrCreateSecretKey(): SecretKey {
+    private fun getOrCreateSecretKey(): SecretKey = synchronized(keyLocks.computeIfAbsent(keyAlias) { Any() }) {
+        // Generation replaces an alias. Serialize lookup + creation across instances,
+        // including cancelled saves whose synchronous Keystore work can still finish.
+        keyBackend.get(keyAlias) ?: keyBackend.generate(keyAlias)
+    }
+
+    private companion object {
+        // Keep monitors for the process lifetime; removing one could split active users.
+        // Cipher operations and preference mutations never hold these monitors.
+        val keyLocks = ConcurrentHashMap<String, Any>()
+    }
+}
+
+internal interface SecretKeyBackend {
+    fun get(alias: String): SecretKey?
+    fun generate(alias: String): SecretKey
+}
+
+private object AndroidSecretKeyBackend : SecretKeyBackend {
+    override fun get(alias: String): SecretKey? {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER)
         keyStore.load(null)
-        val existing = keyStore.getKey(KEYS_ALIAS, null)
-        if (existing != null) return existing as SecretKey
+        return keyStore.getKey(alias, null) as SecretKey?
+    }
 
+    override fun generate(alias: String): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
-            KEYS_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

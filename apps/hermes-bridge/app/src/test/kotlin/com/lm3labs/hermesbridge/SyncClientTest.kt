@@ -26,9 +26,9 @@ import java.util.UUID
 
 class SyncClientTest {
     @Test
-    fun `any authenticated TLS HTTP response proves the direct receiver is reachable`() {
+    fun `only successful authenticated receiver health proves route acceptance`() {
         assertTrue(indicatesReachableReceiver(NetworkOutcome.Success))
-        assertTrue(indicatesReachableReceiver(NetworkOutcome.Failure("forbidden", 401)))
+        assertFalse(indicatesReachableReceiver(NetworkOutcome.Failure("forbidden", 401)))
         assertFalse(indicatesReachableReceiver(NetworkOutcome.Failure("unknown")))
         assertFalse(indicatesReachableReceiver(NetworkOutcome.Retryable("io")))
     }

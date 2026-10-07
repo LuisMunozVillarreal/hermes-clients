@@ -1,6 +1,6 @@
 # Hermes Bridge
 
-A private system composed of an Android application and an authenticated HTTPS receiver. The app keeps a local preview and can send a minimized snapshot of calls and SMS to the receiver through the home network or an existing tunnel in the official WireGuard app.
+A private system composed of an Android application and an authenticated HTTPS receiver. The app keeps a local preview and can send a minimized snapshot of calls and SMS to the receiver through an authenticated current route or its own embedded WireGuard tunnel.
 
 The Android application ID, namespace, and Kotlin package are **`com.lm3labs.hermesbridge`**. This is a separate Android app identity rather than an in-place upgrade of Call Log Companion, so existing encrypted receiver configuration and scheduled work are not migrated; configure Hermes Bridge again after installation.
 
@@ -37,79 +37,47 @@ The Material 3 interface separates the app into three destinations:
 
 **About** in the top app bar displays the installed version name and build number and discloses exactly what is uploaded. The latest successful payload is encrypted at rest with Android Keystore, excluded from backups, and shown only inside the screenshot-protected application.
 
-## Network selection and WireGuard
+## Network selection and embedded WireGuard, 2.1.1 / build 18
 
-1. Install and configure the official `com.wireguard.android` application first.
-2. Verify the tunnel manually.
-3. Enable **Allow remote control** in WireGuard settings.
-4. Install Hermes Bridge and grant call-log and/or SMS access plus WireGuard-control permission. The UI explains each permission separately.
-5. Enter the private HTTPS receiver origin and bearer token. The exact tunnel name is optional while direct access works and is required only for WireGuard fallback.
+1. Save the private HTTPS receiver origin and its bearer token in **Settings**.
+2. **Test connection** authenticates `GET /v1/health` on Android's current route first. This includes an existing external VPN. Only an HTTP success over trusted TLS qualifies; a 401, 403, or server error is not proof of receiver access. No phone-data permission is needed and no calls or SMS are uploaded by this test.
+3. If that check fails while another VPN is visible, Bridge skips fallback and posts a generic conflict notification when notifications are allowed. It does not send commands to that VPN. Use the existing VPN to reach the receiver, or disconnect it yourself before retrying.
+4. If there is no competing VPN, optional owned fallback can connect through the embedded WireGuard backend. Open **Private VPN setup**, import a dedicated `.conf` file provisioned by your VPN administrator, allow connection notifications, and select **Enable private VPN fallback**. Read the disclosure before granting Android VPN consent. Import alone never starts a tunnel.
 
-The app first probes the private receiver over Android's current non-VPN network. If the receiver answers, the app keeps that direct network. If it is unreachable, the app requests `SET_TUNNEL_UP`, waits for the VPN network, and stores the tunnel-name plus `networkHandle` pairing. It never needs location or Wi-Fi-name access and never sends `SET_TUNNEL_DOWN`.
+Provision a unique client key pair and matching server peer outside the app. The UTF-8 import is bounded to 64 KiB and requires one Interface and one Peer with Address, PrivateKey, PublicKey, Endpoint and AllowedIPs. Bridge rejects application-inclusion/exclusion overrides and restricts the imported tunnel to Bridge's own package. Choose routes that include the private receiver and required private DNS servers. The server must already accept this peer; importing a file does not deploy or register anything. Bridge encrypts the normalized config with Android Keystore and disables fallback after replacement. It never displays the imported keys. Remove the original import file securely yourself, and revoke the peer server-side when retiring it.
 
-HTTPS sockets and DNS are bound to the selected Android `Network`. DNS names must resolve exclusively to RFC1918 or IPv6 ULA addresses; public or mixed answers are rejected.
+After a failed current-route check, Bridge rechecks all visible networks before starting its foreground VPN service. It verifies ownership using the active in-process backend plus Android's VPN owner UID, then authenticates the receiver again before using that network. DNS and HTTPS sockets are bound to the selected `Network`. Receiver DNS must resolve exclusively to RFC1918 or IPv6 ULA addresses; public or mixed answers are rejected. Owned fallback requires Android 11 or newer for the owner-UID check. The installation minimum remains Android 9, as before; Android 9 and 10 retain current-route sync, including a VPN that the user started separately.
 
-### Connection-test correction (2.0.1 / build 14)
+The owned service has a persistent **Private connection** notification and uses the configured-VPN `systemExempted` foreground-service type on Android 14+. No exact-alarm permission is requested. Notification denial, foreground-service admission failure, revoked VPN authorization, unknown network ownership, or missing configuration fail closed. A conflict still appears inline when Android blocks its notification. Successful owned connections remain available for later syncs until **Disable and disconnect owned VPN**, **Forget imported configuration**, revocation, or process/service loss. Disable and Forget operate only on Bridge's in-process service. Forget leaves receiver authorization unchanged. Failed or cancelled new connection attempts tear down only their newly started owned tunnel; cancelling a check that reused a healthy existing tunnel leaves it running. Always-on startup and automatic service resurrection are disabled.
 
-Settings **Test connection** uses the saved configuration and the same serialized private-route/WireGuard resolver as sync; it does not require call-log or SMS permission and does not upload phone data. It now shows the direct-probe, tunnel-request, VPN-wait, and receiver-check stages inline. Save configuration before testing edited fields.
+### Migration from external WireGuard control
 
-A repeated Test tap previously invalidated the old operation but left its HTTP probe running inside the shared resolver lock. New tests queued behind the obsolete probe, and the obsolete operation could no longer activate the tunnel. Repeated tests and configuration saves now cancel that probe through its coroutine/OkHttp cancellation path. Clearing the ViewModel also cancels it. The resolver checks coroutine cancellation before activation; an already-delivered UP request cannot be recalled, and the app never sends DOWN.
+Bridge no longer requests `CONTROL_TUNNELS`, sends `SET_TUNNEL_UP`/`SET_TUNNEL_DOWN`, or requires the official WireGuard app or its **Allow remote control** setting. Existing saved receiver credentials, receipts, schedules, and Android app identity remain unchanged when updating with the same signing key. The legacy saved tunnel-name field is retained only as metadata and hidden from Settings; it grants no ownership and is not a fallback credential. Export/provision a separate dedicated configuration and import it into Bridge if owned fallback is wanted. The old external tunnel is never imported, stopped, or deleted automatically.
 
-The regression suite exercises real ViewModel, HTTP cancellation, resolver, and official-package broadcast paths with an isolated failing DNS fixture. It verifies activation without either phone-data permission. This reproduces the repeated-tap failure, not every possible device failure: physical-device validation must still check the saved tunnel name, custom permission, WireGuard **Allow remote control**, VPN appearance/pairing, and trusted receiver TLS.
+### Consent and concurrency limits
 
-The launcher now uses a simple white bridge/connection mark on green, shared by adaptive, themed monochrome, round, and legacy fallback resources. Package identity remains `com.lm3labs.hermesbridge`.
+Only an explicit foreground consent action calls `VpnService.prepare()`. It is not a read-only permission query and can change Android's prepared VPN owner. Background work never calls it or silently reclaims authorization. Route checks, owned startup, and configuration changes use a process-wide gate; the native backend serializes startup and teardown. Destruction keeps new admission closed until cleanup completes. Repeated connection tests and settings saves cancel obsolete HTTP probes, and cancelled attempts cannot publish success.
 
-### Connection diagnostics (2.0.3 / build 16)
+These checks are not an atomic lock against other VPN applications or Android's connectivity service. The all-network snapshot may lag a concurrent VPN transition. Another VPN can appear between the final snapshot and foreground `prepare()`, between preparation and completion of Android's consent dialog, or between the snapshot and `Builder.establish()`. Establish rejects Bridge when Android has revoked its prepared ownership, but the public Android APIs do not offer an atomic "establish only if no competing VPN exists" operation. Therefore absolute non-displacement under simultaneous user/other-app actions cannot be guaranteed. Do not start another VPN while granting consent. Bridge never intentionally replaces an observed external VPN, and it never revokes external ownership as background recovery. Android lockdown, per-app routing, OEM restrictions, process death, and these cross-app races require real-device acceptance.
 
-Settings now includes **Connection diagnostics**, **Copy diagnostics**, and **Clear**.
-Use **Test connection** with the saved configuration; phone-data permissions are still
-irrelevant to this test and no calls or SMS are read or uploaded. The test instruments
-the same serialized route resolver used by sync, not a second activation path.
-Background/manual sync are not added to this Settings test history.
+### Connection diagnostics
 
-The newest 100 events are retained **in memory for the current app session**, including
-across tab changes and rotation. They are not persisted to disk, Android logs, backups,
-or the receiver; closing the activity session or losing the process discards them.
-Each line has an ISO UTC timestamp and monotonic elapsed milliseconds since that test
-started. VPN observations also include elapsed VPN wait time. **Copy diagnostics** copies
-only the displayed history to the Android clipboard; it never copies configuration
-fields or the phone-data preview. **Clear** invalidates old callbacks as well as removing
-history, so an in-flight test cannot repopulate it. It does not cancel the test, retract
-a sent UP request, or erase text already copied to the clipboard. Start a new test to
-record again after Clear.
+Settings **Test connection** and sync use the same route resolver. Only connection tests populate the newest 100 allowlisted diagnostic events in memory. They survive rotation but not activity-session/process loss. Each event has UTC and monotonic elapsed time; wait events also report actual elapsed wait time. **Copy diagnostics** copies only this history, never configuration or phone data. **Clear** invalidates older callbacks without cancelling the connection or clearing text already copied to Android's clipboard.
 
-Events are a fixed allowlist: WireGuard package visibility/installation and Android
-control-permission observations; known/non-VPN/absent network state; direct receiver
-check and classified results; broadcast dispatch; VPN observations and local session
-matching; receiver health checks on an accepted network; cancellation and completion.
-No bearer tokens, keys, receiver addresses, tunnel names, network handles, phone numbers,
-call/SMS content, response bodies, or arbitrary exception/reason strings enter this
-history. Generic transport failures deliberately do not include DNS/TLS exception text.
+Events describe current-route authentication, owned activation, VPN observations, verified ownership, timeouts, cancellation, and completion. An owned-start event is not proof of a successful handshake or receiver authentication. Activation waits for up to 20 observations with 250 ms intervals; HTTP checks can extend the total. No raw keys, bearer tokens, hosts, tunnel/network identifiers, phone data, response bodies, or exception messages are included. The local Java adapter omits upstream sensitive logs; the native adapter uses a silent logger and omits the signal-triggered stack dump. OS-level crash reports are outside this application diagnostic history.
 
-A successful `sendBroadcast` is reported as **request sent, activation not confirmed**.
-It is not an acknowledgement from WireGuard. Android exposing an active VPN also does
-not prove which tunnel it is; the existing local session-matching rule is unchanged.
-The existing wait remains ten observations separated by nine 500 ms delays (about
-4.5 seconds, plus scheduling time), with actual elapsed time shown. If no active VPN
-appears, Settings says: **Request sent, but Android exposed no active VPN before timeout;
-no acknowledgement is available, so the reason is unknown.** A missing starting network
-does not falsely claim that a request was sent.
+### Native dependency and notices
 
-This release adds instrumentation, **not a speculative automatic-activation fix**.
-The control-permission observation cannot establish WireGuard's **Allow remote control**
-setting, configured tunnel validity, backend state, or OEM restrictions. Device validation
-is still required: compare a test with the tunnel stopped against one after manually
-starting it, then copy the history. No real receiver credentials or physical device were
-used in the automated tests. Repeated Test taps, saving configuration, and ViewModel
-clear cancel obsolete probes; closed sessions reject late diagnostic events. Rotation
-keeps the same operation rather than starting another one. Calls-only and SMS-only sync
-permission and omission/preservation semantics remain unchanged.
+The parser and crypto Java classes come from checksum-pinned `com.wireguard.android:tunnel:1.0.20260102`. Bridge replaces its Java GoBackend lifecycle adapter and rebuilds the matching native JNI adapter with logging disabled, without changing WireGuard protocol/crypto code. Unused root-backend executables are excluded. **Open-source notices** in Private VPN setup contains the complete upstream license, modification attribution, Go module/runtime licenses, and NDK notices. See `app/wireguard-native/README.md` for exact source provenance and build requirements.
+
+Before everyday use, verify on a physical phone: direct access, authenticated access through another VPN, external-VPN conflict without displacement, owned consent/start/handshake/upload, background foreground-service admission, repeated test/cancel, Disable/Forget during startup, revocation by another VPN, notification denial, reboot/process death, network handoffs, and screen-off/OEM behavior. Local JVM/Robolectric tests and an assembled APK do not establish these device results. No phone or receiver deployment is changed by this build.
 
 ## Security and permissions
 
 - `READ_CALL_LOG`: generate the call summary.
 - `READ_SMS`: read the latest 500 SMS messages. It is a hard-restricted permission on current Android; sideloaded installs may require an **Allow restricted settings** step or installer allowlisting. Call-only sync keeps working whether or not it is granted.
-- `CONTROL_TUNNELS`: request the official WireGuard app to activate the configured tunnel when direct receiver access fails.
+- `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`: run Bridge's consented VPN with a persistent notification.
+- `POST_NOTIFICATIONS`: owned-connection and conflict notifications. Android VPN consent is separate from phone-data permissions.
 - `INTERNET` and `ACCESS_NETWORK_STATE`: authenticated HTTPS and network constraints.
 - `WAKE_LOCK` and `RECEIVE_BOOT_COMPLETED`: reliable periodic WorkManager execution.
 - No `READ_CONTACTS`, no MMS.
@@ -147,6 +115,13 @@ cd apps/hermes-bridge
 make test
 make lint
 make build
+```
+
+Use a full JDK 17 for `JAVA_HOME` and set `ANDROID_HOME` to an SDK with platform 36, Build Tools 35.0.0, and NDK 28.2.13676358. The native build also requires Python 3.12+ and `patch`; its pinned Go toolchain is downloaded and checksum-verified automatically. Supported native build hosts are Linux x86_64 and macOS x86_64/arm64. Install the NDK with `sdkmanager "ndk;28.2.13676358"`. The verified combined gate, with at most two Gradle workers, is:
+
+```bash
+./gradlew test lintDebug assembleDebug --max-workers=2 --console=plain \
+  -Pkotlin.compiler.execution.strategy=in-process
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.

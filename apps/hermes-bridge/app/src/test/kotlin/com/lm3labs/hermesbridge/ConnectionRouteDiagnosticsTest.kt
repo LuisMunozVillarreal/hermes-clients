@@ -37,24 +37,24 @@ class ConnectionRouteDiagnosticsTest {
 
     @Test fun `active VPN observation is recorded even when fallback configuration is missing`() = runTest {
         transport(NetworkCapabilities.TRANSPORT_VPN)
-        val result = WireGuardNetworkResolver(app).resolve("", { error("No usable route") }, onDiagnostic = diagnostic)
-        assertEquals(WireGuardNetworkResult.TunnelNameMissing, result)
+        val result = WireGuardNetworkResolver(app).resolve("", { false }, onDiagnostic = diagnostic)
+        assertEquals(WireGuardNetworkResult.ActiveVpnNotVerified, result)
         assertTrue(messages.toString(), messages.contains(ConnectionDiagnosticEvent.VPN_OBSERVED.message))
     }
 
     @Test fun `direct route reports a usable network without a WireGuard request`() = runTest {
         val result = WireGuardNetworkResolver(app).resolve("", { true }, onDiagnostic = diagnostic)
         assertEquals(WireGuardNetworkResult.Ready(network, false), result)
-        assertTrue(messages.toString(), messages.contains("Direct receiver responded; selected direct network"))
+        assertTrue(messages.toString(), messages.contains(ConnectionDiagnosticEvent.DIRECT_SELECTED.message))
         assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 
-    @Test fun `unverified VPN is observed but never receiver checked`() = runTest {
+    @Test fun `external VPN is probed before safely reporting conflict`() = runTest {
         transport(NetworkCapabilities.TRANSPORT_VPN)
-        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { error("No usable route") }, onDiagnostic = diagnostic)
+        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { false }, onDiagnostic = diagnostic)
         assertEquals(WireGuardNetworkResult.ActiveVpnNotVerified, result)
-        assertTrue(messages.toString(), messages.contains("Active VPN does not match the locally recorded session; receiver check skipped"))
-        assertTrue(messages.none { it.contains("check started") })
+        assertTrue(messages.toString(), messages.contains(ConnectionDiagnosticEvent.VPN_UNVERIFIED.message))
+        assertTrue(messages.contains(ConnectionDiagnosticEvent.DIRECT_CHECK.message))
     }
 
     @Test fun `unknown capabilities are reported without probing or broadcasting`() = runTest {
@@ -65,14 +65,10 @@ class ConnectionRouteDiagnosticsTest {
         assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 
-    @Test fun `VPN appearing after the request includes elapsed observation not activation confirmation`() = runTest {
-        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { false }, onDiagnostic = { event, wait ->
-            diagnostic(event, wait)
-            if (event == ConnectionDiagnosticEvent.VPN_WAIT) transport(NetworkCapabilities.TRANSPORT_VPN)
-        })
-        assertEquals(WireGuardNetworkResult.Ready(network, true), result)
-        assertTrue(messages.toString(), messages.contains(ConnectionDiagnosticEvent.VPN_OBSERVED.message))
-        assertTrue(messages.toString(), messages.contains("Newly observed VPN recorded locally; WireGuard sent no activation acknowledgement"))
-        assertFalse(messages.contains(ConnectionDiagnosticEvent.VPN_TIMEOUT.message))
+    @Test fun `legacy tunnel name never triggers an external activation request`() = runTest {
+        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { false }, onDiagnostic = diagnostic)
+        assertEquals(WireGuardNetworkResult.TunnelNameMissing, result)
+        assertFalse(messages.contains(ConnectionDiagnosticEvent.REQUEST_SENT.message))
+        assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 }

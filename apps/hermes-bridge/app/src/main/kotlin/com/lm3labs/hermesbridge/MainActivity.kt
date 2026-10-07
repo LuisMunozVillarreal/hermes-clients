@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
         renderedSaveRevision = savedInstanceState?.getInt(STATE_RENDERED_SAVE_REVISION) ?: 0
 
         editTunnelName = findViewById(R.id.edit_tunnel_name)
+        (editTunnelName.parent.parent as View).visibility = View.GONE
         editBaseOrigin = findViewById(R.id.edit_base_origin)
         editBearerToken = findViewById(R.id.edit_bearer_token)
         restoredDraft?.let { draft ->
@@ -211,7 +212,7 @@ class MainActivity : ComponentActivity() {
 
         wireGuardPermissionButton = findViewById(R.id.btn_wireguard_permission)
         wireGuardPermissionButton.setOnClickListener {
-            permissionLauncher.launch(arrayOf(WG_CONTROL_PERMISSION))
+            startActivity(Intent(this, com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java))
         }
 
         findViewById<Button>(R.id.btn_save).setOnClickListener {
@@ -344,11 +345,8 @@ class MainActivity : ComponentActivity() {
         smsPermissionButton.setText(
             if (state.permissionSmsGranted) R.string.sms_permission_granted else R.string.btn_sms_permission,
         )
-        wireGuardPermissionButton.isEnabled = !state.permissionControlGranted
-        wireGuardPermissionButton.setText(
-            if (state.permissionControlGranted) R.string.wireguard_permission_granted
-            else R.string.btn_wireguard_permission,
-        )
+        wireGuardPermissionButton.isEnabled = true
+        wireGuardPermissionButton.setText(R.string.vpn_settings)
         summaryText.text = state.summaryText.ifBlank { getString(R.string.summary_hint) }
         lastSyncHeading.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }
         lastSyncOverview.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }

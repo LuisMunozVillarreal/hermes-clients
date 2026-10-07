@@ -79,30 +79,28 @@ class MainViewModelConnectionTest {
         }
     }
 
-    @Test fun `clearing model during VPN wait closes history without timeout or DOWN broadcast`() = kotlinx.coroutines.runBlocking {
-        ProbeNetwork.release.countDown()
+    @Test fun `clearing model during current-route probe closes history without activation`() = kotlinx.coroutines.runBlocking {
         val model = model()
         model.testConnection()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (!model.connectionDiagnostics.text.value.contains("VPN wait:") && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(model.connectionDiagnostics.text.value.contains("VPN wait:"))
+        assertTrue(ProbeNetwork.first.await(3, TimeUnit.SECONDS))
         models.clear()
         modelJobs.forEach { it.join() }
         val text = model.connectionDiagnostics.text.value
-        assertTrue(text, text.contains("Connection test cancelled"))
-        assertFalse(text, text.contains("before timeout"))
-        assertEquals(listOf(WG_ACTION_SET_TUNNEL_UP), shadowOf(app).broadcastIntents.map { it.action })
+        assertTrue(text, text.contains(ConnectionDiagnosticEvent.CANCELLED.message))
+        assertFalse(text, text.contains(ConnectionDiagnosticEvent.VPN_TIMEOUT.message))
+        assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 
-    @Test fun `missing package diagnostics never claim request dispatch`() {
+    @Test fun `missing external package does not affect embedded configuration guidance`() {
         shadowOf(app.packageManager).removePackage(WG_PACKAGE)
         ProbeNetwork.release.countDown()
         val model = model()
         model.testConnection()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (model.uiState.value.settingsFeedback != app.getString(R.string.status_test_wireguard_missing) && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(model.connectionDiagnostics.text.value.contains("WireGuard installed: no"))
-        assertFalse(model.connectionDiagnostics.text.value.contains("request sent"))
+        val expected = app.getString(R.string.status_sync_tunnel_missing)
+        while (model.uiState.value.settingsFeedback != expected && System.nanoTime() < deadline) Thread.sleep(10)
+        assertEquals(expected, model.uiState.value.settingsFeedback)
+        assertFalse(model.connectionDiagnostics.text.value.contains(ConnectionDiagnosticEvent.REQUEST_SENT.message))
         assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 
@@ -116,7 +114,7 @@ class MainViewModelConnectionTest {
         }
         assertEquals(WireGuardNetworkResult.TunnelNameMissing, result)
         val before = model.connectionDiagnostics.text.value
-        assertTrue(before, before.contains("Connection test cancelled; any sent request cannot be recalled"))
+        assertTrue(before, before.contains("Connection test cancelled; new unverified owned startup is cleaned up"))
         ProbeNetwork.release.countDown()
         models.clear()
         modelJobs.forEach { it.join() }
@@ -134,12 +132,12 @@ class MainViewModelConnectionTest {
         val model = model()
         model.testConnection()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (model.uiState.value.settingsFeedback != app.getString(R.string.status_test_retryable) && System.nanoTime() < deadline) Thread.sleep(10)
+        while (model.uiState.value.settingsFeedback != app.getString(R.string.status_test_vpn_unverified) && System.nanoTime() < deadline) Thread.sleep(10)
         val text = model.connectionDiagnostics.text.value
         assertTrue(text, text.contains("Android active network: VPN observed; tunnel identity is not confirmed by Android"))
-        assertTrue(text, text.contains("Selected VPN matches the locally recorded session"))
-        assertEquals(text, 2, text.lines().count { it.contains("Receiver health check started") })
-        assertEquals(text, 2, text.lines().count { it.contains("Receiver unavailable or transport check failed") })
+        assertTrue(text, text.contains(ConnectionDiagnosticEvent.VPN_UNVERIFIED.message))
+        assertEquals(text, 1, text.lines().count { it.contains("Direct receiver check started") })
+        assertEquals(text, 1, text.lines().count { it.contains("Receiver unavailable or transport check failed") })
         assertFalse(text, text.contains("request sent"))
         assertFalse(text, text.contains("fixture unreachable"))
         assertFalse(text, text.contains("receiver.example"))
@@ -160,36 +158,23 @@ class MainViewModelConnectionTest {
         assertEquals(0, ProbeNetwork.calls.get())
     }
 
-    @Test fun `timeout diagnostics distinguish a sent request from VPN activation`() {
+    @Test fun `unconfigured embedded fallback diagnostics report direct failure without activation`() {
         ProbeNetwork.release.countDown()
         val model = model()
         model.testConnection()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(9)
-        while (!model.uiState.value.settingsFeedback.contains("reason is unknown") && System.nanoTime() < deadline) Thread.sleep(10)
+        val expected = app.getString(R.string.status_sync_tunnel_missing)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (model.uiState.value.settingsFeedback != expected && System.nanoTime() < deadline) Thread.sleep(10)
         val text = model.connectionDiagnostics.text.value
-        val expected = listOf(
-            "WireGuard installed: yes", "WireGuard control permission: granted",
-            "Android active network: non-VPN", "Direct receiver check started",
-            "Direct receiver check did not establish an accepted route",
-            "WireGuard UP broadcast request sent; activation is not confirmed",
-            "Android has not exposed an active VPN; waiting",
-            "Request sent, but Android exposed no active VPN before timeout; no acknowledgement is available, so the reason is unknown",
-        )
-        var previous = -1
-        expected.forEach { message ->
-            val position = text.indexOf(message)
-            assertTrue("Missing or out of order: $message\n$text", position > previous)
-            previous = position
-        }
-        assertFalse(text, text.contains("Receiver health check started"))
+        assertTrue(text, text.contains(ConnectionDiagnosticEvent.DIRECT_UNREACHABLE.message))
+        assertFalse(text, text.contains(ConnectionDiagnosticEvent.REQUEST_SENT.message))
         assertFalse(text, text.contains("test-tunnel"))
         assertFalse(text, text.contains("receiver.example"))
         assertFalse(text, text.contains("a".repeat(32)))
-        assertTrue(text, Regex("VPN wait: [4-9][0-9]{3} ms").containsMatchIn(text))
-        assertEquals(expected.last() + ".", model.uiState.value.settingsFeedback)
+        assertEquals(expected, model.uiState.value.settingsFeedback)
     }
 
-    @Test fun `retesting cancels obsolete direct probe so configured tunnel can start`() {
+    @Test fun `retesting cancels obsolete direct probe and new test reaches fallback guidance`() {
         val model = model()
         assertFalse(model.hasReadPermission())
         assertFalse(model.hasSmsPermission())
@@ -197,17 +182,11 @@ class MainViewModelConnectionTest {
         assertTrue("first direct probe started", ProbeNetwork.first.await(3, TimeUnit.SECONDS))
         model.testConnection()
         assertTrue("new test must not wait behind obsolete direct probe", ProbeNetwork.second.await(3, TimeUnit.SECONDS))
+        val expected = app.getString(R.string.status_sync_tunnel_missing)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (shadowOf(app).broadcastIntents.none { it.action == WG_ACTION_SET_TUNNEL_UP } && System.nanoTime() < deadline) {
-            Thread.sleep(10)
-        }
-        val up = shadowOf(app).broadcastIntents.single { it.action == WG_ACTION_SET_TUNNEL_UP }
-        assertEquals(WG_PACKAGE, up.`package`)
-        assertEquals("test-tunnel", up.getStringExtra(WG_TUNNEL_EXTRA_KEY))
-        val waiting = app.getString(R.string.status_sync_waiting_wireguard)
-        val stageDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (model.uiState.value.settingsFeedback != waiting && System.nanoTime() < stageDeadline) Thread.sleep(10)
-        assertEquals(waiting, model.uiState.value.settingsFeedback)
+        while (model.uiState.value.settingsFeedback != expected && System.nanoTime() < deadline) Thread.sleep(10)
+        assertEquals(expected, model.uiState.value.settingsFeedback)
+        assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 
     @Test fun `direct probe progress is visible inline in settings`() {
@@ -249,7 +228,7 @@ class MainViewModelConnectionTest {
         val model = model()
         model.testConnection()
         assertTrue(ProbeNetwork.first.await(3, TimeUnit.SECONDS))
-        assertEquals(app.getString(R.string.status_sync_checking_receiver), model.uiState.value.settingsFeedback)
+        assertEquals(app.getString(R.string.status_sync_checking_direct), model.uiState.value.settingsFeedback)
     }
 
     @Test fun `clearing view model cancels probe and releases shared resolver`() = kotlinx.coroutines.runBlocking {
@@ -269,11 +248,11 @@ class MainViewModelConnectionTest {
         ProbeNetwork.release.countDown()
         val model = model()
         model.testConnection()
-        val expected = app.getString(R.string.status_test_wireguard_permission)
+        val expected = app.getString(R.string.status_sync_tunnel_missing)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         while (model.uiState.value.settingsFeedback != expected && System.nanoTime() < deadline) Thread.sleep(10)
         assertEquals(expected, model.uiState.value.settingsFeedback)
-        assertTrue(model.connectionDiagnostics.text.value.contains("WireGuard control permission: not granted"))
+        assertFalse(model.connectionDiagnostics.text.value.contains("WireGuard control permission:"))
         assertFalse(model.connectionDiagnostics.text.value.contains("request sent"))
         assertTrue(shadowOf(app).broadcastIntents.none { it.action == WG_ACTION_SET_TUNNEL_UP })
     }

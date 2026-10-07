@@ -63,7 +63,7 @@ class ConnectionDiagnosticsTest {
         val before = history.text.value
         old.record(ConnectionDiagnosticEvent.VPN_WAIT, 999)
         assertEquals(before, history.text.value)
-        assertTrue(before, before.contains("Connection test cancelled; any sent request cannot be recalled"))
+        assertTrue(before, before.contains("Connection test cancelled; new unverified owned startup is cleaned up"))
     }
 
     @Test fun `history retains only the latest 100 timestamped events`() {

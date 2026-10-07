@@ -34,8 +34,7 @@ sealed class NetworkOutcome {
 }
 
 fun indicatesReachableReceiver(outcome: NetworkOutcome): Boolean =
-    outcome is NetworkOutcome.Success ||
-        (outcome is NetworkOutcome.Failure && outcome.status != null)
+    outcome is NetworkOutcome.Success
 
 class SyncClient(
     private val configOrigin: String,
