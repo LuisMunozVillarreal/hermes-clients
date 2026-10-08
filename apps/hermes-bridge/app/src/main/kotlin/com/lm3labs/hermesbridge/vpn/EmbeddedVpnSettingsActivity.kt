@@ -4,15 +4,11 @@ import android.Manifest
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.view.View
 import android.view.WindowManager
-import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -30,6 +26,9 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
     private var consentMutation: Long? = null
     private var uiOperation = 0L
 
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshStatus()
+    }
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) mutate { token ->
             EmbeddedTunnelController.get(this).stop()
@@ -51,56 +50,63 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
-        val scroll = ScrollView(this).apply { addView(layout) }
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+        setContentView(R.layout.activity_vpn_settings)
+        val toolbar = findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.vpn_toolbar)
+        toolbar.setNavigationOnClickListener { finish() }
+        applyVpnInsets(findViewById(R.id.vpn_root), toolbar, findViewById(R.id.vpn_scroll))
+        findViewById<MaterialButton>(R.id.vpn_create_button).setOnClickListener {
+            consentMutation = null
+            ++uiOperation
+            editor.launch(android.content.Intent(this, ManualVpnActivity::class.java))
         }
-        setContentView(scroll)
-        fun text(id: Int) = TextView(this).apply { setText(id); setPadding(0, 12, 0, 12); layout.addView(this) }
-        fun button(id: Int, action: () -> Unit) { layout.addView(MaterialButton(this).apply { setText(id); setOnClickListener { action() } }) }
-        button(R.string.vpn_back) { finish() }
-        text(R.string.vpn_settings).textSize = 24f
-        text(R.string.vpn_explanation)
-        text(R.string.vpn_import_help)
-        button(R.string.vpn_notices) {
+        feedback = findViewById(R.id.vpn_feedback)
+        fun button(id: Int, action: () -> Unit) {
+            findViewById<MaterialButton>(id).setOnClickListener { action() }
+        }
+        button(R.id.vpn_notices_button) {
             val body = TextView(this).apply {
                 text = assets.open("wireguard-notices.txt").bufferedReader().use { it.readText() }
-                setPadding(24, 16, 24, 16)
+                val horizontal = (24 * resources.displayMetrics.density).toInt()
+                val vertical = (16 * resources.displayMetrics.density).toInt()
+                setPadding(horizontal, vertical, horizontal, vertical)
             }
             MaterialAlertDialogBuilder(this).setTitle(R.string.vpn_notices)
                 .setView(ScrollView(this).apply { addView(body) })
                 .setPositiveButton(android.R.string.ok, null).show()
         }
-        feedback = text(R.string.vpn_working).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        button(R.string.vpn_import) { importFile.launch("*/*") }
-        button(R.string.vpn_notifications) {
+        button(R.id.vpn_import_button) { importFile.launch("*/*") }
+        button(R.id.vpn_notifications_button) {
             if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             else feedback.setText(R.string.vpn_need_notifications)
         }
-        button(R.string.vpn_enable) {
+        button(R.id.vpn_enable_button) {
             MaterialAlertDialogBuilder(this).setTitle(R.string.vpn_consent_title).setMessage(R.string.vpn_consent_body)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.vpn_continue) { _, _ -> requestConsent() }.show()
         }
-        button(R.string.vpn_disable) { mutate { token ->
+        button(R.id.vpn_disable_button) { mutate { token ->
             val saved = store.setEnabled(false, token)
             EmbeddedTunnelController.get(this).stop()
             if (saved) R.string.vpn_disabled else R.string.vpn_unavailable
         } }
-        button(R.string.vpn_forget) { mutate { token ->
+        button(R.id.vpn_forget_button) { mutate { token ->
             val saved = store.clear(token)
             EmbeddedTunnelController.get(this).stop()
             if (saved) R.string.vpn_forgotten else R.string.vpn_unavailable
         } }
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val operation = ++uiOperation
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
-                if (store.load() == null) R.string.vpn_unavailable
-                else if (store.isEnabled()) R.string.vpn_ready else R.string.vpn_disabled
+                bridgeVpnGate.runExclusive {
+                    if (store.load() == null) R.string.vpn_unavailable
+                    else if (store.isEnabled()) R.string.vpn_ready else R.string.vpn_disabled
+                }
             }
-            if (uiOperation == 0L) feedback.setText(message)
+            if (operation == uiOperation) feedback.setText(message)
         }
     }
 

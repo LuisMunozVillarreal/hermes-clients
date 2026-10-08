@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/vpn_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/vpn_toolbar"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
+        android:background="@color/surface" android:elevation="0dp"
+        app:navigationIcon="@drawable/ic_vpn_back"
+        app:navigationIconTint="@color/on_surface"
+        app:navigationContentDescription="@string/vpn_back"
+        app:title="@string/vpn_settings"
+        app:titleTextAppearance="@style/TextAppearance.Material3.TitleLarge" />
+    <ScrollView android:id="@+id/vpn_scroll"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingStart="20dp" android:paddingEnd="20dp"
+            android:paddingTop="16dp" android:paddingBottom="28dp">
+            <TextView style="@style/BridgeVpnBody"
+                android:layout_marginTop="0dp"
+                android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
+                android:text="@string/vpn_setup_subtitle" />
+            <com.google.android.material.card.MaterialCardView
+                style="@style/BridgeVpnCard" android:layout_marginTop="24dp"
+                app:cardBackgroundColor="@color/primary_container" app:cardCornerRadius="24dp">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:padding="20dp">
+                    <TextView style="@style/BridgeVpnHeading" android:text="@string/vpn_status_heading"
+                        android:textAppearance="@style/TextAppearance.Material3.LabelMedium"
+                        android:textAllCaps="true" android:textColor="@color/on_primary_container" />
+                    <TextView android:id="@+id/vpn_feedback" style="@style/BridgeVpnBody"
+                        android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+                        android:textColor="@color/on_primary_container"
+                        android:accessibilityLiveRegion="polite" android:text="@string/vpn_working" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+            <com.google.android.material.card.MaterialCardView style="@style/BridgeVpnCard">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:padding="20dp">
+                    <TextView style="@style/BridgeVpnHeading" android:text="@string/vpn_setup_heading" />
+                    <TextView style="@style/BridgeVpnBody" android:text="@string/vpn_setup_steps" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_create_button" style="@style/BridgeVpnOutlinedButton" android:text="@string/vpn_create" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_import_button" style="@style/BridgeVpnOutlinedButton" android:text="@string/vpn_import" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_notifications_button" style="@style/BridgeVpnOutlinedButton" android:text="@string/vpn_notifications" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_enable_button" style="@style/BridgeVpnButton" android:text="@string/vpn_enable" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+            <com.google.android.material.card.MaterialCardView style="@style/BridgeVpnCard">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:padding="20dp">
+                    <TextView style="@style/BridgeVpnHeading" android:text="@string/vpn_manage_heading" />
+                    <TextView style="@style/BridgeVpnBody" android:text="@string/vpn_manage_help" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_disable_button" style="@style/BridgeVpnOutlinedButton" android:text="@string/vpn_disable" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/vpn_forget_button" style="@style/BridgeVpnTextButton"
+                        android:textColor="@color/error" android:text="@string/vpn_forget" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+            <TextView style="@style/BridgeVpnHeading" android:layout_marginTop="28dp" android:text="@string/vpn_help_heading" />
+            <TextView style="@style/BridgeVpnBody" android:text="@string/vpn_explanation" />
+            <TextView style="@style/BridgeVpnBody" android:text="@string/vpn_import_help" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/vpn_notices_button" style="@style/BridgeVpnTextButton" android:text="@string/vpn_notices" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

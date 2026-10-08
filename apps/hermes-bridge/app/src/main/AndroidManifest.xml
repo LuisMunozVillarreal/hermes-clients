@@ -37,6 +37,7 @@
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
         </service>
         <activity android:name=".vpn.EmbeddedVpnSettingsActivity" android:exported="false" />
+        <activity android:name=".vpn.ManualVpnActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -18,6 +18,8 @@ class EmbeddedConfigStore(
 
     fun beginMutation(): Long = synchronized(lock) { ++generation }
 
+    fun isCurrentMutation(mutation: Long): Boolean = synchronized(lock) { mutation == generation }
+
     fun importConfig(input: InputStream, mutation: Long): Boolean {
         val envelope = try {
             val buffer = java.io.ByteArrayOutputStream()
