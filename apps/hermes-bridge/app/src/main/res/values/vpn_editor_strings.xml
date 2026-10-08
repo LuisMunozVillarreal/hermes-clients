@@ -1,5 +1,5 @@
 <resources>
-    <string name="vpn_manual_help">Configure one Interface and one receiver Peer. Saving replaces the current configuration and leaves fallback disabled. It does not connect or grant Android VPN consent. Unsaved entries are discarded when this screen is recreated or closed.</string>
+    <string name="vpn_manual_help">Configure one Interface and one receiver Peer. Saving replaces the current configuration and leaves fallback disabled. It does not connect or grant Android VPN consent. Entries stay in this editor after saving. Recreating or closing this screen clears the editor, not the saved configuration.</string>
     <string name="vpn_interface">Interface</string>
     <string name="vpn_peer">Receiver peer</string>
     <string name="vpn_manual_peer_help">Only one peer is supported. Your VPN administrator must register this Interface public key on the server. No server changes are made here.</string>

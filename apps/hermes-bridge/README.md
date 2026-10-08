@@ -37,7 +37,7 @@ The Material 3 interface separates the app into three destinations:
 
 **About** in the top app bar displays the installed version name and build number and discloses exactly what is uploaded. The latest successful payload is encrypted at rest with Android Keystore, excluded from backups, and shown only inside the screenshot-protected application.
 
-## Network selection and embedded WireGuard, 2.2.0 / build 19
+## Network selection and embedded WireGuard, 2.2.1 / build 20
 
 1. Save the private HTTPS receiver origin and its bearer token in **Settings**.
 2. **Test connection** authenticates `GET /v1/health` on Android's current route first. This includes an existing external VPN. Only an HTTP success over trusted TLS qualifies; a 401, 403, or server error is not proof of receiver access. No phone-data permission is needed and no calls or SMS are uploaded by this test.
@@ -57,8 +57,8 @@ Private VPN setup and its manual editor use the app's Material toolbar, cards, c
 - Enter or generate the Interface private key using WireGuard's official key implementation. Its derived public key is the only key with a copy action. Give that public key to your VPN administrator to register the client on the server.
 - Enter comma-separated Interface addresses, plus optional DNS servers/search domains, listen port and MTU. Leave optional fields blank for WireGuard defaults. A listen port or MTU of `0` means automatic.
 - Enter the receiver peer's public key, optional preshared key, endpoint as `host:port` or `[IPv6]:port`, and comma-separated allowed IP ranges. Persistent keepalive is optional; blank or `0` means off.
-- **Save configuration** validates the fields before stopping an owned tunnel, then encrypts and replaces the saved config through the same restricted, single-peer import store. It leaves fallback disabled. Saving does not connect, request Android consent, provision the server or change another VPN.
-- The private and preshared keys are masked. No saved secrets are prefilled. Drafts have no saved-state, autofill, content-capture or personalized-keyboard learning support, and this screen blocks screenshots. Unsaved entries are discarded when the screen is recreated or closed. A save already writing to storage completes off the UI thread even if the screen closes, unless a newer accepted settings action supersedes it.
+- **Save configuration** validates the fields before stopping an owned tunnel, then encrypts and replaces the saved config through the same restricted, single-peer import store. It leaves fallback disabled and shows saved confirmation without clearing any editor fields. The public-key preview and copy action remain available. You can adjust the current draft and save again. Saving does not connect, request Android consent, provision the server or change another VPN.
+- The private and preshared keys are masked. No saved secrets are prefilled. Drafts have no saved-state, autofill, content-capture or personalized-keyboard learning support, and this screen blocks screenshots. Editor entries are discarded when the screen is recreated or closed, without deleting the saved encrypted configuration. A save already writing to storage completes off the UI thread even if the screen closes, unless a newer accepted settings action supersedes it.
 - Validation errors identify fields without echoing input. Newline/control characters and empty comma-separated entries are rejected. Double saves are blocked, pending key-generation callbacks cannot change an accepted draft, and newer configuration mutations invalidate stale saves.
 
 Physical-device visual layout, keyboard/IME behavior, screen-reader navigation, Keystore persistence and a real WireGuard handshake still require device acceptance. Robolectric verifies runtime Material controls, insets, draft recreation, validation, public-key generation/copy and persistence ordering; it does not establish those hardware results.

@@ -13,8 +13,8 @@ android {
         applicationId = "com.lm3labs.hermesbridge"
         minSdk = 28
         targetSdk = 36
-        versionCode = 19
-        versionName = "2.2.0"
+        versionCode = 20
+        versionName = "2.2.1"
     }
 
     buildTypes {

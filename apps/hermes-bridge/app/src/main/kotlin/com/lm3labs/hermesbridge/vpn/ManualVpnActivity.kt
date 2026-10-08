@@ -110,7 +110,6 @@ open class ManualVpnActivity : ComponentActivity() {
             }
             if (operation == uiOperation) {
                 setSaving(false)
-                if (saved) VpnField.entries.forEach { input(it).setText("") }
                 feedback.setText(when {
                     !store.isCurrentMutation(token) -> R.string.vpn_manual_superseded
                     saved -> R.string.vpn_manual_saved
@@ -126,6 +125,8 @@ open class ManualVpnActivity : ComponentActivity() {
         VpnField.entries.forEach { input(it).isEnabled = !value }
         findViewById<MaterialButton>(R.id.vpn_save_button).isEnabled = !value
         findViewById<MaterialButton>(R.id.vpn_generate_button).isEnabled = !value
+        // Save cancels pending key work; resume derivation for the retained draft.
+        if (!value && publicKey == null) derivePublicKey(input(VpnField.PRIVATE_KEY).text.toString())
     }
 
     private fun input(field: VpnField): TextInputEditText = findViewById(field.inputId)

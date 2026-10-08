@@ -71,11 +71,19 @@ class ManualVpnActivityTest {
         values.forEach { (id, value) -> activity.findViewById<TextInputEditText>(id).setText(value) }
     }
 
-    @Test fun `valid save preserves optional values and disables without starting or double saving`() {
+    private fun draft(activity: ManualVpnActivity) =
+        descendants(activity.window.decorView).filterIsInstance<TextInputEditText>()
+            .associate { it.id to it.text.toString() }
+
+    @Test fun `valid save retains every editor field and disables without starting or double saving`() {
         val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
         try {
             val activity = controller.get()
             populate(activity)
+            val entered = draft(activity)
+            val copy = activity.findViewById<MaterialButton>(R.id.vpn_copy_public_button)
+            await { copy.isEnabled }
+            val publicKey = activity.findViewById<TextView>(R.id.vpn_public_preview).text.toString()
             activity.getSharedPreferences("embedded_wireguard", 0).edit().putBoolean("enabled", true).commit()
             val save = activity.findViewById<MaterialButton>(R.id.vpn_save_button)
             save.performClick()
@@ -98,7 +106,74 @@ class ManualVpnActivityTest {
             assertEquals(25, peer.persistentKeepalive.get())
             assertEquals("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", peer.preSharedKey.get().toBase64())
             assertNull(org.robolectric.Shadows.shadowOf(activity).nextStartedActivity)
-            assertTrue(descendants(activity.window.decorView).filterIsInstance<TextInputEditText>().all { it.text.isNullOrEmpty() })
+            val prefs = activity.getSharedPreferences("embedded_wireguard", 0)
+            assertEquals(setOf("config", "enabled"), prefs.all.keys)
+            assertTrue(prefs.getString("config", "")!!.startsWith("cipher:"))
+            assertFalse(prefs.getString("config", "")!!.contains(entered.getValue(R.id.vpn_private_key_input)))
+            assertEquals(entered, draft(activity))
+            assertTrue(save.isEnabled)
+            assertTrue(copy.isEnabled)
+            assertEquals(publicKey, activity.findViewById<TextView>(R.id.vpn_public_preview).text.toString())
+            copy.performClick()
+            assertEquals(publicKey, activity.getSystemService(android.content.ClipboardManager::class.java)
+                .primaryClip!!.getItemAt(0).text.toString())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun `immediate save leaves derived public key available to copy`() {
+        val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            populate(activity)
+            // Do not drain the main looper: Save can cancel pending key derivation.
+            activity.findViewById<MaterialButton>(R.id.vpn_save_button).performClick()
+            await { activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.toString() == activity.getString(R.string.vpn_manual_saved) }
+            val copy = activity.findViewById<MaterialButton>(R.id.vpn_copy_public_button)
+            await { copy.isEnabled }
+            val expected = activity.loaded()!!.`interface`.keyPair.publicKey.toBase64()
+            assertEquals(expected, activity.findViewById<TextView>(R.id.vpn_public_preview).text.toString())
+            copy.performClick()
+            assertEquals(expected, activity.getSystemService(android.content.ClipboardManager::class.java)
+                .primaryClip!!.getItemAt(0).text.toString())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun `repeat save updates optional fields while recreation discards only the editor draft`() {
+        val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            populate(activity)
+            val save = activity.findViewById<MaterialButton>(R.id.vpn_save_button)
+            save.performClick()
+            await { save.isEnabled }
+            activity.findViewById<TextInputEditText>(R.id.vpn_mtu_input).setText("1420")
+            activity.findViewById<TextInputEditText>(R.id.vpn_dns_input).setText("")
+            activity.findViewById<TextInputEditText>(R.id.vpn_preshared_key_input).setText("")
+            val updated = draft(activity)
+            save.performClick()
+            await { save.isEnabled }
+            assertEquals(activity.getString(R.string.vpn_manual_saved),
+                activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.toString())
+            assertEquals(updated, draft(activity))
+            assertEquals(2, activity.writes)
+            assertEquals(2, activity.stops)
+            assertFalse(activity.enabled())
+            val saved = activity.loaded()!!
+            assertEquals(1420, saved.`interface`.mtu.get())
+            assertTrue(saved.`interface`.dnsServers.isEmpty())
+            assertTrue(saved.`interface`.dnsSearchDomains.isEmpty())
+            assertFalse(saved.peers.single().preSharedKey.isPresent)
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                activity.findViewById<TextInputEditText>(R.id.vpn_private_key_input).inputType and InputType.TYPE_MASK_VARIATION)
+            val envelope = activity.getSharedPreferences("embedded_wireguard", 0).getString("config", null)
+            controller.recreate()
+            val recreated = controller.get()
+            assertTrue(draft(recreated).values.all { it.isEmpty() })
+            assertEquals(envelope, recreated.getSharedPreferences("embedded_wireguard", 0).getString("config", null))
+            assertEquals(saved.toWgQuickString(), recreated.loaded()!!.toWgQuickString())
+            assertFalse(recreated.enabled())
+            assertFalse(recreated.findViewById<MaterialButton>(R.id.vpn_copy_public_button).isEnabled)
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -111,11 +186,14 @@ class ManualVpnActivityTest {
             val before = prefs.all
             populate(activity)
             activity.findViewById<TextInputEditText>(R.id.vpn_endpoint_input).setText("vpn.example.com:70000")
+            val entered = draft(activity)
             activity.findViewById<MaterialButton>(R.id.vpn_save_button).performClick()
             await { activity.findViewById<TextInputLayout>(R.id.vpn_endpoint_layout).error != null }
             assertEquals(before, prefs.all)
             assertEquals(0, activity.stops)
             assertEquals(0, activity.writes)
+            assertEquals(entered, draft(activity))
+            await { activity.findViewById<MaterialButton>(R.id.vpn_copy_public_button).isEnabled }
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -178,11 +256,14 @@ class ManualVpnActivityTest {
             prefs.edit().putString("config", "old-envelope").putBoolean("enabled", true).commit()
             val before = prefs.all
             populate(activity)
+            val entered = draft(activity)
             activity.failEncryption = true
             activity.findViewById<MaterialButton>(R.id.vpn_save_button).performClick()
             await { activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.toString() == activity.getString(R.string.vpn_manual_failed) }
             assertEquals(before, prefs.all)
             assertFalse(activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.contains("synthetic secret"))
+            assertEquals(entered, draft(activity))
+            await { activity.findViewById<MaterialButton>(R.id.vpn_copy_public_button).isEnabled }
         } finally { controller.pause().stop().destroy() }
     }
 
