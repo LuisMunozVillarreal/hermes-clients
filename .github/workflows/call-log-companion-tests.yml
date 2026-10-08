@@ -5,14 +5,12 @@ on:
     paths:
       - 'apps/call-log-companion/**'
       - 'Makefile'
-      - 'README.md'
       - '.github/workflows/call-log-companion-tests.yml'
   push:
     branches: [main]
     paths:
       - 'apps/call-log-companion/**'
       - 'Makefile'
-      - 'README.md'
       - '.github/workflows/call-log-companion-tests.yml'
 
 permissions:
