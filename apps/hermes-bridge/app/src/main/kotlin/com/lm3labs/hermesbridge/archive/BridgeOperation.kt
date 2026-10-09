@@ -4,6 +4,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+class UserCancelledOperation : CancellationException("User cancelled operation")
+
 /** One owner spans reading, transport and native cleanup, not merely route selection. */
 class BridgeOperation {
     private val lock = Any()
@@ -26,7 +28,7 @@ class BridgeOperation {
             if (expectedName != null && mutable.value != expectedName) return
             owner?.also { mutable.value = "CANCELLING" }
         } ?: return
-        withTimeout(30_000) { job.cancelAndJoin() }
+        withTimeout(30_000) { job.cancel(UserCancelledOperation()); job.join() }
         if (this === shared && BridgeLiveStatus.shared.state.value.vpn == "STOP_FAILED") throw ArchiveFailure(ArchiveError.VPN_STOP)
     }
     companion object { val shared = BridgeOperation() }

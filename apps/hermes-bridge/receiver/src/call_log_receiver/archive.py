@@ -141,15 +141,20 @@ class Archive:
                     raise HTTPException(409, "reconcile required")
                 # This hint only flags uncertainty. It NEVER establishes identity or merges rows.
                 hint = hashlib.sha256(json.dumps([content.category, content.timestamp, content.address]).encode()).hexdigest()
-                ambiguous = bool(db.execute("SELECT 1 FROM records WHERE hint=? AND source_id!=? LIMIT 1",
-                                            (hint, item.source_id)).fetchone())
+                # SMS providers can assign a new row and timestamp when sending a draft.
+                # Equal content is only an uncertainty signal, never a deduplication key.
+                candidates = db.execute("""SELECT source_id FROM records WHERE source_id!=? AND
+                    (hint=? OR (?='sms' AND category='sms' AND json_extract(content, '$.body')=?
+                    AND json_extract(content, '$.address') IS ?))""",
+                    (item.source_id, hint, content.category, content.body, content.address)).fetchall()
+                ambiguous = bool(candidates)
                 db.execute("""INSERT INTO records(source_id, revision, content, category, hint, ambiguity)
                     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET
-                    revision=excluded.revision, content=excluded.content,
+                    revision=excluded.revision, content=excluded.content, hint=excluded.hint,
                     ambiguity=MAX(records.ambiguity, excluded.ambiguity)""",
                     (item.source_id, item.revision, item.content, content.category, hint, int(ambiguous)))
                 if ambiguous:
-                    db.execute("UPDATE records SET ambiguity=1 WHERE hint=?", (hint,))
+                    db.executemany("UPDATE records SET ambiguity=1 WHERE source_id=?", candidates)
                 accepted.append({"source_id": item.source_id, "revision": item.revision,
                                  "ambiguous": bool(db.execute("SELECT ambiguity FROM records WHERE source_id=?", (item.source_id,)).fetchone()[0])})
             for acknowledgement in accepted:

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 
 interface ArchiveRemote {
     suspend fun identity(): String
+    suspend fun reconcileFingerprints(archiveId: String, fingerprints: List<JsonObject>): List<JsonObject> = throw ArchiveFailure(ArchiveError.UNSUPPORTED)
     suspend fun reconcile(archiveId: String, records: List<ArchiveRecord>): List<JsonObject>
     suspend fun upload(archiveId: String, batchId: String, records: List<ArchiveRecord>, expected: Map<String,String?>): JsonObject
 }
@@ -12,12 +13,33 @@ data class ArchiveResult(val outcome: String, val completeCategories: Set<String
 class ArchiveEngine(private val remote: ArchiveRemote,
                     private val source: suspend (String, suspend (ArchivePage) -> Unit) -> Unit,
                     private val event: suspend (String, Int) -> Unit,
-                    private val acknowledge: suspend (List<ArchiveRecord>, String) -> Unit) {
+                    private val acknowledge: suspend (List<ArchiveRecord>, String) -> Unit,
+                    private val journal: ArchiveJournal = object : ArchiveJournal {}) {
     suspend fun sync(attempt: String, categories: Set<String>): ArchiveResult {
         val archive = remote.identity()
         var confirmed = 0
         var skipped = 0
         var batch = 0
+        val pending = journal.pending(archive).groupBy { it.getValue("source_id") }
+        for (group in pending.values.chunked(64)) {
+            val identities = group.map { it.first() }
+            currentCoroutineContext().ensureActive()
+            event("RECONCILING", identities.size)
+            val state = remote.reconcileFingerprints(archive, identities)
+            journal.recovered(archive, group.flatten().filter { identity -> state.any {
+                it["source_id"] == identity["source_id"] && it["revision"] == identity["revision"]
+            } })
+        }
+        val gaps = mutableMapOf<String, String?>()
+        for (identities in journal.known(archive).chunked(64)) {
+            currentCoroutineContext().ensureActive()
+            event("RECONCILING", identities.size)
+            val state = remote.reconcileFingerprints(archive, identities)
+            identities.forEach { identity ->
+                if (state.none { it["source_id"] == identity["source_id"] && it["revision"] == identity["revision"] })
+                    gaps[identity.getValue("source_id").jsonPrimitive.content] = identity["category"]?.jsonPrimitive?.content
+            }
+        }
         val complete = mutableSetOf<String>()
         for(category in categories) {
             currentCoroutineContext().ensureActive()
@@ -34,12 +56,19 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                         val ambiguous = state.count { it["ambiguous"]!!.jsonPrimitive.boolean }
                         if(ambiguous > 0) event("AMBIGUOUS", ambiguous)
                         val expected = state.associate { it["source_id"]!!.jsonPrimitive.content to it["revision"]!!.jsonPrimitive.contentOrNull }
+                        val present = records.filter { expected[it.sourceId] == it.revision }
+                        journal.observed(archive, present)
+                        present.forEach { gaps.remove(it.sourceId) }
                         val changed = records.filter { expected[it.sourceId] != it.revision }
                         if(changed.isNotEmpty()) {
                             event("UPLOADING",changed.size)
+                            journal.sending(archive, changed)
                             val ack = remote.upload(archive,"$attempt:${batch++}",changed,expected)
                             // The remote implementation verifies exact IDs/revisions before returning.
                             acknowledge(changed,ack["acknowledged_at"]!!.jsonPrimitive.content)
+                            val ambiguousAck = ack["accepted"]!!.jsonArray.count { it.jsonObject["ambiguous"]?.jsonPrimitive?.boolean == true }
+                            if (ambiguousAck > 0) event("AMBIGUOUS", ambiguousAck)
+                            changed.forEach { gaps.remove(it.sourceId) }
                             confirmed += changed.size
                             event("ACKNOWLEDGED",changed.size)
                         }
@@ -51,7 +80,18 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                 event("READ_FAILED",0)
             }
         }
+        if (gaps.isNotEmpty()) {
+            event("ARCHIVE_GAP", gaps.size)
+            if (gaps.values.any { it == null }) complete.clear() else complete.removeAll(gaps.values.toSet())
+        }
+        val uncertain = journal.pending(archive)
+        if (uncertain.isNotEmpty()) {
+            event("UNCERTAIN", uncertain.size)
+            complete.removeAll(uncertain.mapNotNull { it["category"]?.jsonPrimitive?.content }.toSet())
+        }
         val outcome = when {
+            uncertain.isNotEmpty() -> "partial"
+            gaps.isNotEmpty() -> "partial"
             complete.isEmpty() && confirmed == 0 -> "failed"
             complete.size != categories.size || skipped > 0 -> "partial"
             confirmed == 0 -> "up_to_date"

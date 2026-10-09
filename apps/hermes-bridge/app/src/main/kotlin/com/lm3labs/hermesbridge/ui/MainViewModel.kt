@@ -97,11 +97,11 @@ fun statusAfterMissingManualWork(
 private fun MainUiState.withStatusUnlessManual(candidateStatus: String): MainUiState =
     copy(status = preserveManualSyncStatus(manualSyncActive, status, candidateStatus))
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel @JvmOverloads constructor(application: Application, private val history: AttemptStore = AttemptStore(application)) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val store = SyncConfigStore(appContext)
     private val wireGuardController = WireGuardController(appContext)
-    private val scheduler = SyncScheduler(appContext)
+    private val scheduler = SyncScheduler(appContext, history)
     private val repository = CallLogRepository(appContext)
     private val smsRepository = SmsRepository(appContext)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(appContext)
@@ -115,6 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val manualSyncRestoration = ManualSyncRestorationBarrier()
     @Volatile
     private var manualSyncWorkId: java.util.UUID? = null
+    @Volatile private var periodicSyncWorkId: java.util.UUID? = null
     private var manualSyncObserver: Job? = null
     private var connectionTestJob: Job? = null
 
@@ -126,6 +127,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeLastSyncReceipt()
         refreshStaticState()
         restoreManualSync()
+        observeHourlySync()
+    }
+
+    private fun observeHourlySync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            manualSyncRestoration.awaitRestored()
+            while (isActive) {
+                try {
+                    manualSyncMutex.withLock {
+                        val info = scheduler.currentHourlyWork()
+                        val previous = periodicSyncWorkId
+                        periodicSyncWorkId = info?.id
+                        if (manualSyncWorkId == null && (info != null || previous != null)) {
+                            update { it.copy(manualSyncActive = info != null, status = when {
+                                info == null -> ""
+                                info.state == androidx.work.WorkInfo.State.RUNNING -> "Automatic sync in progress"
+                                info.runAttemptCount > 0 -> "Retry waiting"
+                                else -> "Automatic sync queued"
+                            }) }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Preserve the last observed owner when WorkManager is temporarily unavailable.
+                }
+                delay(500)
+            }
+        }
     }
 
     fun onPermissionStateChanged(result: Map<String, Boolean>) {
@@ -373,16 +401,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         connectionDiagnostics.cancelActive()
     }
 
-    fun syncNow() {
+    private fun recordPreflightFailure(parentAttempt: String?): Boolean = try {
+        history.reject(if (parentAttempt == null) "manual" else "retry_remaining", store.loadMeta()?.baseOrigin ?: "Not configured", parentAttempt)
+        true
+    } catch (_: Exception) {
+        update { it.copy(status = "Encrypted history unavailable. Nothing was uploaded.", manualSyncActive = false) }
+        false
+    }
+
+    fun syncNow(parentAttempt: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             if (!manualSyncRestoration.awaitRestored()) {
+                if (!recordPreflightFailure(parentAttempt)) return@launch
                 update {
                     it.withStatusUnlessManual(appContext.getString(R.string.status_sync_state_unavailable))
                 }
                 return@launch
             }
             manualSyncMutex.withLock {
-                if (!manualSyncGate.tryStart()) {
+                if (scheduler.currentHourlyWork() != null || !manualSyncGate.tryStart()) {
                     update { it.withStatusUnlessManual(appContext.getString(R.string.status_sync_running)) }
                     return@withLock
                 }
@@ -395,6 +432,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val prereq = currentPrerequisites()
                 if (!prereq.isSatisfied()) {
                     manualSyncGate.finish()
+                    if (!recordPreflightFailure(parentAttempt)) return@withLock
                     update {
                         it.copy(
                             status = appContext.getString(missingSyncPrerequisiteResource(prereq)),
@@ -403,8 +441,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return@withLock
                 }
-                val workId = runCatching { scheduler.scheduleManual() }.getOrElse {
+                val workId = runCatching { scheduler.scheduleManual(parentAttempt) }.getOrElse {
                     manualSyncGate.finish()
+                    if (!recordPreflightFailure(parentAttempt)) return@withLock
                     update {
                         it.copy(
                             status = appContext.getString(R.string.status_sync_failed),
@@ -421,21 +460,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSync() {
+        val operation = BridgeOperation.shared.state.value
+        val id = manualSyncWorkId ?: periodicSyncWorkId ?: operation?.takeIf { it.startsWith("sync:") }
+            ?.removePrefix("sync:")?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+        val cancellingManual = manualSyncGate.requestCancel()
+        if (id == null && operation == null && !cancellingManual) return
+        update { it.copy(status = appContext.getString(R.string.status_sync_cancel_requested)) }
         viewModelScope.launch(Dispatchers.IO) {
-            try { BridgeOperation.shared.cancelAndAwait() }
-            catch (_: Exception) { update { it.copy(status = "Stopping failed. Configuration was not changed.") } }
-        }
-        if (!manualSyncGate.requestCancel()) return
-        update {
-            it.copy(
-                status = appContext.getString(R.string.status_sync_cancel_requested),
-            )
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            manualSyncMutex.withLock {
-                if (manualSyncGate.isCancelling()) {
-                    manualSyncWorkId?.let(scheduler::cancelManual)
+            try {
+                if (id == null && operation != null) BridgeOperation.shared.cancelAndAwait(operation)
+                manualSyncMutex.withLock {
+                    (id ?: manualSyncWorkId.takeIf { manualSyncGate.isCancelling() })?.let(scheduler::cancelManual)
                 }
+            } catch (_: Exception) {
+                update { it.copy(status = "Stopping failed. Configuration was not changed.") }
             }
         }
     }

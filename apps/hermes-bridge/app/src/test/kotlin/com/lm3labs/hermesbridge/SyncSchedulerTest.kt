@@ -41,6 +41,53 @@ class SyncSchedulerTest {
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
+    @Test fun `cancel periodic retry stops exact work and defers the next hourly attempt`() {
+        scheduler.reconcile(true)
+        val old = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()
+        scheduler.cancelManual(old.id)
+        val work = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
+        // WorkManager may prune the cancelled predecessor when replacing unique work.
+        assertTrue(workManager.getWorkInfoById(old.id).get()?.state.let { it == null || it == WorkInfo.State.CANCELLED })
+        val next = work.single { !it.state.isFinished }
+        assertTrue(next.id != old.id)
+        assertEquals(java.util.concurrent.TimeUnit.HOURS.toMillis(1), next.initialDelayMillis)
+        scheduler.cancelManual(old.id)
+        assertEquals(next.id, workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single { !it.state.isFinished }.id)
+    }
+
+    @Test fun `cancel retry waiting records user cancellation without losing confirmed deltas`() {
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val scheduler = SyncScheduler(context, history)
+        scheduler.reconcile(true)
+        val id = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
+        val attempt = history.beginWork(id.toString(), "scheduled", "https://example.com")
+        val record = com.lm3labs.hermesbridge.archive.ArchiveRecord.sms("phone:sms:1", 1, null, null, "draft", 3, false, -1)
+        history.acknowledge(attempt, "archive", listOf(record), "2026-01-01T00:00:00Z")
+        history.finish(attempt, "retry_waiting")
+        scheduler.cancelManual(id)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), history.list().single()["outcome"])
+        assertEquals(1, history.details(attempt).size)
+        scheduler.cancelManual(id)
+        assertEquals(1, history.list().size)
+    }
+
+    @Test fun `retry waiting periodic work remains cancellable before its backoff expires`() {
+        scheduler.reconcile(true)
+        val id = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
+        assertEquals(null, scheduler.currentHourlyWork())
+        // Room is a WorkManager runtime dependency, not this module's compile API.
+        val database = workManager.javaClass.getMethod("getWorkDatabase").invoke(workManager)
+        val dao = database.javaClass.getMethod("workSpecDao").invoke(database)
+        dao.javaClass.getMethod("incrementWorkSpecRunAttemptCount", String::class.java).invoke(dao, id.toString())
+        assertEquals(id, scheduler.currentHourlyWork()?.id)
+        assertEquals(1, scheduler.currentHourlyWork()?.runAttemptCount)
+        scheduler.cancelManual(id)
+        assertEquals(null, scheduler.currentHourlyWork())
+    }
+
     @Test fun `new periodic work is delayed so saving never uploads immediately`() {
         scheduler.reconcile(true)
         val info = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()

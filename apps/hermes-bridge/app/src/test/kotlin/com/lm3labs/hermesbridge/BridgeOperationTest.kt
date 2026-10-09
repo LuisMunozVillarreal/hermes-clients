@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BridgeOperationTest {
+    @Test fun `system interruption and explicit cancellation are distinct`() = runTest {
+        val operation = BridgeOperation()
+        suspend fun outcome(user: Boolean): String {
+            val started = CompletableDeferred<Unit>()
+            val result = CompletableDeferred<String>()
+            val worker = launch {
+                try { operation.run("sync") { started.complete(Unit); awaitCancellation() } }
+                catch (e: CancellationException) { result.complete(com.lm3labs.hermesbridge.worker.cancellationOutcome(e)) }
+            }
+            started.await()
+            if(user) operation.cancelAndAwait() else worker.cancelAndJoin()
+            return result.await()
+        }
+        assertEquals("cancelled", outcome(true))
+        assertEquals("interrupted", outcome(false))
+    }
+
     @Test fun `failed native stop blocks receiver mutation and new sync`() = runTest {
         val shared = BridgeOperation.shared
         BridgeLiveStatus.shared.vpn("STOP_FAILED")

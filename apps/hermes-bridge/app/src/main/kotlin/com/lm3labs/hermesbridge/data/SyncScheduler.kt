@@ -19,15 +19,15 @@ const val HOURLY_SYNC_WORK_NAME = "call-log-companion-hourly-sync"
 const val MANUAL_SYNC_WORK_NAME = "call-log-companion-manual-sync"
 private const val LEGACY_DAILY_SYNC_WORK_NAME = "call-log-companion-daily-sync"
 
-class SyncScheduler(context: Context) {
+class SyncScheduler(context: Context, private val history: com.lm3labs.hermesbridge.archive.AttemptStore = com.lm3labs.hermesbridge.archive.AttemptStore(context)) {
     private val workManager = WorkManager.getInstance(context)
     private val constraints = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
-    fun reconcile(prerequisitesSatisfied: Boolean): String {
+    fun reconcile(prerequisitesSatisfied: Boolean): String = synchronized(scheduleLock) {
         workManager.cancelUniqueWork(LEGACY_DAILY_SYNC_WORK_NAME).result.get()
-        return if (prerequisitesSatisfied) {
+        if (prerequisitesSatisfied) {
             scheduleHourly()
             "scheduled"
         } else {
@@ -36,9 +36,9 @@ class SyncScheduler(context: Context) {
         }
     }
 
-    fun scheduleManual(): UUID {
+    fun scheduleManual(parentAttempt: String? = null): UUID {
         val request = OneTimeWorkRequestBuilder<CallLogSyncWorker>()
-            .setInputData(androidx.work.workDataOf("trigger" to "manual"))
+            .setInputData(androidx.work.workDataOf("trigger" to if (parentAttempt == null) "manual" else "retry_remaining", "parent_attempt" to parentAttempt))
             .setConstraints(constraints)
             .build()
         workManager.enqueueUniqueWork(
@@ -57,12 +57,27 @@ class SyncScheduler(context: Context) {
 
     fun workInfo(id: UUID): WorkInfo? = workManager.getWorkInfoById(id).get()
 
+    fun currentHourlyWork(): WorkInfo? = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
+        .firstOrNull { !it.state.isFinished && (it.state == WorkInfo.State.RUNNING || it.runAttemptCount > 0 ||
+            it.nextScheduleTimeMillis <= System.currentTimeMillis()) }
+
 
     fun observeWork(id: UUID): Flow<WorkInfo?> = workManager.getWorkInfoByIdLiveData(id).asFlow()
 
-    fun cancelManual(id: UUID) {
-        workManager.cancelWorkById(id)
+    // IO-only: stop queued admission first, then await this exact owner's cleanup.
+    fun cancelManual(id: UUID) = synchronized(scheduleLock) {
+        val hourly = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
+            .any { it.id == id && !it.state.isFinished }
+        workManager.cancelWorkById(id).result.get()
+        kotlinx.coroutines.runBlocking {
+            com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait("sync:$id")
+        }
+        history.cancelWork(id.toString())
+        // Cancel this occurrence, not the user's future hourly schedule.
+        if (hourly) scheduleHourly()
     }
+
+    companion object { private val scheduleLock = Any() }
 
     private fun scheduleHourly() {
         val request = PeriodicWorkRequestBuilder<CallLogSyncWorker>(1, TimeUnit.HOURS)
@@ -76,7 +91,7 @@ class SyncScheduler(context: Context) {
         ).result.get()
     }
 
-    fun cancelHourly() {
+    fun cancelHourly() = synchronized(scheduleLock) {
         workManager.cancelUniqueWork(HOURLY_SYNC_WORK_NAME).result.get()
     }
 }

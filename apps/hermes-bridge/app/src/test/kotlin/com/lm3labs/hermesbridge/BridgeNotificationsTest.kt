@@ -12,6 +12,27 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class BridgeNotificationsTest {
+    @Test fun `notification cancels queued work after its coroutine owner is gone`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        try {
+            val scheduler = com.lm3labs.hermesbridge.data.SyncScheduler(context)
+            scheduler.reconcile(true)
+            val wm = androidx.work.WorkManager.getInstance(context)
+            val id = wm.getWorkInfosForUniqueWork(com.lm3labs.hermesbridge.data.HOURLY_SYNC_WORK_NAME).get().single().id
+            val alerts = BridgeNotifications(context)
+            alerts.progress(id.toString(), "RETRY_WAITING")
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.single().notification.actions.single().actionIntent.send()
+            val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (wm.getWorkInfoById(id).get()?.state == androidx.work.WorkInfo.State.ENQUEUED && System.nanoTime() < end) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20)
+            }
+            assertTrue(wm.getWorkInfoById(id).get()?.state.let { it == null || it == androidx.work.WorkInfo.State.CANCELLED })
+        } finally { androidx.work.testing.WorkManagerTestInitHelper.closeWorkDatabase() }
+    }
+
     @Test fun `a stale cancel notification cannot retarget a newer operation`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val manager = context.getSystemService(NotificationManager::class.java)

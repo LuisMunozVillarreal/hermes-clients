@@ -10,6 +10,9 @@ import com.lm3labs.hermesbridge.archive.*
 import com.lm3labs.hermesbridge.data.*
 import kotlinx.coroutines.*
 
+fun cancellationOutcome(error: CancellationException): String =
+    if (error is UserCancelledOperation) "cancelled" else "interrupted"
+
 fun shouldRetryWorker(runAttemptCount: Int): Boolean = runAttemptCount + 1 < 3
 fun receiptPersistenceFailure(receiptSaved: Boolean): SyncFailure? = if(receiptSaved) null else SyncFailure.RECEIPT_PERSISTENCE
 
@@ -18,7 +21,10 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         try {
             BridgeOperation.shared.run("sync:$id") { sync() }
         } catch(e: ArchiveFailure) {
-            if(e.reason == ArchiveError.BUSY) Result.success() // Existing owner will reconcile all records.
+            if(e.reason == ArchiveError.BUSY) {
+                // Another owner has not proved this attempt's destination/categories complete.
+                if (shouldRetryWorker(runAttemptCount)) Result.retry() else failure(SyncFailure.UPLOAD_REJECTED)
+            }
             else {
                 BridgeNotifications(applicationContext).issue(e.reason, false)
                 Result.failure(workDataOf(KEY_SYNC_FAILURE to SyncFailure.RECEIPT_PERSISTENCE.name))
@@ -29,7 +35,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         val alerts = BridgeNotifications(applicationContext)
         val history = AttemptStore(applicationContext)
         val store = SyncConfigStore(applicationContext)
-        val attempt = history.beginWork(id.toString(), inputData.getString("trigger") ?: "scheduled", store.loadMeta()?.baseOrigin ?: "Not configured")
+        val attempt = history.beginWork(id.toString(), inputData.getString("trigger") ?: "scheduled", store.loadMeta()?.baseOrigin ?: "Not configured", inputData.getString("parent_attempt"))
         try {
             BridgeLiveStatus.shared.stage("QUEUED")
             alerts.progress(id.toString(), "QUEUED")
@@ -59,7 +65,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
                             "UPLOADING" -> SyncStage.UPLOADING.name
                             else -> SyncStage.CHECKING_RECEIVER.name
                         }))
-                    }, { records, at -> history.acknowledge(attempt,archive,records,at) }
+                    }, { records, at -> history.acknowledge(attempt,archive,records,at) }, history.journal(attempt)
                 ).sync("$attempt:$runAttemptCount", categories)
             }
             history.finish(attempt,result.outcome,result.completeCategories)
@@ -68,7 +74,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
             return if(result.outcome == "failed" || result.outcome == "partial") failure(SyncFailure.UPLOAD_REJECTED)
                 else Result.success()
         } catch(e: CancellationException) {
-            withContext(NonCancellable) { history.event(attempt,"CANCELLING"); history.finish(attempt,"cancelled") }
+            withContext(NonCancellable) { history.event(attempt, if (cancellationOutcome(e) == "cancelled") "CANCELLING" else "INTERRUPTED"); history.finish(attempt,cancellationOutcome(e)) }
             throw e
         } catch(e: ArchiveFailure) {
             val retry = e.retryable && shouldRetryWorker(runAttemptCount)

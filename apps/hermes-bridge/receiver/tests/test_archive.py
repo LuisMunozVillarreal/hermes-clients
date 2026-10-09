@@ -61,6 +61,39 @@ def test_batch_reports_ambiguity_for_every_affected_record(tmp_path):
     assert all(r["ambiguous"] for r in response["accepted"])
 
 
+def test_changed_id_draft_with_changed_time_is_uncertain_not_merged(tmp_path):
+    client = client_for(tmp_path)
+    draft = record("phone:sms:1", body="same message")
+    sent = record("phone:sms:91", body="same message", state="sent")
+    content = json.loads(sent["content"])
+    content["timestamp"] = 9000
+    sent["content"] = json.dumps(content)
+    sent["revision"] = hashlib.sha256(sent["content"].encode()).hexdigest()
+    assert send(client, [draft], "draft").status_code == 200
+    response = send(client, [sent], "sent")
+    assert response.status_code == 200
+    assert response.json()["accepted"][0]["ambiguous"] is True
+    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+        assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 2
+        assert all(row[0] for row in db.execute("SELECT ambiguity FROM records"))
+
+
+def test_supported_reinstall_preserves_multiplicity_and_deleted_phone_archive(tmp_path):
+    client = client_for(tmp_path)
+    observations = [record(f"stable-phone:sms:{i}", body="identical") for i in range(3)]
+    assert send(client, observations, "initial").status_code == 200
+    restarted = client_for(tmp_path)  # New credential and process, same logical archive.
+    archive_id = restarted.get("/v2/archive").json()["archive_id"]
+    manifest = {"archive_id": archive_id, "records": [
+        {key: item[key] for key in ("source_id", "revision")} for item in observations]}
+    assert all(item["present"] for item in restarted.post("/v2/reconcile", json=manifest).json()["records"])
+    assert send(restarted, observations, "reinstalled").status_code == 200
+    assert send(restarted, [], "phone-deleted-all").status_code == 200
+    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+        assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 3
+    assert all(item["present"] for item in restarted.post("/v2/reconcile", json=manifest).json()["records"])
+
+
 def test_archive_connections_close_after_transaction(tmp_path):
     from call_log_receiver.archive import Archive
     archive = Archive(tmp_path / "archive.sqlite", "sandbox")

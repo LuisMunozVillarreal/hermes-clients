@@ -334,7 +334,7 @@ class MainActivity : ComponentActivity() {
 
         val historyHost = findViewById<android.widget.ScrollView>(R.id.page_synced).getChildAt(0) as android.widget.LinearLayout
         for (index in 0 until historyHost.childCount) historyHost.getChildAt(index).visibility = View.GONE
-        com.lm3labs.hermesbridge.ui.HistoryPanel(this, historyHost) { viewModel.syncNow() }
+        com.lm3labs.hermesbridge.ui.HistoryPanel(this, historyHost) { parent -> viewModel.syncNow(parent) }
         val settingsHost = findViewById<android.widget.ScrollView>(R.id.page_settings).getChildAt(0) as android.widget.LinearLayout
         for(index in 0 until settingsHost.childCount) settingsHost.getChildAt(index).visibility = View.GONE
         for((name, target) in listOf("Receiver" to com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java,

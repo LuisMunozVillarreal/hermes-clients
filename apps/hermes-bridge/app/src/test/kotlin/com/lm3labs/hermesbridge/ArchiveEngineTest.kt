@@ -21,7 +21,13 @@ class ArchiveEngineTest {
             }
             override suspend fun upload(archiveId: String, batchId: String, records: List<ArchiveRecord>, expected: Map<String, String?>): JsonObject {
                 uploads++; stored = true
-                return buildJsonObject { put("acknowledged_at", "2026-01-01T00:00:00Z") }
+                return buildJsonObject {
+                    put("archive_id", archiveId); put("batch_id", batchId)
+                    put("acknowledged_at", "2026-01-01T00:00:00Z")
+                    put("accepted", JsonArray(records.map { buildJsonObject {
+                        put("source_id", it.sourceId); put("revision", it.revision); put("ambiguous", false)
+                    } }))
+                }
             }
         }
         val engine = ArchiveEngine(remote, { category, consume ->

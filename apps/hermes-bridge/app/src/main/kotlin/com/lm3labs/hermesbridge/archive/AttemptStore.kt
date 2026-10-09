@@ -12,18 +12,20 @@ import kotlinx.serialization.json.*
 /** Payloads are AES-GCM protected; SQL indexes hold only random IDs, hashes and pruning times. */
 class AttemptStore(context: Context, private val protector: TokenProtector = AndroidKeystoreTokenProtector(),
                    private val now: () -> Long = System::currentTimeMillis) {
-    private val helper = object : SQLiteOpenHelper(context, "bridge_history_v2.db", null, 3) {
+    private val helper = object : SQLiteOpenHelper(context, "bridge_history_v2.db", null, 4) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE attempts(id TEXT PRIMARY KEY, created INTEGER NOT NULL, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE details(id INTEGER PRIMARY KEY, attempt TEXT NOT NULL, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE known(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE pending(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE work_runs(work TEXT PRIMARY KEY, attempt TEXT NOT NULL)")
             db.execSQL("CREATE TABLE category_status(category TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion !in 1..2 || newVersion != 3) throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
+            if (oldVersion !in 1..3 || newVersion != 4) throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
             if (oldVersion == 1) db.execSQL("CREATE TABLE work_runs(work TEXT PRIMARY KEY, attempt TEXT NOT NULL)")
-            db.execSQL("CREATE TABLE category_status(category TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            if (oldVersion < 3) db.execSQL("CREATE TABLE category_status(category TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE pending(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
         }
     }
     private fun encode(value: JsonObject) = protector.encrypt(value.toString())
@@ -41,7 +43,7 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     private fun update(db: SQLiteDatabase, id: String, value: JsonObject) {
         db.update("attempts", ContentValues().apply { put("envelope", encode(value)) }, "id=?", arrayOf(id))
     }
-    fun beginWork(workId: String, trigger: String, destination: String): String = transaction { db ->
+    fun beginWork(workId: String, trigger: String, destination: String, parentAttempt: String? = null): String = transaction { db ->
         val previousId = db.rawQuery("SELECT attempt FROM work_runs WHERE work=?", arrayOf(workId)).use {
             if (it.moveToFirst()) it.getString(0) else null
         }
@@ -52,14 +54,32 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         }
         if (previous != null && previous["outcome"]?.jsonPrimitive?.content == "running") finish(previousId, "interrupted")
         val id = java.util.UUID.randomUUID().toString()
-        start(id, trigger, destination)
+        start(id, trigger, destination, parentAttempt)
         db.insertWithOnConflict("work_runs", null, ContentValues().apply { put("work",workId); put("attempt",id) }, SQLiteDatabase.CONFLICT_REPLACE)
         id
     }
-    fun start(id: String, trigger: String, destination: String) = transaction { db ->
+    fun cancelWork(workId: String) = transaction { db ->
+        val id = db.rawQuery("SELECT attempt FROM work_runs WHERE work=?", arrayOf(workId)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: return@transaction
+        val previous = read(db, id) ?: return@transaction
+        if (previous["outcome"]?.jsonPrimitive?.content in setOf("running", "retry_waiting", "interrupted")) {
+            event(id, "CANCELLING")
+            finish(id, "cancelled")
+        }
+    }
+    fun reject(trigger: String, destination: String, parentAttempt: String? = null) = transaction {
+        val id = java.util.UUID.randomUUID().toString()
+        start(id, trigger, destination, parentAttempt)
+        event(id, "FAILED")
+        finish(id, "failed")
+        id
+    }
+    fun start(id: String, trigger: String, destination: String, parentAttempt: String? = null) = transaction { db ->
         if (read(db, id) == null) db.insertOrThrow("attempts", null, ContentValues().apply {
             put("id", id); put("created", now()); put("envelope", encode(buildJsonObject {
                 put("id", id); put("started", now()); put("trigger", trigger); put("destination", destination)
+                if (parentAttempt != null) put("parent_attempt", parentAttempt)
                 put("outcome", "running"); put("calls", 0); put("sms", 0); put("events", JsonArray(emptyList()))
             }))
         })
@@ -78,12 +98,8 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
                     put("source_id", record.sourceId); put("data", record.data); put("acknowledged_at", acknowledgedAt)
                 }))
             })
-            val key = MessageDigest.getInstance("SHA-256").digest("$archive:${record.sourceId}".toByteArray()).joinToString("") { "%02x".format(it) }
-            db.insertWithOnConflict("known", null, ContentValues().apply {
-                put("id", key); put("envelope", encode(buildJsonObject {
-                    put("archive_id", archive); put("source_id", record.sourceId); put("revision", record.revision)
-                }))
-            }, SQLiteDatabase.CONFLICT_REPLACE)
+            remember(db, archive, fingerprint(record))
+            db.delete("pending", "id=?", arrayOf(key("$archive:${record.sourceId}:${record.revision}")))
         }
         update(db, id, buildJsonObject {
             old.forEach { (k,v) -> put(k,v) }
@@ -129,6 +145,42 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             while(c.moveToNext()) { val d=decode(c.getString(0)); add(ArchiveRecord(d["source_id"]!!.jsonPrimitive.content,d["data"]!!.jsonObject)) }
         } }
     }
+    private fun key(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun fingerprint(record: ArchiveRecord) = JsonObject(record.identity() + ("category" to record.data.getValue("category")))
+    private fun remember(db: SQLiteDatabase, archive: String, identity: JsonObject) {
+        db.insertWithOnConflict("known", null, ContentValues().apply {
+            put("id", key("$archive:${identity.getValue("source_id").jsonPrimitive.content}"))
+            put("envelope", encode(JsonObject(identity + ("archive_id" to JsonPrimitive(archive)))))
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    fun journal(attempt: String): ArchiveJournal = object : ArchiveJournal {
+        override fun known(archive: String) = this@AttemptStore.known(archive)
+        override fun pending(archive: String): List<JsonObject> = transaction { db ->
+            db.rawQuery("SELECT envelope FROM pending", null).use { c -> buildList {
+                while(c.moveToNext()) { val item = decode(c.getString(0)); if(item["archive_id"] == JsonPrimitive(archive)) add(item) }
+            } }
+        }
+        override fun sending(archive: String, records: List<ArchiveRecord>) { transaction { db ->
+            records.forEach { record -> db.insertWithOnConflict("pending", null, ContentValues().apply {
+                put("id", key("$archive:${record.sourceId}:${record.revision}"))
+                put("envelope", encode(JsonObject(fingerprint(record) + mapOf("archive_id" to JsonPrimitive(archive), "attempt" to JsonPrimitive(attempt)))))
+            }, SQLiteDatabase.CONFLICT_IGNORE) }
+        } }
+        override fun observed(archive: String, records: List<ArchiveRecord>) { transaction { db ->
+            records.forEach { remember(db, archive, fingerprint(it)) }
+        } }
+        override fun recovered(archive: String, identities: List<JsonObject>) { transaction { db ->
+            identities.forEach { identity ->
+                remember(db, archive, JsonObject(identity - "attempt"))
+                db.delete("pending", "id=?", arrayOf(key("$archive:${identity.getValue("source_id").jsonPrimitive.content}:${identity.getValue("revision").jsonPrimitive.content}")))
+            }
+            identities.groupBy { it.getValue("attempt") }.forEach { (original, recovered) ->
+                val old = read(db, attempt) ?: throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
+                val event = buildJsonObject { put("stage", "RECOVERED"); put("time", now()); put("count", recovered.size); put("related_attempt", original) }
+                update(db, attempt, JsonObject(old + ("events" to JsonArray(old.getValue("events").jsonArray.takeLast(199) + event))))
+            }
+        } }
+    }
     fun known(archive: String): List<JsonObject> = transaction { db ->
         db.rawQuery("SELECT envelope FROM known",null).use { c -> buildList {
             while(c.moveToNext()) { val item=decode(c.getString(0)); if(item["archive_id"]!!.jsonPrimitive.content == archive) add(item) }
@@ -137,6 +189,6 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     fun clear() = transaction { db -> db.delete("details",null,null); db.delete("attempts",null,null) }
     companion object {
         private val lock = Any()
-        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP")
+        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED")
     }
 }

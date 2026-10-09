@@ -62,7 +62,12 @@ class CancelBridgeOperation : BroadcastReceiver() {
         val operation = intent.getStringExtra("operation") ?: return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try { BridgeOperation.shared.cancelAndAwait(operation) }
+            try {
+                val id = operation.takeIf { it.startsWith("sync:") }?.removePrefix("sync:")
+                    ?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+                if (id != null) com.lm3labs.hermesbridge.data.SyncScheduler(context).cancelManual(id)
+                else BridgeOperation.shared.cancelAndAwait(operation)
+            }
             catch (_: Exception) { BridgeNotifications(context).issue(ArchiveError.VPN_STOP, false) }
             finally { pending.finish() }
         }

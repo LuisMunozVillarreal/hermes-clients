@@ -17,7 +17,7 @@ import kotlinx.serialization.json.*
 import java.time.Instant
 
 /** Private acknowledged detail never enters copyable diagnostics. */
-class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, private val retry: () -> Unit) {
+class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, private val retry: (String) -> Unit) {
     private val store = AttemptStore(activity.applicationContext)
     private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private var category: String? = null
@@ -117,7 +117,7 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                     attempt["events"]!!.jsonArray.forEach { event -> rows.addView(text(event.jsonObject.let {
                         "${Instant.ofEpochMilli(it["time"]!!.jsonPrimitive.long)} ${it["stage"]!!.jsonPrimitive.content} ${it["count"]!!.jsonPrimitive.int}"
                     })) }
-                    rows.addView(button("Retry remaining") { retry() })
+                    rows.addView(button("Retry remaining") { retry(attempt.getValue("id").jsonPrimitive.content) })
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { showError() }
