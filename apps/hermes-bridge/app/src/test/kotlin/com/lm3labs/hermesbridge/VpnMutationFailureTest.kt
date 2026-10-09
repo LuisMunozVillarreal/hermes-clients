@@ -31,6 +31,74 @@ class VpnMutationFailureTest {
         while (!check() && System.nanoTime() < end) { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertTrue(check())
     }
+    @Test fun `declined delete leaves active owner and both configurations untouched`() = runBlocking {
+        deletionFixture { activity, store, receiver ->
+            val before = appPrefs(activity)
+            BridgeOperation.shared.run("sync:held") {
+                activity.findViewById<android.widget.Button>(R.id.vpn_forget_button).performClick()
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+                dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("sync:held", BridgeOperation.shared.state.value)
+                assertEquals(before, appPrefs(activity))
+                assertNotNull(store.load())
+                assertEquals("a".repeat(32), receiver.loadForSync()!!.token)
+            }
+        }
+    }
+
+    @Test fun `confirmed delete waits for owned stop then clears only VPN and survives reopen`() = runBlocking {
+        deletionFixture { activity, store, receiver ->
+            val held = CompletableDeferred<Unit>()
+            val owned = EmbeddedTunnelController.get(activity)
+            EmbeddedTunnelController::class.java.getDeclaredField("teardown").apply { isAccessible = true }.set(owned, held)
+            try {
+                activity.findViewById<android.widget.Button>(R.id.vpn_forget_button).performClick()
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                waitFor { BridgeOperation.shared.state.value == "save_vpn" && BridgeLiveStatus.shared.state.value.vpn == "DISCONNECTING" }
+                assertNotNull(store.load())
+                assertEquals("save_vpn", BridgeOperation.shared.state.value)
+                assertEquals("https://example.com", receiver.loadForSync()!!.baseOrigin)
+                held.complete(Unit)
+                waitFor { activity.findViewById<TextView>(R.id.vpn_feedback).text.toString() == activity.getString(R.string.vpn_forgotten) }
+                waitFor { !activity.findViewById<android.widget.Button>(R.id.vpn_forget_button).isEnabled }
+                assertNull(store.load())
+                assertFalse(store.isEnabled())
+                assertEquals("DISCONNECTED", BridgeLiveStatus.shared.state.value.vpn)
+                assertNull(BridgeOperation.shared.state.value)
+                assertEquals("a".repeat(32), receiver.loadForSync()!!.token)
+                val reopened = Robolectric.buildActivity(EmbeddedVpnSettingsActivity::class.java).setup()
+                try {
+                    waitFor { reopened.get().findViewById<TextView>(R.id.vpn_saved_values).text.toString() == "No saved VPN" }
+                    assertFalse(reopened.get().findViewById<android.widget.Button>(R.id.vpn_forget_button).isEnabled)
+                } finally { reopened.pause().stop().destroy() }
+            } finally { held.complete(Unit); owned.stop() }
+        }
+    }
+
+    private fun appPrefs(context: android.content.Context) = context.getSharedPreferences("embedded_wireguard", 0).all
+    private suspend fun deletionFixture(block: suspend (EmbeddedVpnSettingsActivity, EmbeddedConfigStore, SyncConfigStore) -> Unit) {
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        val protector = object : TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        }
+        val store = EmbeddedConfigStore(app, protector)
+        assertTrue(store.importConfig(config.byteInputStream(), store.beginMutation()))
+        val receiver = SyncConfigStore(app, protector)
+        assertTrue(receiver.save("", "https://example.com", "a".repeat(32)).saved)
+        val controller = Robolectric.buildActivity(EmbeddedVpnSettingsActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            EmbeddedVpnSettingsActivity::class.java.getDeclaredField("store\$delegate").apply { isAccessible = true }.set(activity, lazy { store })
+            EmbeddedVpnSettingsActivity::class.java.getDeclaredMethod("refreshStatus").apply { isAccessible = true }.invoke(activity)
+            waitFor { activity.findViewById<android.widget.Button>(R.id.vpn_forget_button).isEnabled }
+            block(activity, store, receiver)
+        } finally { controller.pause().stop().destroy(); WorkManagerTestInitHelper.closeWorkDatabase() }
+    }
+
     @Test fun `invalid import never interrupts active work or requests replacement`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<android.content.Context>()
         val controller = Robolectric.buildActivity(EmbeddedVpnSettingsActivity::class.java).setup()

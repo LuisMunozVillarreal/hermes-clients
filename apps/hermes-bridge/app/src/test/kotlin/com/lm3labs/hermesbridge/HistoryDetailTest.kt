@@ -1,6 +1,7 @@
 package com.lm3labs.hermesbridge
 
 import android.view.View
+import kotlinx.serialization.json.*
 import android.view.ViewGroup
 import android.widget.*
 import androidx.test.core.app.ApplicationProvider
@@ -22,6 +23,77 @@ class HistoryDetailTest {
         while (!check() && System.nanoTime() < end) { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertTrue(check())
     }
+    @Test fun `large mixed history preserves every acknowledged field across pages and filters`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        val store = AttemptStore(context, object : TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val records = (0 until 205).map { i ->
+            if (i % 2 == 0) ArchiveRecord.call("phone:call:$i", 1000L + i, "number-$i", "Caller-$i", "incoming", i.toLong())
+            else ArchiveRecord.sms("phone:sms:$i", 1000L + i, "number-$i", "Sender-$i", "private-body-$i", 3, false, -1)
+        }
+        store.start("mixed", "manual", "https://mixed.example.com")
+        store.acknowledge("mixed", "archive", records, "2026-01-01T00:00:00Z")
+        store.finish("mixed", "partial")
+        repeat(204) { i ->
+            store.start("new-$i", "scheduled", "https://new-$i.example.com")
+            store.finish("new-$i", "up_to_date", setOf(if(i % 2 == 0) "calls" else "sms"))
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val host = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            activity.setContentView(host)
+            HistoryPanel(activity, host, store) {}
+            fun buttons() = descendants(host).filterIsInstance<Button>()
+            fun text() = descendants(host).filterIsInstance<TextView>().joinToString("\n") { it.text }
+            fun click(label: String) = buttons().single { it.text.toString() == label }.performClick()
+            fun choose(label: String, index: Int) {
+                click(label)
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+                dialog.listView.performItemClick(dialog.listView.getChildAt(index), index, index.toLong())
+            }
+            waitFor { text().contains("new-203.example") }
+            choose("All categories", 1)
+            waitFor { text().contains("new-202.example") && !text().contains("new-203.example") }
+            assertEquals(100, buttons().count { it.text.contains("https://") })
+            click("More attempts")
+            waitFor { text().contains("mixed.example") }
+            assertEquals(3, buttons().count { it.text.contains("https://") })
+            click("Previous attempts")
+            waitFor { text().contains("new-202.example") }
+            choose("calls", 2)
+            choose("All outcomes", 3)
+            waitFor { text().contains("mixed.example") && !text().contains("new-") }
+            descendants(host).filterIsInstance<EditText>().single().setText("CALLER-204")
+            waitFor { buttons().count { it.text.contains("https://") } == 1 }
+            buttons().single { it.text.contains("mixed.example") }.performClick()
+            val seen = mutableSetOf<String>()
+            for (offset in listOf(0, 100, 200)) {
+                val expected = store.detailPage("mixed", offset)
+                waitFor { text().contains(expected.last().getValue("data").jsonObject.getValue("label").jsonPrimitive.content) }
+                val detailViews = descendants(host).filterIsInstance<TextView>().filter { it.text.startsWith("Acknowledged:") }
+                assertEquals(expected.size, detailViews.size)
+                expected.forEach { detail ->
+                    val data = detail.getValue("data").jsonObject
+                    val id = detail.getValue("source_id").jsonPrimitive.content
+                    val row = detailViews.single { it.text.toString().lines().contains("label: ${data.getValue("label").jsonPrimitive.content}") }.text.toString()
+                    assertTrue(row.startsWith("Acknowledged: 2026-01-01T00:00:00Z\n"))
+                    data.forEach { (key, value) -> assertTrue("Missing $key for $id", row.lines().contains("$key: ${value.jsonPrimitive.contentOrNull ?: "Unknown"}")) }
+                    assertTrue("duplicate $id", seen.add(id))
+                }
+                if (offset < 200) click("More retained records")
+            }
+            assertEquals(records.map { it.sourceId }.toSet(), seen)
+            assertFalse(buttons().any { it.text.toString() == "More retained records" })
+            click("Previous retained records")
+            waitFor { text().contains("label: Sender-199") }
+            assertFalse(text().contains("label: Caller-204"))
+        } finally { controller.pause().stop().destroy(); WorkManagerTestInitHelper.closeWorkDatabase() }
+    }
+
     @Test fun `history pages are bounded and filters search beyond the first page`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         WorkManagerTestInitHelper.initializeTestWorkManager(context, androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())

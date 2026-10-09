@@ -158,7 +158,10 @@ class WireGuardNetworkResolver(
                 WireGuardNetworkResult.TimedOut
             } finally {
                 // Only this attempt's newly started owned service is cleaned up.
-                if (!accepted) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { owned.stop() }
+                if (!accepted) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    try { owned.stop() }
+                    catch (_: Exception) { throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.VPN_STOP) }
+                }
             }.let { return@runExclusive it }
         }
         WireGuardNetworkResult.TimedOut

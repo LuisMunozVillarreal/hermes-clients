@@ -330,10 +330,15 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 }
                 } finally {
                     if (ownedRoute) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                        com.lm3labs.hermesbridge.data.EmbeddedTunnelController.get(appContext).stop()
+                        try { com.lm3labs.hermesbridge.data.EmbeddedTunnelController.get(appContext).stop() }
+                        catch (_: Exception) { throw ArchiveFailure(ArchiveError.VPN_STOP) }
                     }
                 }
                 }
+            } catch (e: CancellationException) {
+                // Cancelling the operation's child scope need not cancel this outer job.
+                diagnostics.finish(cancelled = true)
+                throw e
             } catch (e: ArchiveFailure) {
                 if (e.reason != ArchiveError.BUSY) BridgeLiveStatus.shared.problem(e.reason)
                 update { it.copy(settingsFeedback = e.reason.guidance()) }
