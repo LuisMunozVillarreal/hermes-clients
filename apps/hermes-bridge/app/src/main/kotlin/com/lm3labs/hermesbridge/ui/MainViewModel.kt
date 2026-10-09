@@ -189,12 +189,11 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
             val result = saveMutex.withLock {
                 if (revision != saveRevision.get()) return@withLock null
                 try {
+                    val candidateToken = token.trim().ifBlank { store.loadForSync()?.token.orEmpty() }
+                    if (!com.lm3labs.hermesbridge.data.isValidBearerToken(candidateToken)) return@withLock com.lm3labs.hermesbridge.data.SyncSaveResult(false, false)
+                    val candidate = SyncConfig(tunnelName.trim(), normalizedOrigin.normalized, candidateToken)
                     connectionTestJob?.join()
-                    if (cancelActive) BridgeOperation.shared.cancelAndAwait()
-                    BridgeOperation.shared.run("validate_receiver") {
-                        val candidateToken = token.trim().ifBlank { store.loadForSync()?.token.orEmpty() }
-                        if (!com.lm3labs.hermesbridge.data.isValidBearerToken(candidateToken)) return@run com.lm3labs.hermesbridge.data.SyncSaveResult(false, false)
-                        val candidate = SyncConfig(tunnelName.trim(), normalizedOrigin.normalized, candidateToken)
+                    scheduler.mutateConfiguration("validate_receiver", cancelActive) {
                         ArchiveSession(appContext).use(candidate) { client ->
                             validateReceiverProgress(client, history.journal("candidate"), buildSet {
                                 if (permissionReadGranted()) add("calls")
@@ -207,6 +206,10 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                         }
                     }
                 } catch (e: CancellationException) { throw e }
+                catch (e: ArchiveFailure) {
+                    if(e.reason != ArchiveError.BUSY) BridgeLiveStatus.shared.problem(e.reason)
+                    com.lm3labs.hermesbridge.data.SyncSaveResult(false, false)
+                }
                 catch (_: Exception) { com.lm3labs.hermesbridge.data.SyncSaveResult(false, false) }
             } ?: return@launch
             if (revision != saveRevision.get()) return@launch
@@ -332,7 +335,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 }
                 }
             } catch (e: ArchiveFailure) {
-                update { it.copy(settingsFeedback = "Connection busy. Wait for the active operation or cancel it.") }
+                if (e.reason != ArchiveError.BUSY) BridgeLiveStatus.shared.problem(e.reason)
+                update { it.copy(settingsFeedback = e.reason.guidance()) }
             } finally {
                 diagnostics.finish(cancelled = !kotlinx.coroutines.currentCoroutineContext().isActive)
             }

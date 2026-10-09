@@ -1,5 +1,6 @@
 package com.lm3labs.hermesbridge
 
+import com.lm3labs.hermesbridge.archive.guidance
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -163,8 +164,10 @@ class MainActivity : ComponentActivity() {
                         val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             val summary = try {
                                 val times = history.lastSuccess()
+                                val problems = history.categoryProblems()
                                 listOf("calls", "sms").joinToString("\n") { category ->
-                                    "${category.replaceFirstChar { it.uppercase() }}: " + (times[category]?.let { "last confirmed success ${java.time.Instant.ofEpochMilli(it)}" } ?: "no successful sync yet")
+                                    "${category.replaceFirstChar { it.uppercase() }}: " + (times[category]?.let { "last confirmed success ${java.time.Instant.ofEpochMilli(it)}" } ?: "no successful sync yet") +
+                                        (problems[category]?.let { "\n${it.guidance()}" } ?: "")
                                 }
                             } catch (_: Exception) { "Encrypted local history unavailable. Saved history has not been erased." }
                             val configured = vpn.load() != null
@@ -240,13 +243,13 @@ class MainActivity : ComponentActivity() {
         cancelSyncButton.isEnabled = active
         lastSyncOverview.text = categorySummary
         receiverAction.text = if (state.hasStoredConfig) "Receiver settings" else "Set up receiver"
-        vpnAction.visibility = if (live.reason in setOf(com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFIG,
+        vpnAction.visibility = if ((live.blocker ?: live.reason) in setOf(com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFIG,
             com.lm3labs.hermesbridge.archive.ArchiveError.VPN_PERMISSION, com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFLICT,
             com.lm3labs.hermesbridge.archive.ArchiveError.VPN_START, com.lm3labs.hermesbridge.archive.ArchiveError.VPN_STOP)) View.VISIBLE else View.GONE
         connectionStatus.text = "VPN: $connectionSummary; ${live.vpn.lowercase().replace('_', ' ')}\n" +
             "Service: ${live.service.lowercase().replace('_', ' ')}" +
             (live.checkedAt?.let { " at ${java.time.Instant.ofEpochMilli(it)}" } ?: "") +
-            (live.reason?.let { " · ${it.name}" } ?: "") +
+            ((live.blocker ?: live.reason)?.let { " · ${it.name}: ${it.guidance()}" } ?: "") +
             "\nCalls: ${if(state.permissionReadGranted) "permission granted" else "permission required"}; SMS: ${if(state.permissionSmsGranted) "permission granted" else "permission required"}" +
             "\nReceiver: ${if(state.hasStoredConfig) "saved" else "setup or credential recovery required"}" +
             if(!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) "\nNotifications denied. Progress may appear only in Android Task Manager. Open Permissions to change this." else ""

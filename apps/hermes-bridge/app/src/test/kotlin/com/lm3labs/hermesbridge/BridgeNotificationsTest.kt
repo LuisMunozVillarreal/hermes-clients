@@ -69,6 +69,33 @@ class BridgeNotificationsTest {
         assertNotEquals(oldCancel, newCancel)
         assertEquals("sync:old-id", Shadows.shadowOf(oldCancel).savedIntent.getStringExtra("operation"))
     }
+    @Test fun `partial resolution clears only verified reasons without a success alert`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        alerts.issue(ArchiveError.AUTHENTICATION, false)
+        alerts.issue(ArchiveError.PROVIDER, false)
+        alerts.issue(ArchiveError.RECONCILE_REQUIRED, false)
+        alerts.resolved(setOf(ArchiveError.AUTHENTICATION))
+        assertEquals(2, manager.activeNotifications.size)
+        alerts.resolved(setOf(ArchiveError.PROVIDER))
+        assertEquals(1, manager.activeNotifications.size)
+        assertTrue(manager.activeNotifications.single().notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("RECONCILE_REQUIRED"))
+        alerts.resolved(setOf(ArchiveError.RECONCILE_REQUIRED))
+        assertEquals(0, manager.activeNotifications.size)
+    }
+
+    @Test fun `route recovery does not dismiss unresolved provider problems`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        alerts.issue(ArchiveError.AUTHENTICATION, false)
+        alerts.issue(ArchiveError.PROVIDER, false)
+        alerts.resolved()
+        assertEquals(1, manager.activeNotifications.size)
+        assertTrue(manager.activeNotifications.single().notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("Phone data"))
+    }
+
     @Test fun `transient retry is quiet exhaustion updates one issue and success clears`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val manager = context.getSystemService(NotificationManager::class.java)

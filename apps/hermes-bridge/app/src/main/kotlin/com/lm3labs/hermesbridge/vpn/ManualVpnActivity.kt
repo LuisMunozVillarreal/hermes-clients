@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 open class ManualVpnActivity : ComponentActivity() {
+    protected open fun createScheduler() = com.lm3labs.hermesbridge.data.SyncScheduler(applicationContext)
     protected open fun createStore() = com.lm3labs.hermesbridge.data.EmbeddedConfigStore(applicationContext)
     protected open suspend fun stopOwnedTunnel() { EmbeddedTunnelController.get(this).stop() }
     protected open fun generatePrivateKey(): String = KeyPair().privateKey.toBase64()
@@ -107,25 +108,30 @@ open class ManualVpnActivity : ComponentActivity() {
         } else finish()
     }
 
-    private fun save(confirmed: Boolean = false) {
+    private fun save(confirmed: Boolean = false, checked: Boolean = false, acceptedToken: Long? = null, acceptedDraft: ManualVpnConfig? = null) {
         if (saving) return
-        if (!confirmed && com.lm3labs.hermesbridge.archive.BridgeOperation.shared.state.value != null) {
-            // Validate before asking to interrupt useful work.
-            val draft = ManualVpnConfig(VpnField.entries.associateWith { input(it).text.toString() })
-            if (draft.validate().config != null) {
-                MaterialAlertDialogBuilder(this).setTitle("Cancel active work and save?")
-                    .setMessage("Wait for Bridge to stop before replacing the saved VPN.")
-                    .setNegativeButton("Keep editing", null)
-                    .setPositiveButton("Cancel work and save") { _, _ -> save(true) }.show()
-                return
-            }
-        }
         keyJob?.cancel()
         ++keyOperation
-        // Allocate synchronously at acceptance, before validation or IO dispatch.
-        val token = store.beginMutation()
+        val token = acceptedToken ?: store.beginMutation()
+        val draft = acceptedDraft ?: ManualVpnConfig(VpnField.entries.associateWith { input(it).text.toString() })
+        if (!confirmed && !checked) {
+            setSaving(true)
+            lifecycleScope.launch {
+                val active = try { withContext(Dispatchers.IO) {
+                    draft.validate().config != null && createScheduler().hasActiveWork()
+                } } catch (_: Exception) {
+                    setSaving(false); feedback.setText(R.string.vpn_manual_failed); return@launch
+                }
+                setSaving(false)
+                if (active) MaterialAlertDialogBuilder(this@ManualVpnActivity).setTitle("Cancel active work and save?")
+                    .setMessage("Wait for Bridge to stop before replacing the saved VPN.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Cancel work and save") { _, _ -> save(true, true) }.show()
+                else save(false, true, token, draft)
+            }
+            return
+        }
         val operation = ++uiOperation
-        val draft = ManualVpnConfig(VpnField.entries.associateWith { input(it).text.toString() })
         setSaving(true)
         feedback.setText(R.string.vpn_working)
         VpnField.entries.forEach { findViewById<TextInputLayout>(it.layoutId).error = null }
@@ -143,8 +149,7 @@ open class ManualVpnActivity : ComponentActivity() {
             }
             val saved = withContext(Dispatchers.IO + NonCancellable) {
                 try {
-                    if (confirmed) com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait()
-                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("save_vpn") {
+                    createScheduler().mutateConfiguration("save_vpn", confirmed) {
                         bridgeVpnGate.runExclusive {
                             if (!store.isCurrentMutation(token)) return@runExclusive false
                             stopOwnedTunnel()

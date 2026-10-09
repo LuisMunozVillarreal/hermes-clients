@@ -39,6 +39,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                 }
             }
             else {
+                BridgeLiveStatus.shared.problem(e.reason)
                 BridgeNotifications(applicationContext).issue(e.reason, false)
                 Result.failure(workDataOf(KEY_SYNC_FAILURE to SyncFailure.RECEIPT_PERSISTENCE.name))
             }
@@ -58,17 +59,21 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                 if(granted(android.Manifest.permission.READ_SMS)) add("sms")
             }
             if(categories.isEmpty()) {
+                BridgeLiveStatus.shared.problem(ArchiveError.PROVIDER)
                 diagnostics.stage("FAILED", reason = ArchiveError.PROVIDER)
                 history.finish(attempt,"failed")
                 alerts.issue(ArchiveError.PROVIDER, false)
                 return failure(SyncFailure.MISSING_PERMISSION)
             }
             val config = store.loadForSync() ?: run {
-                diagnostics.stage("FAILED", reason = ArchiveError.AUTHENTICATION)
+                val reason = if (store.loadMeta() != null) ArchiveError.LOCAL_STORAGE else ArchiveError.AUTHENTICATION
+                BridgeLiveStatus.shared.problem(reason)
+                diagnostics.stage("FAILED", reason = reason)
                 history.finish(attempt,"failed")
-                alerts.issue(ArchiveError.AUTHENTICATION, false)
-                return failure(SyncFailure.MISSING_CONFIG)
+                alerts.issue(reason, false)
+                return failure(if (reason == ArchiveError.LOCAL_STORAGE) SyncFailure.RECEIPT_PERSISTENCE else SyncFailure.MISSING_CONFIG)
             }
+            var archiveIncomplete = false
             val result = ArchiveSession(applicationContext).use(config, { setProgress(workDataOf(KEY_SYNC_STAGE to it.name)) }, observeService = true, diagnostic = diagnostics::record) { client ->
                 val archive = client.identity()
                 ArchiveEngine(client, ArchiveProvider(applicationContext)::read,
@@ -76,6 +81,8 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                         BridgeLiveStatus.shared.stage(stage)
                         alerts.progress(id.toString(), stage, count)
                         history.event(attempt,stage,count)
+                        if (stage in setOf("CALLS_READ_FAILED", "SMS_READ_FAILED")) alerts.issue(ArchiveError.PROVIDER, false)
+                        if (stage in setOf("ARCHIVE_GAP", "UNCERTAIN")) archiveIncomplete = true
                         diagnostics.stage(stage,count)
                         setProgress(workDataOf(KEY_SYNC_STAGE to when(stage) {
                             "READING" -> SyncStage.READING_CALL_LOG.name
@@ -85,10 +92,17 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                     }, { records, at -> history.acknowledge(attempt,archive,records,at) }, history.journal(attempt), { skipped -> history.skipped(attempt, skipped) }
                 ).sync("$attempt:$runAttemptCount", categories)
             }
+            BridgeLiveStatus.shared.problem(null)
             diagnostics.stage("FINISHED", result.confirmed)
             history.finish(attempt,result.outcome,result.completeCategories)
-            if(result.outcome in setOf("successful", "up_to_date")) alerts.resolved()
+            // Transport and storage recovered even if a category remains incomplete.
+            alerts.resolved(setOf(ArchiveError.AUTHENTICATION, ArchiveError.WRONG_ENVIRONMENT, ArchiveError.UNSUPPORTED,
+                ArchiveError.NETWORK, ArchiveError.VPN_CONFIG, ArchiveError.VPN_PERMISSION, ArchiveError.VPN_CONFLICT,
+                ArchiveError.VPN_START, ArchiveError.VPN_STOP, ArchiveError.LOCAL_STORAGE, ArchiveError.BUSY))
+            if (history.categoryProblems().isEmpty()) alerts.resolved(setOf(ArchiveError.PROVIDER))
             else alerts.issue(ArchiveError.PROVIDER, false)
+            if (archiveIncomplete) alerts.issue(ArchiveError.RECONCILE_REQUIRED, false)
+            else alerts.resolved(setOf(ArchiveError.RECONCILE_REQUIRED))
             return if(result.outcome == "failed" || result.outcome == "partial") failure(SyncFailure.UPLOAD_REJECTED)
                 else Result.success()
         } catch(e: CancellationException) {
@@ -96,6 +110,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             withContext(NonCancellable) { history.event(attempt, if (cancellationOutcome(e) == "cancelled") "CANCELLING" else "INTERRUPTED"); history.finish(attempt,cancellationOutcome(e)) }
             throw e
         } catch(e: ArchiveFailure) {
+            BridgeLiveStatus.shared.problem(e.reason)
             val retry = e.retryable && shouldRetryWorker(runAttemptCount)
             diagnostics.stage(if(retry) "RETRY_WAITING" else "FAILED", reason = e.reason)
             alerts.issue(e.reason, retry)

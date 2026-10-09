@@ -26,6 +26,7 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
         .build()
 
     fun reconcile(prerequisitesSatisfied: Boolean): String = synchronized(scheduleLock) {
+        if (com.lm3labs.hermesbridge.archive.BridgeOperation.shared.isMutating) return@synchronized "deferred"
         workManager.cancelUniqueWork(LEGACY_DAILY_SYNC_WORK_NAME).result.get()
         if (prerequisitesSatisfied) {
             scheduleHourly()
@@ -37,6 +38,8 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
     }
 
     fun scheduleManual(parentAttempt: String? = null): UUID = synchronized(scheduleLock) {
+        if (com.lm3labs.hermesbridge.archive.BridgeOperation.shared.isMutating)
+            throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY)
         currentManualWorkId()?.let { cancelManual(it) }
         val request = OneTimeWorkRequestBuilder<CallLogSyncWorker>()
             .setInputData(androidx.work.workDataOf("trigger" to if (parentAttempt == null) "manual" else "retry_remaining", "parent_attempt" to parentAttempt))
@@ -81,6 +84,33 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
         history.cancelWork(id.toString())
         // Cancel this occurrence, not the user's future hourly schedule.
         if (hourly) scheduleHourly()
+    }
+
+    fun hasActiveWork(): Boolean = currentManualWorkId() != null || currentHourlyWork() != null ||
+        com.lm3labs.hermesbridge.archive.BridgeOperation.shared.state.value != null
+
+    suspend fun <T> mutateConfiguration(name: String, cancelActive: Boolean, block: suspend () -> T): T {
+        var resumeHourly = false
+        val stopped = mutableListOf<UUID>()
+        try {
+            return com.lm3labs.hermesbridge.archive.BridgeOperation.shared.mutate(name, cancelActive, {
+                synchronized(scheduleLock) {
+                    if (!cancelActive && (currentManualWorkId() != null || currentHourlyWork() != null))
+                        throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY)
+                    val hourly = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().filter { !it.state.isFinished }
+                    resumeHourly = hourly.isNotEmpty()
+                    stopped.addAll(hourly.map { it.id })
+                    currentManualWorkId()?.let { stopped.add(it) }
+                    stopped.forEach { workManager.cancelWorkById(it).result.get() }
+                }
+            }) {
+                stopped.forEach { history.cancelWork(it.toString()) }
+                block()
+            }
+        } finally {
+            // Resume only a future opportunity. No cancelled request can read the new authority.
+            if (resumeHourly) synchronized(scheduleLock) { scheduleHourly() }
+        }
     }
 
     companion object { private val scheduleLock = Any() }

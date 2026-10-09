@@ -60,7 +60,9 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
         cancelIntent?.cancel(); cancelIntent = null
         occurrence = java.util.UUID.randomUUID().toString()
     }
-    fun resolved() { ArchiveError.entries.forEach { manager.cancel(ISSUE_BASE + it.ordinal) } }
+    fun resolved(reasons: Set<ArchiveError> = ArchiveError.entries.toSet() - ArchiveError.PROVIDER) {
+        reasons.forEach { manager.cancel(ISSUE_BASE + it.ordinal) }
+    }
     companion object { const val PROGRESS_ID = 4400; private const val ISSUE_BASE = 4500 }
 }
 

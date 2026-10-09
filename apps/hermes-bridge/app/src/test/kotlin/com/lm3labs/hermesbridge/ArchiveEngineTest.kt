@@ -30,11 +30,13 @@ class ArchiveEngineTest {
                 }
             }
         }
+        val events = mutableListOf<String>()
         val engine = ArchiveEngine(remote, { category, consume ->
             if(category == "calls") throw ArchiveFailure(ArchiveError.PROVIDER)
             consume(ArchivePage(listOf(item),0))
-        }, { _, _ -> }, { records, _ -> confirmed += records.size })
+        }, { stage, _ -> events += stage }, { records, _ -> confirmed += records.size })
         assertEquals("partial", engine.sync("first", setOf("calls", "sms")).outcome)
+        assertTrue(events.toString(), events.contains("CALLS_READ_FAILED"))
         assertEquals(1, confirmed)
         assertEquals("up_to_date", engine.sync("second", setOf("sms")).outcome)
         assertEquals(1, uploads)

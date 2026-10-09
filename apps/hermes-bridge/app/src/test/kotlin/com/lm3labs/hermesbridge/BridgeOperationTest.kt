@@ -35,6 +35,26 @@ class BridgeOperationTest {
             }
         } finally { BridgeLiveStatus.shared.vpn("DISCONNECTED") }
     }
+    @Test fun `cleanup timeout is a failure result and cannot release the old owner`() = runTest {
+        val operation = BridgeOperation()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val worker = launch {
+            operation.run("sync") {
+                try { started.complete(Unit); awaitCancellation() }
+                finally { withContext(NonCancellable) { release.await() } }
+            }
+        }
+        started.await()
+        try {
+            var result: ArchiveError? = null
+            try { operation.mutate("validate_receiver", true, {}) { fail("Must not mutate") } }
+            catch (e: ArchiveFailure) { result = e.reason }
+            assertEquals(ArchiveError.VPN_STOP, result)
+            assertEquals("CANCELLING", operation.state.value)
+        } finally { release.complete(Unit); worker.join() }
+    }
+
     @Test fun `duplicate admission fails and cancellation awaits cleanup`() = runTest {
         val operation = BridgeOperation()
         val started = CompletableDeferred<Unit>()

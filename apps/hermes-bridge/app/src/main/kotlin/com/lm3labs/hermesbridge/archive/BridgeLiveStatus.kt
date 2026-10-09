@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class LiveSnapshot(val vpn: String = "DISCONNECTED", val service: String = "NOT_CHECKED",
-    val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED")
+    val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED", val blocker: ArchiveError? = null)
 
 /** Observations only. This model never opens a network connection or establishes a VPN. */
 class BridgeLiveStatus {
@@ -30,11 +30,18 @@ class BridgeLiveStatus {
         generation++; mutable.value = mutable.value.copy(service = "CHECKING", reason = null); return generation
     }
     @Synchronized fun checked(check: Long, reason: ArchiveError?, now: Long = System.currentTimeMillis()) {
-        if(check == generation) mutable.value = mutable.value.copy(service = if(reason == null) "REACHABLE" else "CANNOT_CONNECT", checkedAt = now, reason = reason)
+        if(check == generation) mutable.value = mutable.value.copy(service = if(reason == null) "REACHABLE" else "CANNOT_CONNECT", checkedAt = now, reason = reason, blocker = null)
     }
     @Synchronized fun vpn(value: String) {
         require(value in setOf("DISCONNECTED", "CONNECTING", "CONNECTED", "DISCONNECTING", "STOP_FAILED"))
         if(value != mutable.value.vpn) { invalidate(); mutable.value = mutable.value.copy(vpn = value) }
+    }
+    @Synchronized fun problem(reason: ArchiveError?) {
+        mutable.value = mutable.value.copy(blocker = reason, reason = reason ?: mutable.value.reason)
+    }
+    @Synchronized fun route(reason: ArchiveError?) {
+        if (reason != null) { generation++; mutable.value = mutable.value.copy(service = "CANNOT_CONNECT", checkedAt = System.currentTimeMillis(), reason = reason) }
+        mutable.value = mutable.value.copy(blocker = reason)
     }
     @Synchronized fun stage(value: String) {
         require(value in AttemptStore.safeStages)

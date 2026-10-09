@@ -23,6 +23,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [NumericAddressShadow::class])
 class ManualVpnActivityTest {
+    @org.junit.Before fun workManager() {
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(androidx.test.core.app.ApplicationProvider.getApplicationContext(), androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+    }
+    @org.junit.After fun closeWorkManager() { androidx.work.testing.WorkManagerTestInitHelper.closeWorkDatabase() }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 
@@ -49,6 +53,10 @@ class ManualVpnActivityTest {
             }
             override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope.removePrefix("cipher:")))
         }
+        override fun createScheduler() = com.lm3labs.hermesbridge.data.SyncScheduler(this, com.lm3labs.hermesbridge.archive.AttemptStore(this, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        }))
         override fun createStore() = com.lm3labs.hermesbridge.data.EmbeddedConfigStore(this, protector)
         override suspend fun stopOwnedTunnel() { stops++ }
         override fun onCreate(state: Bundle?) { setTheme(R.style.Theme_HermesBridge); super.onCreate(state) }
@@ -75,6 +83,28 @@ class ManualVpnActivityTest {
     private fun draft(activity: ManualVpnActivity) =
         descendants(activity.window.decorView).filterIsInstance<TextInputEditText>()
             .associate { it.id to it.text.toString() }
+
+    @Test fun `queued work needs confirmation before VPN edit and is cancelled before commit`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(app, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val scheduler = com.lm3labs.hermesbridge.data.SyncScheduler(app, history)
+        val queued = scheduler.scheduleManual()
+        val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            populate(activity)
+            activity.findViewById<MaterialButton>(R.id.vpn_save_button).performClick()
+            await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true || activity.writes > 0 }
+            assertEquals("Queued work is active even without a coroutine owner", 0, activity.writes)
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            await { activity.isFinishing }
+            assertEquals(androidx.work.WorkInfo.State.CANCELLED, scheduler.workInfo(queued)?.state)
+        } finally { controller.pause().stop().destroy() }
+    }
 
     @Test fun `save during active operation asks before stopping and awaits cleanup`() {
         val controller = Robolectric.buildActivity(TestActivity::class.java).setup()

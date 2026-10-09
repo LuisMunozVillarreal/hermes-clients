@@ -22,6 +22,51 @@ class HistoryDetailTest {
         while (!check() && System.nanoTime() < end) { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertTrue(check())
     }
+    @Test fun `history pages are bounded and filters search beyond the first page`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        val store = AttemptStore(context, object : TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        repeat(205) { i ->
+            store.start("attempt-$i", "manual", "https://item-$i.example.com")
+            store.finish("attempt-$i", if(i == 0) "partial" else "failed")
+        }
+        store.acknowledge("attempt-0", "archive", (0..204).map { ArchiveRecord.sms("phone:sms:$it", 1, "12345", "Alice", "body-$it", 3, false, -1) }, "2026-01-01T00:00:00Z")
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val host = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            activity.setContentView(host)
+            HistoryPanel(activity, host, store) {}
+            fun buttons() = descendants(host).filterIsInstance<Button>()
+            fun text() = descendants(host).filterIsInstance<TextView>().joinToString("\n") { it.text }
+            fun click(s: String) = buttons().single { it.text.toString() == s }.performClick()
+            waitFor { text().contains("item-204.example") }
+            assertEquals(100, buttons().count { it.text.contains("https://item-") })
+            click("More attempts")
+            waitFor { text().contains("item-104.example") }
+            assertFalse(text().contains("item-204.example"))
+            assertEquals(100, buttons().count { it.text.contains("https://item-") })
+            click("All outcomes")
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            dialog.listView.performItemClick(dialog.listView.getChildAt(3), 3, 3)
+            waitFor { text().contains("item-0.example") }
+            assertEquals(1, buttons().count { it.text.contains("https://item-") })
+            buttons().single { it.text.contains("https://item-") }.performClick()
+            waitFor { text().contains("body-99") }
+            assertFalse(text().contains("body-100"))
+            click("More retained records")
+            waitFor { text().contains("body-199") }
+            assertFalse(text().contains("body-99"))
+            click("More retained records")
+            waitFor { text().contains("body-204") }
+            assertFalse(text().contains("body-199"))
+            assertFalse(buttons().any { it.text.toString() == "More retained records" })
+        } finally { controller.pause().stop().destroy(); WorkManagerTestInitHelper.closeWorkDatabase() }
+    }
+
     @Test fun `filters retain no-delta successes and detail separates acknowledged and skipped records`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         WorkManagerTestInitHelper.initializeTestWorkManager(context, androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())

@@ -23,8 +23,12 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
     private var outcome: String? = null
     private var query = ""
     private var selected: String? = null
-    private var limit = 100
-    private var detailLimit = 100
+    private var offset = 0
+    private var detailOffset = 0
+    private val previousOffsets = mutableListOf<Int>()
+    private fun resetPage() { offset = 0; previousOffsets.clear() }
+    private data class Page(val attempts: List<JsonObject>, val next: Int?)
+    private data class Display(val page: Page, val attempt: JsonObject?, val details: List<JsonObject>, val moreDetails: Boolean)
     private var job: Job? = null
     private var previous = ""
     init {
@@ -32,7 +36,7 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
             val button = button(label) { }
             button.setOnClickListener {
                 MaterialAlertDialogBuilder(activity).setTitle(label).setItems(choices.toTypedArray()) { _, position ->
-                    button.text = choices[position]; select(choices[position]); previous = ""; refresh()
+                    button.text = choices[position]; select(choices[position]); resetPage(); previous = ""; refresh()
                 }.show()
             }
             host.addView(button)
@@ -42,7 +46,7 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
         host.addView(TextInputEditText(activity).apply {
             hint = "Search names or numbers"; isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            doAfterTextChanged { query = it.toString(); previous = ""; refresh() }
+            doAfterTextChanged { query = it.toString(); resetPage(); previous = ""; refresh() }
         })
         host.addView(button("Clear local history") {
             MaterialAlertDialogBuilder(activity).setTitle("Clear local history?")
@@ -50,6 +54,11 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                 .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
                     activity.lifecycleScope.launch {
                         try { withContext(Dispatchers.IO) { store.clear() }; selected = null; previous = ""; refresh() }
+                        catch (e: com.lm3labs.hermesbridge.archive.ArchiveFailure) {
+                            if (e.reason == com.lm3labs.hermesbridge.archive.ArchiveError.BUSY) {
+                                rows.removeAllViews(); rows.addView(text("Wait for active work to finish or cancel it before clearing history. Nothing was erased."))
+                            } else showError()
+                        }
                         catch (_: Exception) { showError() }
                     }
                 }.show()
@@ -73,36 +82,26 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
         job = activity.lifecycleScope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
-                    val attempts = store.list().filter { item ->
-                        (outcomeNow == null || item["outcome"]?.jsonPrimitive?.content == outcomeNow) &&
-                            (categoryNow == null || item[categoryNow]?.jsonPrimitive?.intOrNull?.let { it > 0 } == true ||
-                                listOf("complete_categories", "categories").any { key -> item[key]?.jsonArray?.contains(JsonPrimitive(categoryNow)) == true } ||
-                                hasCategory(item.getValue("id").jsonPrimitive.content, categoryNow)) &&
-                            (queryNow.isBlank() || matches(item["id"]!!.jsonPrimitive.content, queryNow))
-                    }
-                    val attempt = selectedNow?.let { id -> store.list().firstOrNull { it["id"]!!.jsonPrimitive.content == id } }
-                    val details = if(attempt == null) emptyList() else buildList {
-                        var offset = 0
-                        while(offset < detailLimit) {
-                            val page = store.detailPage(selectedNow!!, offset); addAll(page)
-                            if(page.size < 100) break
-                            offset += 100
-                        }
-                    }
-                    Triple(attempts, attempt, details)
+                    val attempt = selectedNow?.let { store.attempt(it) }
+                    val page = if (attempt != null) Page(emptyList(), null) else readPage(offset, categoryNow, outcomeNow, queryNow)
+                    val details = if(attempt == null) emptyList() else store.detailPage(selectedNow!!, detailOffset)
+                    val more = attempt != null && details.size == 100 && store.detailPage(selectedNow!!, detailOffset + 100).isNotEmpty()
+                    Display(page, attempt, details, more)
                 }
-                val signature = data.toString() + selectedNow + limit + detailLimit
+                val signature = data.toString() + selectedNow + offset + detailOffset
                 if(signature == previous) return@launch
                 previous = signature
                 rows.removeAllViews()
-                val (attempts, attempt, details) = data
+                val (page, attempt, details, moreDetails) = data
+                val attempts = page.attempts
                 if(attempt == null) {
                     rows.addView(text("Attempts and acknowledged changes, retained for 30 days."))
                     if(attempts.isEmpty()) rows.addView(text("No matching retained attempts."))
-                    attempts.take(limit).forEach { item -> rows.addView(button(summary(item)) {
-                        selected = item["id"]!!.jsonPrimitive.content; detailLimit = 100; previous = ""; refresh()
+                    attempts.forEach { item -> rows.addView(button(summary(item)) {
+                        selected = item["id"]!!.jsonPrimitive.content; detailOffset = 0; previous = ""; refresh()
                     }) }
-                    if(attempts.size > limit) rows.addView(button("More attempts") { limit += 100; previous = ""; refresh() })
+                    if(previousOffsets.isNotEmpty()) rows.addView(button("Previous attempts") { offset = previousOffsets.removeAt(previousOffsets.lastIndex); previous = ""; refresh() })
+                    page.next?.let { next -> rows.addView(button("More attempts") { previousOffsets.add(offset); offset = next; previous = ""; refresh() }) }
                 } else {
                     rows.addView(button("Back to history") { selected = null; previous = ""; refresh() })
                     rows.addView(text(summary(attempt)))
@@ -116,7 +115,8 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                             } else rows.addView(text("Acknowledged: ${detail["acknowledged_at"]!!.jsonPrimitive.content}\n" + detail["data"]!!.jsonObject.entries.joinToString("\n") { "${it.key}: ${it.value.jsonPrimitive.contentOrNull ?: "Unknown"}" }))
                         }
                     }
-                    if(details.size >= detailLimit) rows.addView(button("More retained records") { detailLimit += 100; previous = ""; refresh() })
+                    if(detailOffset > 0) rows.addView(button("Previous retained records") { detailOffset -= 100; previous = ""; refresh() })
+                    if(moreDetails) rows.addView(button("More retained records") { detailOffset += 100; previous = ""; refresh() })
                     rows.addView(text("Activity log"))
                     attempt["events"]!!.jsonArray.forEach { event -> rows.addView(text(event.jsonObject.let {
                         "${Instant.ofEpochMilli(it["time"]!!.jsonPrimitive.long)} ${it["stage"]!!.jsonPrimitive.content} ${it["count"]!!.jsonPrimitive.int}"
@@ -125,6 +125,29 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { showError() }
+        }
+    }
+    private suspend fun readPage(start: Int, category: String?, outcome: String?, query: String): Page {
+        val matches = mutableListOf<JsonObject>()
+        var scan = start
+        var next = start
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val batch = store.list(scan)
+            for (item in batch) {
+                currentCoroutineContext().ensureActive()
+                scan++
+                val id = item.getValue("id").jsonPrimitive.content
+                if (outcome != null && item["outcome"] != JsonPrimitive(outcome)) continue
+                if (category != null && item[category]?.jsonPrimitive?.intOrNull?.let { it > 0 } != true &&
+                    listOf("complete_categories", "categories").none { item[it]?.jsonArray?.contains(JsonPrimitive(category)) == true } &&
+                    !hasCategory(id, category)) continue
+                if (query.isNotBlank() && !matches(id, query)) continue
+                if (matches.size == 100) return Page(matches, next)
+                matches.add(item)
+                next = scan
+            }
+            if (batch.size < 100) return Page(matches, null)
         }
     }
     private suspend fun hasCategory(id: String, category: String): Boolean {

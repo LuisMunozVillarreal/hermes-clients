@@ -107,14 +107,24 @@ class ReceiverActivity : SettingsPage() {
         origin.setText(draft.origin); token.setText(draft.token)
         origin.doAfterTextChanged { draft.origin = it.toString() }
         token.doAfterTextChanged { draft.token = it.toString() }
-        save = button("Save") {
+        save = button("Save") saveClick@{
+            if (!com.lm3labs.hermesbridge.data.normalizeHttpsOrigin(draft.origin).isValid) {
+                model.saveConfig("", draft.origin, draft.token)
+                feedback.setText(R.string.status_invalid_origin)
+                return@saveClick
+            }
             val action = { model.saveConfig("", draft.origin, draft.token, cancelActive = true) }
             val destinationChange = model.uiState.value.baseOrigin.isNotBlank() && draft.origin.trim().trimEnd('/') != model.uiState.value.baseOrigin
-            if(destinationChange || BridgeOperation.shared.state.value != null) {
-                MaterialAlertDialogBuilder(this).setTitle("Save receiver changes?")
-                    .setMessage("Cancel active Bridge work and validate this destination. History keeps its original destination. No phone records are uploaded during Save.")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }.show()
-            } else model.saveConfig("", draft.origin, draft.token)
+            lifecycleScope.launch {
+                val active = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.lm3labs.hermesbridge.data.SyncScheduler(applicationContext).hasActiveWork()
+                } } catch (_: Exception) { feedback.setText(R.string.status_sync_state_unavailable); return@launch }
+                if(destinationChange || active) {
+                    MaterialAlertDialogBuilder(this@ReceiverActivity).setTitle("Save receiver changes?")
+                        .setMessage("Cancel active Bridge work and validate this destination. History keeps its original destination. No phone records are uploaded during Save.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }.show()
+                } else model.saveConfig("", draft.origin, draft.token)
+            }
         }
         save.id = R.id.btn_save
         discard = button("Cancel editing") { leaveEditor(false) }

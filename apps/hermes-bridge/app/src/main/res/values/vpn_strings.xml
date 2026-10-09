@@ -2,15 +2,9 @@
 <resources>
     <string name="vpn_setup_subtitle">An optional private connection for this app. Your current route is always checked first.</string>
     <string name="vpn_status_heading">Connection status</string>
-    <string name="vpn_setup_heading">Set up fallback</string>
-    <string name="vpn_setup_steps">Import a configuration or create one from scratch, allow notifications, then enable fallback with Android VPN consent.</string>
     <string name="vpn_manage_heading">Manage connection</string>
-    <string name="vpn_manage_help">These controls affect only the VPN owned by Bridge. Your receiver settings stay saved.</string>
-    <string name="vpn_help_heading">How private VPN works</string>
     <string name="vpn_notices">Open-source notices</string>
     <string name="vpn_settings">Private VPN setup</string>
-    <string name="vpn_explanation">Bridge first checks your authenticated private receiver using the current route, including another VPN. If that fails and a competing VPN is visible, Bridge skips fallback without changing it. Otherwise Bridge can start its own WireGuard connection with a visible notification. Only Bridge uses this VPN. Calls and SMS permissions remain independent.</string>
-    <string name="vpn_import_help">Ask your VPN administrator for a dedicated WireGuard .conf file and matching server peer. Import one Interface and one Peer with Address, PrivateKey, PublicKey, Endpoint and AllowedIPs. App inclusion/exclusion overrides are rejected. Bridge encrypts the imported configuration with Android Keystore and excludes it from backups. Importing replaces the current configuration and disables fallback without starting a tunnel. The original file is not deleted: remove it securely yourself. Never paste keys into diagnostics.</string>
     <string name="vpn_import">Import WireGuard configuration</string>
     <string name="vpn_enable">Grant VPN permission</string>
     <string name="vpn_disable">Disable and disconnect owned VPN</string>
@@ -32,4 +26,5 @@
     <string name="vpn_requires_android10">Owned fallback requires Android 11 or newer for verified VPN ownership. Current-route sync remains available.</string>
     <string name="vpn_back">Back</string>
     <string name="vpn_create">Create from scratch</string>
+    <string name="vpn_stop_failed">The owned connection did not finish stopping. Configuration is unchanged. Retry in VPN settings.</string>
 </resources>

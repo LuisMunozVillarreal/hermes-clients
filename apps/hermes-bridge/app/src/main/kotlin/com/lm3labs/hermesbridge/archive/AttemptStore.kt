@@ -34,6 +34,7 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         val db = helper.writableDatabase
         db.beginTransaction()
         try { val result = block(db); db.setTransactionSuccessful(); result }
+        catch (e: ArchiveFailure) { throw e }
         catch (e: Exception) { throw ArchiveFailure(ArchiveError.LOCAL_STORAGE) }
         finally {
             db.endTransaction()
@@ -110,7 +111,18 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         require(stage in safeStages)
         val old = read(db, id) ?: return@transaction
         val events = old["events"]!!.jsonArray.takeLast(199) + buildJsonObject { put("stage", stage); put("time", now()); put("count", count) }
-        update(db, id, JsonObject(old + ("events" to JsonArray(events))))
+        val category = when(stage) { "CALLS_READ_FAILED" -> "calls"; "SMS_READ_FAILED" -> "sms"; else -> null }
+        val changes = mutableMapOf<String, JsonElement>("events" to JsonArray(events))
+        if (category != null) {
+            changes["category_problems"] = JsonObject(old["category_problems"]?.jsonObject.orEmpty() + (category to JsonPrimitive("PROVIDER")))
+            val status = db.rawQuery("SELECT envelope FROM category_status WHERE category=?", arrayOf(category)).use {
+                if (it.moveToFirst()) decode(it.getString(0)) else buildJsonObject { }
+            }
+            db.insertWithOnConflict("category_status", null, ContentValues().apply {
+                put("category", category); put("envelope", encode(JsonObject(status + ("problem" to JsonPrimitive("PROVIDER")))))
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        update(db, id, JsonObject(old + changes))
     }
     fun acknowledge(id: String, archive: String, records: List<ArchiveRecord>, acknowledgedAt: String) = transaction { db ->
         val old = read(db, id) ?: throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
@@ -153,7 +165,14 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     }
     fun lastSuccess(): Map<String, Long> = transaction { db ->
         db.rawQuery("SELECT category, envelope FROM category_status", null).use { c -> buildMap {
-            while(c.moveToNext()) put(c.getString(0), decode(c.getString(1)).getValue("time").jsonPrimitive.long)
+            while(c.moveToNext()) decode(c.getString(1))["time"]?.jsonPrimitive?.long?.let { put(c.getString(0), it) }
+        } }
+    }
+    fun categoryProblems(): Map<String, ArchiveError> = transaction { db ->
+        db.rawQuery("SELECT category, envelope FROM category_status", null).use { c -> buildMap {
+            while(c.moveToNext()) decode(c.getString(1))["problem"]?.jsonPrimitive?.content?.let {
+                put(c.getString(0), ArchiveError.valueOf(it))
+            }
         } }
     }
     private fun prune(db: SQLiteDatabase) {
@@ -161,10 +180,12 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         db.execSQL("DELETE FROM details WHERE attempt IN (SELECT id FROM attempts WHERE created < ?)", arrayOf(cutoff))
         db.delete("attempts", "created < ?", arrayOf(cutoff.toString()))
     }
-    fun list(): List<JsonObject> = transaction { db ->
+    fun list(offset: Int = 0): List<JsonObject> = transaction { db ->
+        require(offset >= 0)
         prune(db)
-        db.rawQuery("SELECT envelope FROM attempts ORDER BY created DESC, rowid DESC", null).use { c -> buildList { while(c.moveToNext()) add(decode(c.getString(0))) } }
+        db.rawQuery("SELECT envelope FROM attempts ORDER BY created DESC, rowid DESC LIMIT 100 OFFSET ?", arrayOf(offset.toString())).use { c -> buildList { while(c.moveToNext()) add(decode(c.getString(0))) } }
     }
+    fun attempt(id: String): JsonObject? = transaction { db -> prune(db); read(db, id) }
     fun detailPage(id: String, offset: Int = 0): List<JsonObject> = transaction { db ->
         prune(db)
         db.rawQuery("SELECT envelope FROM details WHERE attempt=? ORDER BY id LIMIT 100 OFFSET ?", arrayOf(id, offset.toString())).use { c ->
@@ -218,9 +239,15 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             while(c.moveToNext()) { val item=decode(c.getString(0)); if(item["archive_id"]!!.jsonPrimitive.content == archive) add(item) }
         } }
     }
-    fun clear() = transaction { db -> db.delete("details",null,null); db.delete("attempts",null,null) }
+    fun clear() = transaction { db ->
+        db.rawQuery("SELECT envelope FROM attempts", null).use { c ->
+            while (c.moveToNext()) if (decode(c.getString(0))["outcome"]?.jsonPrimitive?.content in setOf("running", "queued", "retry_waiting"))
+                throw ArchiveFailure(ArchiveError.BUSY)
+        }
+        db.delete("details",null,null); db.delete("attempts",null,null)
+    }
     companion object {
         private val lock = Any()
-        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED") + SkipReason.entries.map { "SKIP_${it.name}" }
+        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "CALLS_READ_FAILED", "SMS_READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED") + SkipReason.entries.map { "SKIP_${it.name}" }
     }
 }

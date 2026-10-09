@@ -112,7 +112,8 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         refreshStatus()
     }
 
-    private fun refreshStatus() {
+    private fun refreshStatus() = refreshStatus(null)
+    private fun refreshStatus(feedbackOverride: Int?) {
         val operation = ++uiOperation
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
@@ -124,7 +125,7 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
             val config = withContext(Dispatchers.IO) { store.load() }
             if (operation == uiOperation) {
                 hasSaved = config != null
-                feedback.setText(message)
+                feedback.setText(feedbackOverride ?: message)
                 findViewById<MaterialButton>(R.id.vpn_create_button).text = if(hasSaved) "Edit" else getString(R.string.vpn_create)
                 findViewById<TextView>(R.id.vpn_saved_values).text = if(config == null) "No saved VPN" else
                     "Addresses: ${config.`interface`.addresses.joinToString()}\nPublic key: ${config.`interface`.keyPair.publicKey.toBase64()}\nPrivate key: ••••••••\nPeer: ${config.peers.single().publicKey.toBase64()}\nEndpoint: ${config.peers.single().endpoint.orElse(null)}\nAllowed IPs: ${config.peers.single().allowedIps.joinToString()}\nPreshared key: ${if(config.peers.single().preSharedKey.isPresent) "••••••••" else "Not set"}"
@@ -175,18 +176,20 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val message = withContext(Dispatchers.IO + NonCancellable) {
                 try {
-                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait()
-                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("save_vpn") {
+                    SyncScheduler(applicationContext).mutateConfiguration("save_vpn", true) {
                         bridgeVpnGate.runExclusive {
-                            EmbeddedTunnelController.get(this@EmbeddedVpnSettingsActivity).stop()
+                            try { EmbeddedTunnelController.get(this@EmbeddedVpnSettingsActivity).stop() }
+                            catch (_: Exception) { throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.VPN_STOP) }
                             action(token)
                         }
                     }
+                } catch (e: com.lm3labs.hermesbridge.archive.ArchiveFailure) {
+                    if (e.reason == com.lm3labs.hermesbridge.archive.ArchiveError.VPN_STOP) R.string.vpn_stop_failed else R.string.vpn_unavailable
                 } catch (_: Exception) { R.string.vpn_unavailable }
             }
             if (operation == uiOperation) {
                 feedback.setText(message)
-                refreshStatus()
+                refreshStatus(message)
                 if(message == R.string.vpn_imported) requestConsent()
             }
         }

@@ -80,9 +80,11 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                     }
                 }
                 if(categorySkipped == 0) complete.add(category)
+                else event("${category.uppercase()}_READ_FAILED", categorySkipped)
             } catch(e: ArchiveFailure) {
                 if(e.reason != ArchiveError.PROVIDER) throw e
                 event("READ_FAILED",0)
+                event("${category.uppercase()}_READ_FAILED",0)
             }
         }
         if (gaps.isNotEmpty()) {

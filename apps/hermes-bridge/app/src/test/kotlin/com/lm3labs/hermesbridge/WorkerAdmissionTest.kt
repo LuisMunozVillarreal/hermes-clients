@@ -55,6 +55,24 @@ class WorkerAdmissionTest {
         assertTrue(diagnostics.text.value, diagnostics.text.value.contains("Sync ended"))
         assertFalse(diagnostics.text.value.contains("Not configured"))
     }
+    @Test fun `unreadable saved receiver is a local storage blocker and preserves ciphertext`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        org.robolectric.Shadows.shadowOf(context as android.app.Application).grantPermissions(android.Manifest.permission.READ_CALL_LOG)
+        val prefs = context.getSharedPreferences("calllog_sync", 0)
+        prefs.edit().putString("base_origin", "https://example.com").putString("encrypted_token", "unavailable-envelope").commit()
+        val before = prefs.all
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val worker = TestListenableWorkerBuilder<CallLogSyncWorker>(context).setWorkerFactory(object : androidx.work.WorkerFactory() {
+            override fun createWorker(context: android.content.Context, name: String, params: androidx.work.WorkerParameters) = CallLogSyncWorker(context, params, history)
+        }).build()
+        assertTrue(worker.doWork() is ListenableWorker.Result.Failure)
+        assertEquals(com.lm3labs.hermesbridge.archive.ArchiveError.LOCAL_STORAGE, com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.value.blocker)
+        assertEquals(before, prefs.all)
+    }
+
     @Test fun `busy worker waits instead of reporting successful sync`() = runBlocking {
         val worker = TestListenableWorkerBuilder<CallLogSyncWorker>(ApplicationProvider.getApplicationContext()).build()
         BridgeOperation.shared.run("test-owner") {

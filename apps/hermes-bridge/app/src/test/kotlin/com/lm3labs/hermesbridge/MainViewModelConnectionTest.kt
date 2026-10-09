@@ -111,6 +111,7 @@ class MainViewModelConnectionTest {
         val expected = app.getString(R.string.status_sync_tunnel_missing)
         while (model.uiState.value.settingsFeedback != expected && System.nanoTime() < deadline) Thread.sleep(10)
         assertEquals(expected, model.uiState.value.settingsFeedback)
+        assertEquals(com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFIG, com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.value.reason)
         assertFalse(model.connectionDiagnostics.text.value.contains(ConnectionDiagnosticEvent.REQUEST_SENT.message))
         assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }

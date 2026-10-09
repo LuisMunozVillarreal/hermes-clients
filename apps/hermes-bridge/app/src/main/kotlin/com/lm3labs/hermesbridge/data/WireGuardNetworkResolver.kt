@@ -162,5 +162,16 @@ class WireGuardNetworkResolver(
             }.let { return@runExclusive it }
         }
         WireGuardNetworkResult.TimedOut
+    }.also { result ->
+        if (stillCurrent()) com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.route(result.failureReason())
     }
+}
+
+fun WireGuardNetworkResult.failureReason(): com.lm3labs.hermesbridge.archive.ArchiveError? = when (this) {
+    is WireGuardNetworkResult.Ready -> null
+    WireGuardNetworkResult.ActiveVpnNotVerified -> com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFLICT
+    WireGuardNetworkResult.PermissionMissing -> com.lm3labs.hermesbridge.archive.ArchiveError.VPN_PERMISSION
+    WireGuardNetworkResult.TunnelNameMissing, WireGuardNetworkResult.MissingPackage -> com.lm3labs.hermesbridge.archive.ArchiveError.VPN_CONFIG
+    WireGuardNetworkResult.ActivationFailed, WireGuardNetworkResult.PersistenceFailed -> com.lm3labs.hermesbridge.archive.ArchiveError.VPN_START
+    WireGuardNetworkResult.TimedOut -> com.lm3labs.hermesbridge.archive.ArchiveError.NETWORK
 }

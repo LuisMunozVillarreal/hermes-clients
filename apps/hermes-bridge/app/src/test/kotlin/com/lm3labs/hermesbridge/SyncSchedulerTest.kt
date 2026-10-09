@@ -1,5 +1,7 @@
 package com.lm3labs.hermesbridge
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -24,6 +26,56 @@ class SyncSchedulerTest {
     private lateinit var context: Context
     private lateinit var workManager: WorkManager
     private lateinit var scheduler: SyncScheduler
+
+    @Test fun `due work without confirmation refuses mutation and preserves the queued request`() = kotlinx.coroutines.runBlocking {
+        scheduler.reconcile(true)
+        val id = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
+        val database = workManager.javaClass.getMethod("getWorkDatabase").invoke(workManager)
+        val dao = database.javaClass.getMethod("workSpecDao").invoke(database)
+        dao.javaClass.getMethod("incrementWorkSpecRunAttemptCount", String::class.java).invoke(dao, id.toString())
+        var changed = false
+        try { scheduler.mutateConfiguration("validate_receiver", false) { changed = true } }
+        catch (e: com.lm3labs.hermesbridge.archive.ArchiveFailure) { assertEquals(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY, e.reason) }
+        assertEquals(false, changed)
+        assertEquals(WorkInfo.State.ENQUEUED, scheduler.workInfo(id)?.state)
+    }
+
+    @Test fun `mutation reserves admission throughout owner cleanup and candidate commit`() = kotlinx.coroutines.runBlocking {
+        val operation = com.lm3labs.hermesbridge.archive.BridgeOperation.shared
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cleaning = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val validating = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val commit = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val owner = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            operation.run("test-owner") {
+                try { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+                finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { cleaning.complete(Unit); release.await() } }
+            }
+        }
+        val mutation = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
+            started.await()
+            scheduler.mutateConfiguration("validate_receiver", true) { validating.complete(Unit); commit.await() }
+        }
+        try {
+            kotlinx.coroutines.withTimeout(5_000) { cleaning.await() }
+            repeat(20) {
+                var entered = false
+                try { operation.run("sync:racer-$it") { entered = true } }
+                catch (e: com.lm3labs.hermesbridge.archive.ArchiveFailure) { assertEquals(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY, e.reason) }
+                assertEquals(false, entered)
+            }
+            assertEquals("deferred", scheduler.reconcile(true))
+            try { scheduler.scheduleManual(); org.junit.Assert.fail("Must not enqueue during mutation") }
+            catch (e: com.lm3labs.hermesbridge.archive.ArchiveFailure) { assertEquals(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY, e.reason) }
+            release.complete(Unit)
+            kotlinx.coroutines.withTimeout(5_000) { validating.await() }
+            assertEquals("validate_receiver", operation.state.value)
+            assertEquals("deferred", scheduler.reconcile(true))
+            commit.complete(Unit); mutation.await()
+            operation.run("sync:after-commit") { }
+        } finally { release.complete(Unit); commit.complete(Unit); owner.cancel(); owner.join(); mutation.cancel(); mutation.join() }
+    }
 
     @Before
     fun setUp() {

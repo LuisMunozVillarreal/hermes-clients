@@ -15,6 +15,40 @@ class AttemptStoreTest {
         override fun encrypt(token: String) = java.util.Base64.getEncoder().encodeToString(token.toByteArray())
         override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope))
     }
+    @Test fun `clearing history refuses to erase a running attempt needed for acknowledgement`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector)
+        store.start("active", "manual", "https://example.com")
+        try { store.clear() } catch (_: ArchiveFailure) { }
+        assertEquals(1, store.list().size)
+        store.acknowledge("active", "archive", listOf(ArchiveRecord.sms("phone:sms:1", 1, null, null, "draft", 3, false, -1)), "2026-01-01T00:00:00Z")
+        assertEquals(1, store.details("active").size)
+    }
+
+    @Test fun `category failure is inspectable without replacing the last confirmed success`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector) { 1000L }
+        store.start("success", "manual", "https://example.com")
+        store.finish("success", "successful", setOf("calls"))
+        store.start("failure", "scheduled", "https://example.com")
+        store.event("failure", "CALLS_READ_FAILED")
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("PROVIDER"),
+            (store.list().first()["category_problems"] as? kotlinx.serialization.json.JsonObject)?.get("calls"))
+        assertEquals(1000L, store.lastSuccess()["calls"])
+        assertEquals(mapOf("calls" to ArchiveError.PROVIDER), store.categoryProblems())
+        store.finish("failure", "partial", setOf("sms"))
+        assertEquals(mapOf("calls" to ArchiveError.PROVIDER), store.categoryProblems())
+        store.finish("failure", "up_to_date", setOf("calls"))
+        assertTrue(store.categoryProblems().isEmpty())
+    }
+
+    @Test fun `history list is a bounded newest-first page`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector) { 1000L }
+        repeat(205) { store.start("attempt-$it", "manual", "https://example.com"); store.finish("attempt-$it", "failed") }
+        val page = store.list()
+        assertEquals(100, page.size)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("attempt-204"), page.first()["id"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("attempt-105"), page.last()["id"])
+    }
+
     @Test fun `history releases its SQLite handle after outer transactions including nested writes`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = AttemptStore(context, protector)
