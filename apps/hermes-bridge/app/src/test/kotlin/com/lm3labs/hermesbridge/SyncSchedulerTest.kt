@@ -33,7 +33,10 @@ class SyncSchedulerTest {
             .build()
         WorkManagerTestInitHelper.initializeTestWorkManager(context, configuration)
         workManager = WorkManager.getInstance(context)
-        scheduler = SyncScheduler(context)
+        scheduler = SyncScheduler(context, com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        }))
     }
 
     @After
@@ -41,6 +44,50 @@ class SyncSchedulerTest {
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
+    @Test fun `stale occurrence cannot cancel a new attempt using the same periodic UUID`() {
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val scheduler = SyncScheduler(context, history)
+        scheduler.reconcile(true)
+        val id = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
+        val old = history.beginWork(id.toString(), "scheduled", "https://example.com")
+        history.finish(old, "up_to_date")
+        val current = history.beginWork(id.toString(), "scheduled", "https://example.com")
+        scheduler.cancelManual(id, old)
+        assertEquals(WorkInfo.State.ENQUEUED, workManager.getWorkInfoById(id).get()!!.state)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("running"), history.list().first()["outcome"])
+        scheduler.cancelManual(id, current)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), history.list().first()["outcome"])
+    }
+
+    @Test fun `cancel before manual worker starts retains its trigger destination and retry parent`() {
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val scheduler = SyncScheduler(context, history)
+        val id = scheduler.scheduleManual("previous-attempt")
+        scheduler.cancelManual(id)
+        val attempt = history.list().single()
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), attempt["outcome"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("retry_remaining"), attempt["trigger"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("previous-attempt"), attempt["parent_attempt"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("Not configured"), attempt["destination"])
+    }
+
+    @Test fun `replacing queued manual work closes the previous durable attempt`() {
+        val history = com.lm3labs.hermesbridge.archive.AttemptStore(context, object : com.lm3labs.hermesbridge.data.TokenProtector {
+            override fun encrypt(token: String) = token
+            override fun decrypt(envelope: String) = envelope
+        })
+        val scheduler = SyncScheduler(context, history)
+        scheduler.scheduleManual()
+        scheduler.scheduleManual()
+        assertEquals(2, history.list().size)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), history.list().last()["outcome"])
+    }
     @Test fun `cancel periodic retry stops exact work and defers the next hourly attempt`() {
         scheduler.reconcile(true)
         val old = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()

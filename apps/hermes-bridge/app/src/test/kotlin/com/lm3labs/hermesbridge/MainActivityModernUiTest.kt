@@ -33,6 +33,7 @@ import org.robolectric.shadows.ShadowDialog
 class MainActivityModernUiTest {
     @Before
     fun setUp() {
+        com.lm3labs.hermesbridge.data.ConnectionDiagnostics.shared.clear()
         WorkManagerTestInitHelper.initializeTestWorkManager(
             ApplicationProvider.getApplicationContext(),
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
@@ -81,8 +82,7 @@ class MainActivityModernUiTest {
         val model = androidx.lifecycle.ViewModelProvider(activity)[com.lm3labs.hermesbridge.ui.MainViewModel::class.java]
         activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
         val session = model.connectionDiagnostics.start()
-        activity.findViewById<android.widget.EditText>(R.id.edit_bearer_token).setText("never-copy-this-token")
-        activity.findViewById<android.widget.EditText>(R.id.edit_tunnel_name).setText("never-copy-this-tunnel")
+        com.lm3labs.hermesbridge.ui.ReceiverDraft().apply { token = "never-copy-this-token"; origin = "https://never-copy.example" }
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val copyId = activity.resources.getIdentifier("btn_copy_diagnostics", "id", activity.packageName)
         val clearId = activity.resources.getIdentifier("btn_clear_diagnostics", "id", activity.packageName)
@@ -106,7 +106,7 @@ class MainActivityModernUiTest {
     fun `connection test displays timestamped diagnostics without phone permissions`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         activity.findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_settings
-        activity.findViewById<Button>(R.id.btn_test).performClick()
+        androidx.lifecycle.ViewModelProvider(activity)[com.lm3labs.hermesbridge.ui.MainViewModel::class.java].testConnection()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val text = activity.findViewById<TextView>(R.id.tv_connection_diagnostics).text.toString()
         assertTrue(text, text.contains("Connection test started"))
@@ -148,14 +148,6 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `SMS-only permission enables the local preview`() {
-        assertTrue(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = true, loading = false))
-        assertTrue(isPreviewAvailable(hasCallLogPermission = true, hasSmsPermission = false, loading = false))
-        assertFalse(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = false, loading = false))
-        assertFalse(isPreviewAvailable(hasCallLogPermission = false, hasSmsPermission = true, loading = true))
-    }
-
-    @Test
     fun `permission status treats SMS-only access as a valid data source`() {
         assertEquals(
             R.string.status_sms_only,
@@ -182,31 +174,6 @@ class MainActivityModernUiTest {
                 hasSmsPermission = true,
                 hasControlPermission = false,
                 shouldShowCallRationale = false,
-            ),
-        )
-    }
-
-    @Test
-    fun `summary settings shortcut accepts either phone-data permission`() {
-        assertFalse(
-            shouldOpenAppSettings(
-                hasControlPermission = true,
-                hasCallLogPermission = false,
-                hasSmsPermission = true,
-            ),
-        )
-        assertTrue(
-            shouldOpenAppSettings(
-                hasControlPermission = false,
-                hasCallLogPermission = false,
-                hasSmsPermission = true,
-            ),
-        )
-        assertTrue(
-            shouldOpenAppSettings(
-                hasControlPermission = true,
-                hasCallLogPermission = false,
-                hasSmsPermission = false,
             ),
         )
     }
@@ -242,21 +209,6 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `an empty restored activity state does not suppress persisted configuration hydration`() {
-        assertNull(restoredConfigDraft(Bundle()))
-
-        val savedState = Bundle().apply {
-            putString(STATE_DRAFT_TUNNEL_NAME, "Home tunnel")
-            putString(STATE_DRAFT_BASE_ORIGIN, "https://gateway")
-        }
-
-        assertEquals(
-            ConfigDraft("Home tunnel", "https://gateway"),
-            restoredConfigDraft(savedState),
-        )
-    }
-
-    @Test
     fun `about remains discoverable and cancel is hidden only in settings`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val about = activity.findViewById<Button>(R.id.btn_about)
@@ -282,12 +234,12 @@ class MainActivityModernUiTest {
 
     @Test
     fun `sms permission is a separate control from call log permission`() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(com.lm3labs.hermesbridge.ui.PermissionsActivity::class.java).setup().get()
         val callLog = activity.findViewById<Button>(R.id.btn_permission)
         val sms = activity.findViewById<Button>(R.id.btn_sms_permission)
 
-        assertEquals("Allow call log access", callLog.text.toString())
-        assertEquals("Allow SMS access", sms.text.toString())
+        assertEquals("Calls: allow", callLog.text.toString())
+        assertEquals("SMS: allow", sms.text.toString())
     }
 
     @Test
@@ -322,10 +274,11 @@ class MainActivityModernUiTest {
 
     @Test
     fun `save configuration reports feedback inside settings`() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java).setup().get()
         val feedback = activity.findViewById<TextView>(R.id.tv_settings_feedback)
         assertNotNull(feedback)
 
+        activity.findViewById<Button>(R.id.receiver_edit).performClick()
         activity.findViewById<Button>(R.id.btn_save).performClick()
 
         assertEquals(
@@ -336,7 +289,7 @@ class MainActivityModernUiTest {
 
     @Test
     fun `test connection reports feedback inside settings`() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java).setup().get()
         val feedback = activity.findViewById<TextView>(R.id.tv_settings_feedback)
         assertNotNull(feedback)
 

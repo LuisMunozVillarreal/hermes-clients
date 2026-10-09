@@ -7,6 +7,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionDiagnosticsTest {
+    @Test fun `sync export allows only stages counts and reason enums and rejects late callbacks`() {
+        val history = ConnectionDiagnostics()
+        val session = history.start(sync = true)
+        val secret = "https://private.example phone-number SMS-body private-key"
+        session.stage(secret, 12)
+        session.stage("ACKNOWLEDGED", 12)
+        session.stage("FAILED", reason = com.lm3labs.hermesbridge.archive.ArchiveError.INVALID_ACK)
+        assertFalse(history.text.value.contains(secret))
+        assertTrue(history.text.value.contains("ACKNOWLEDGED | count=12"))
+        assertTrue(history.text.value.contains("reason=INVALID_ACK"))
+        session.finish()
+        val before = history.text.value
+        session.stage("ACKNOWLEDGED", 99)
+        assertEquals(before, history.text.value)
+        val active = history.start(sync = true)
+        history.clear()
+        active.stage("FAILED")
+        assertEquals("", history.text.value)
+    }
+    @Test fun `an unadmitted Test or candidate Save cannot close the active sync export`() {
+        val history = ConnectionDiagnostics()
+        val sync = history.start(sync = true)
+        history.cancelActive()
+        val refusedTest = history.start()
+        refusedTest.finish()
+        sync.stage("ACKNOWLEDGED", 5)
+        assertTrue(history.text.value, history.text.value.endsWith("ACKNOWLEDGED | count=5"))
+        assertFalse(history.text.value.contains("Connection test started"))
+        sync.finish()
+        history.start().finish()
+        assertTrue(history.text.value.contains("Connection test started"))
+    }
     @Test fun `Clear invalidates old callbacks but accepts a fresh test`() {
         val history = ConnectionDiagnostics()
         val old = history.start()

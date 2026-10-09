@@ -19,7 +19,7 @@ const val HOURLY_SYNC_WORK_NAME = "call-log-companion-hourly-sync"
 const val MANUAL_SYNC_WORK_NAME = "call-log-companion-manual-sync"
 private const val LEGACY_DAILY_SYNC_WORK_NAME = "call-log-companion-daily-sync"
 
-class SyncScheduler(context: Context, private val history: com.lm3labs.hermesbridge.archive.AttemptStore = com.lm3labs.hermesbridge.archive.AttemptStore(context)) {
+class SyncScheduler(private val context: Context, private val history: com.lm3labs.hermesbridge.archive.AttemptStore = com.lm3labs.hermesbridge.archive.AttemptStore(context)) {
     private val workManager = WorkManager.getInstance(context)
     private val constraints = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -36,17 +36,21 @@ class SyncScheduler(context: Context, private val history: com.lm3labs.hermesbri
         }
     }
 
-    fun scheduleManual(parentAttempt: String? = null): UUID {
+    fun scheduleManual(parentAttempt: String? = null): UUID = synchronized(scheduleLock) {
+        currentManualWorkId()?.let { cancelManual(it) }
         val request = OneTimeWorkRequestBuilder<CallLogSyncWorker>()
             .setInputData(androidx.work.workDataOf("trigger" to if (parentAttempt == null) "manual" else "retry_remaining", "parent_attempt" to parentAttempt))
             .setConstraints(constraints)
             .build()
-        workManager.enqueueUniqueWork(
-            MANUAL_SYNC_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            request,
-        ).result.get()
-        return request.id
+        val attempt = history.queueWork(request.id.toString(), if (parentAttempt == null) "manual" else "retry_remaining",
+            SyncConfigStore(context).loadMeta()?.baseOrigin ?: "Not configured", parentAttempt)
+        try {
+            workManager.enqueueUniqueWork(MANUAL_SYNC_WORK_NAME, ExistingWorkPolicy.REPLACE, request).result.get()
+        } catch (e: Exception) {
+            history.event(attempt, "FAILED"); history.finish(attempt, "failed")
+            throw e
+        }
+        request.id
     }
 
     fun currentManualWorkId(): UUID? = workManager
@@ -65,10 +69,12 @@ class SyncScheduler(context: Context, private val history: com.lm3labs.hermesbri
     fun observeWork(id: UUID): Flow<WorkInfo?> = workManager.getWorkInfoByIdLiveData(id).asFlow()
 
     // IO-only: stop queued admission first, then await this exact owner's cleanup.
-    fun cancelManual(id: UUID) = synchronized(scheduleLock) {
+    fun cancelManual(id: UUID, expectedAttempt: String? = null) = synchronized(scheduleLock) {
         val hourly = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
             .any { it.id == id && !it.state.isFinished }
-        workManager.cancelWorkById(id).result.get()
+        if (expectedAttempt != null) {
+            if (!history.stopIfCurrent(id.toString(), expectedAttempt) { workManager.cancelWorkById(id).result.get() }) return@synchronized
+        } else workManager.cancelWorkById(id).result.get()
         kotlinx.coroutines.runBlocking {
             com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait("sync:$id")
         }

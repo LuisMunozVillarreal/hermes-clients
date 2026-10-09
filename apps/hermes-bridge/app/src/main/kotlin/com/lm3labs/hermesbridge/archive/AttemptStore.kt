@@ -35,7 +35,12 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         db.beginTransaction()
         try { val result = block(db); db.setTransactionSuccessful(); result }
         catch (e: Exception) { throw ArchiveFailure(ArchiveError.LOCAL_STORAGE) }
-        finally { db.endTransaction() }
+        finally {
+            db.endTransaction()
+            // Nested store operations share the outer transaction. Close only after it ends;
+            // idle activities, schedulers and short-lived workers must not retain native handles.
+            if (!db.inTransaction()) helper.close()
+        }
     }
     private fun read(db: SQLiteDatabase, id: String): JsonObject? = db.rawQuery("SELECT envelope FROM attempts WHERE id=?", arrayOf(id)).use {
         if(it.moveToFirst()) decode(it.getString(0)) else null
@@ -48,22 +53,39 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             if (it.moveToFirst()) it.getString(0) else null
         }
         val previous = previousId?.let { read(db, it) }
-        if (previous != null && previous["outcome"]?.jsonPrimitive?.content == "retry_waiting") {
-            update(db, previousId, JsonObject(previous - "finished" + ("outcome" to JsonPrimitive("running"))))
+        if (previous != null && (previous["outcome"] == JsonPrimitive("queued") ||
+                (previous["outcome"] == JsonPrimitive("retry_waiting") && previous["destination"] == JsonPrimitive(destination)))) {
+            update(db, previousId, JsonObject(previous - "finished" + mapOf("outcome" to JsonPrimitive("running"), "destination" to JsonPrimitive(destination))))
             return@transaction previousId
         }
-        if (previous != null && previous["outcome"]?.jsonPrimitive?.content == "running") finish(previousId, "interrupted")
+        if (previous != null && previous["outcome"]?.jsonPrimitive?.content in setOf("running", "retry_waiting")) finish(previousId, "interrupted")
         val id = java.util.UUID.randomUUID().toString()
         start(id, trigger, destination, parentAttempt)
         db.insertWithOnConflict("work_runs", null, ContentValues().apply { put("work",workId); put("attempt",id) }, SQLiteDatabase.CONFLICT_REPLACE)
         id
+    }
+    fun queueWork(workId: String, trigger: String, destination: String, parentAttempt: String? = null): String = transaction {
+        beginWork(workId, trigger, destination, parentAttempt).also { id ->
+            event(id, "QUEUED")
+            finish(id, "queued")
+        }
+    }
+    /** Keep compare-and-stop atomic with beginWork, including recurring WorkManager UUIDs. */
+    fun stopIfCurrent(workId: String, expectedAttempt: String, stopAdmission: () -> Unit): Boolean = transaction { db ->
+        val id = db.rawQuery("SELECT attempt FROM work_runs WHERE work=?", arrayOf(workId)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        if (id != expectedAttempt || read(db, id)?.get("outcome")?.jsonPrimitive?.content !in
+            setOf("running", "retry_waiting", "queued")) return@transaction false
+        stopAdmission()
+        true
     }
     fun cancelWork(workId: String) = transaction { db ->
         val id = db.rawQuery("SELECT attempt FROM work_runs WHERE work=?", arrayOf(workId)).use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: return@transaction
         val previous = read(db, id) ?: return@transaction
-        if (previous["outcome"]?.jsonPrimitive?.content in setOf("running", "retry_waiting", "interrupted")) {
+        if (previous["outcome"]?.jsonPrimitive?.content in setOf("running", "retry_waiting", "interrupted", "queued")) {
             event(id, "CANCELLING")
             finish(id, "cancelled")
         }
@@ -106,6 +128,16 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             for(category in listOf("calls", "sms")) put(category, old[category]!!.jsonPrimitive.int + records.count { it.data["category"]!!.jsonPrimitive.content == category })
         })
     }
+    fun skipped(id: String, record: SkippedRecord) = transaction { db ->
+        require(record.category in setOf("calls", "sms"))
+        if (read(db, id) == null) throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
+        db.insertOrThrow("details", null, ContentValues().apply {
+            put("attempt", id); put("envelope", encode(buildJsonObject {
+                put("source_id", record.sourceId); put("skipped_reason", record.reason.name); put("observed_at", now())
+                put("data", buildJsonObject { put("category", record.category) })
+            }))
+        })
+    }
     fun finish(id: String, outcome: String, completeCategories: Set<String> = emptySet()) = transaction { db ->
         val old = read(db,id) ?: return@transaction
         require(completeCategories.all { it in setOf("calls", "sms") })
@@ -142,7 +174,7 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     fun details(id: String): List<ArchiveRecord> = transaction { db ->
         prune(db)
         db.rawQuery("SELECT envelope FROM details WHERE attempt=? ORDER BY id", arrayOf(id)).use { c -> buildList {
-            while(c.moveToNext()) { val d=decode(c.getString(0)); add(ArchiveRecord(d["source_id"]!!.jsonPrimitive.content,d["data"]!!.jsonObject)) }
+            while(c.moveToNext()) { val d=decode(c.getString(0)); if (d["acknowledged_at"] != null) add(ArchiveRecord(d["source_id"]!!.jsonPrimitive.content,d["data"]!!.jsonObject)) }
         } }
     }
     private fun key(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -189,6 +221,6 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     fun clear() = transaction { db -> db.delete("details",null,null); db.delete("attempts",null,null) }
     companion object {
         private val lock = Any()
-        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED")
+        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED") + SkipReason.entries.map { "SKIP_${it.name}" }
     }
 }

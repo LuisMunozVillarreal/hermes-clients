@@ -21,13 +21,14 @@ class EmbeddedSettingsEntryTest {
         try { WorkManager.initialize(ApplicationProvider.getApplicationContext(), Configuration.Builder().build()) } catch (_: IllegalStateException) { }
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
-        val button = activity.findViewById<Button>(R.id.btn_wireguard_permission)
+        val host = activity.findViewById<android.widget.ScrollView>(R.id.page_settings).getChildAt(0) as android.view.ViewGroup
+        val button = (0 until host.childCount).map { host.getChildAt(it) }.filterIsInstance<Button>().single { it.text == "VPN" }
         assertTrue(button.isEnabled)
         button.performClick()
         val intent: Intent? = shadowOf(activity).nextStartedActivity
         assertNotNull("Owned VPN import and consent screen must open", intent)
         assertEquals("com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity", intent?.component?.className)
-        assertEquals(View.GONE, (activity.findViewById<View>(R.id.edit_tunnel_name).parent.parent as View).visibility)
+        assertTrue((0 until host.childCount).none { host.getChildAt(it) is android.widget.EditText })
         controller.pause().stop().destroy()
     }
 }

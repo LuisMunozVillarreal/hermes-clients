@@ -77,10 +77,20 @@ class ReceiverActivity : SettingsPage() {
         page("Receiver") { leave() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = leave() })
         saved = label("Loading saved receiver…")
+        val service = label("Service: not checked").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.collect { live ->
+                    service.text = "Service: ${live.service.lowercase().replace('_', ' ')}" +
+                        (live.checkedAt?.let { " at ${java.time.Instant.ofEpochMilli(it)}" } ?: "") +
+                        (live.reason?.let { " · ${it.name}" } ?: "")
+                }
+            }
+        }
         edit = button("Edit") {
             draft.editing = true; draft.origin = model.uiState.value.baseOrigin; draft.token = ""
             origin.setText(draft.origin); token.setText(""); render()
-        }
+        }.apply { id = R.id.receiver_edit }
         fun field(name: String, secret: Boolean): Pair<TextInputLayout, TextInputEditText> {
             val layout = TextInputLayout(this).apply { hint = name }
             val input = TextInputEditText(this).apply {
@@ -92,8 +102,8 @@ class ReceiverActivity : SettingsPage() {
             content.addView(layout)
             return layout to input
         }
-        field("HTTPS origin", false).let { originLayout = it.first; origin = it.second }
-        field("Token, blank keeps saved token", true).let { tokenLayout = it.first; token = it.second }
+        field("HTTPS origin", false).let { originLayout = it.first; origin = it.second; origin.id = R.id.edit_base_origin }
+        field("Token, blank keeps saved token", true).let { tokenLayout = it.first; token = it.second; token.id = R.id.edit_bearer_token }
         origin.setText(draft.origin); token.setText(draft.token)
         origin.doAfterTextChanged { draft.origin = it.toString() }
         token.doAfterTextChanged { draft.token = it.toString() }
@@ -106,11 +116,12 @@ class ReceiverActivity : SettingsPage() {
                     .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }.show()
             } else model.saveConfig("", draft.origin, draft.token)
         }
+        save.id = R.id.btn_save
         discard = button("Cancel editing") { leaveEditor(false) }
-        button("Test saved receiver") { model.testConnection() }
+        button("Test saved receiver") { model.testConnection() }.id = R.id.btn_test
         cancel = button("Cancel operation") { model.cancelSync() }
         button("VPN settings") { startActivity(Intent(this, EmbeddedVpnSettingsActivity::class.java)) }
-        feedback = label("").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        feedback = label("").apply { id = R.id.tv_settings_feedback; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         render()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -148,7 +159,7 @@ class PermissionsActivity : SettingsPage() {
         super.onCreate(state); page("Permissions")
         label("Calls and SMS work independently. Contacts are optional and only enrich matching records. Call and SMS access may require installer allowlisting on this device.")
         for((name, permission) in listOf("Calls" to Manifest.permission.READ_CALL_LOG, "SMS" to Manifest.permission.READ_SMS, "Contacts, optional" to Manifest.permission.READ_CONTACTS)) {
-            button(name + if(checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) ": granted" else ": allow") { request.launch(permission) }
+            button(name + if(checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) ": granted" else ": allow") { request.launch(permission) }.apply { if(permission == Manifest.permission.READ_CALL_LOG) id = R.id.btn_permission; if(permission == Manifest.permission.READ_SMS) id = R.id.btn_sms_permission }
         }
         label("Notifications show background problems and Cancel. If denied, Android may show foreground work only in Task Manager. Bridge does not repeatedly prompt.")
         if(android.os.Build.VERSION.SDK_INT >= 33) button("Allow notifications") { request.launch(Manifest.permission.POST_NOTIFICATIONS) }

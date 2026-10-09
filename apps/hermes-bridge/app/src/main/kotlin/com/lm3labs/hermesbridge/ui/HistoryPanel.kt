@@ -17,8 +17,7 @@ import kotlinx.serialization.json.*
 import java.time.Instant
 
 /** Private acknowledged detail never enters copyable diagnostics. */
-class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, private val retry: (String) -> Unit) {
-    private val store = AttemptStore(activity.applicationContext)
+class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, private val store: AttemptStore = AttemptStore(activity.applicationContext), private val retry: (String) -> Unit) {
     private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private var category: String? = null
     private var outcome: String? = null
@@ -76,7 +75,9 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                 val data = withContext(Dispatchers.IO) {
                     val attempts = store.list().filter { item ->
                         (outcomeNow == null || item["outcome"]?.jsonPrimitive?.content == outcomeNow) &&
-                            (categoryNow == null || item[categoryNow]?.jsonPrimitive?.intOrNull?.let { it > 0 } == true) &&
+                            (categoryNow == null || item[categoryNow]?.jsonPrimitive?.intOrNull?.let { it > 0 } == true ||
+                                listOf("complete_categories", "categories").any { key -> item[key]?.jsonArray?.contains(JsonPrimitive(categoryNow)) == true } ||
+                                hasCategory(item.getValue("id").jsonPrimitive.content, categoryNow)) &&
                             (queryNow.isBlank() || matches(item["id"]!!.jsonPrimitive.content, queryNow))
                     }
                     val attempt = selectedNow?.let { id -> store.list().firstOrNull { it["id"]!!.jsonPrimitive.content == id } }
@@ -109,10 +110,13 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                     for(kind in listOf("calls", "sms")) {
                         rows.addView(text(if(kind == "calls") "Calls" else "SMS"))
                         details.filter { it["data"]!!.jsonObject["category"]!!.jsonPrimitive.content == kind }.forEach { detail ->
-                            rows.addView(text("Acknowledged: ${detail["acknowledged_at"]!!.jsonPrimitive.content}\n" + detail["data"]!!.jsonObject.entries.joinToString("\n") { "${it.key}: ${it.value.jsonPrimitive.contentOrNull ?: "Unknown"}" }))
+                            if (detail["skipped_reason"] != null) {
+                                rows.addView(text("Skipped: ${detail.getValue("source_id").jsonPrimitive.content}\n" +
+                                    "${detail.getValue("skipped_reason").jsonPrimitive.content} at ${Instant.ofEpochMilli(detail.getValue("observed_at").jsonPrimitive.long)}"))
+                            } else rows.addView(text("Acknowledged: ${detail["acknowledged_at"]!!.jsonPrimitive.content}\n" + detail["data"]!!.jsonObject.entries.joinToString("\n") { "${it.key}: ${it.value.jsonPrimitive.contentOrNull ?: "Unknown"}" }))
                         }
                     }
-                    if(details.size >= detailLimit) rows.addView(button("More acknowledged records") { detailLimit += 100; previous = ""; refresh() })
+                    if(details.size >= detailLimit) rows.addView(button("More retained records") { detailLimit += 100; previous = ""; refresh() })
                     rows.addView(text("Activity log"))
                     attempt["events"]!!.jsonArray.forEach { event -> rows.addView(text(event.jsonObject.let {
                         "${Instant.ofEpochMilli(it["time"]!!.jsonPrimitive.long)} ${it["stage"]!!.jsonPrimitive.content} ${it["count"]!!.jsonPrimitive.int}"
@@ -121,6 +125,16 @@ class HistoryPanel(private val activity: ComponentActivity, host: LinearLayout, 
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { showError() }
+        }
+    }
+    private suspend fun hasCategory(id: String, category: String): Boolean {
+        var offset = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val page = store.detailPage(id, offset)
+            if (page.any { it.getValue("data").jsonObject["category"] == JsonPrimitive(category) }) return true
+            if (page.size < 100) return false
+            offset += 100
         }
     }
     private suspend fun matches(id: String, query: String): Boolean {

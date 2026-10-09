@@ -69,7 +69,7 @@
     <string name="status_testing_connection">Testing private connection…</string>
     <string name="status_test_forbidden">The bearer token is invalid or unauthorized.</string>
     <string name="status_test_wireguard_missing">Embedded VPN configuration is unavailable. Open Private VPN setup.</string>
-    <string name="status_test_wireguard_permission">Embedded fallback needs configuration, notification permission and explicit Android VPN consent. Open Private VPN setup in Settings.</string>
+    <string name="status_test_wireguard_permission">The private route needs saved VPN configuration and Android VPN consent. Open Settings → VPN.</string>
     <string name="status_test_wireguard_unknown">Owned VPN startup was blocked or failed. No other VPN was changed. Check Private VPN setup and Android consent.</string>
     <string name="status_test_vpn_missing">No authenticated private route became available; no data was sent.</string>
     <string name="status_test_vpn_unverified">Receiver unreachable through the current route. Another VPN or uncertain ownership blocks fallback. It was left unchanged; check your VPN or receiver and retry.</string>
@@ -85,7 +85,7 @@
     <string name="status_sync_checking_receiver">Checking the receiver through the selected private network…</string>
     <string name="status_sync_uploading">Uploading changed records…</string>
     <string name="status_sync_wireguard_permission">Open Private VPN setup in Settings to enable notifications and explicitly grant Android VPN consent.</string>
-    <string name="status_sync_tunnel_missing">Current route unavailable. Import and enable a dedicated WireGuard configuration in Settings → Private VPN setup.</string>
+    <string name="status_sync_tunnel_missing">Current route unavailable. Create or import a dedicated VPN configuration in Settings → VPN.</string>
     <string name="status_sync_wireguard_timeout">The owned private connection did not become authenticated. Check its configuration and receiver, then retry.</string>
     <string name="status_sync_succeeded">Sync completed successfully.</string>
     <string name="status_sync_failed">Sync failed. Check permissions, configuration, WireGuard, and network access.</string>
@@ -99,7 +99,7 @@
     <string name="settings_feedback_initial">Save or test the private connection to see the result here.</string>
     <string name="diagnostics_empty">No connection diagnostics yet.</string>
     <string name="diagnostics_title">Connection diagnostics</string>
-    <string name="diagnostics_privacy">Test connection records up to 100 local events with UTC timestamps and elapsed times. History survives rotation, not closing the app session or process restart. No credentials, receiver addresses, tunnel names or phone data are recorded. Copy shares only this history through the clipboard. Clear removes history, not an already copied clipboard entry; it does not cancel a test.</string>
+    <string name="diagnostics_privacy">Sync and Test share up to 100 local events with UTC timestamps, elapsed times, counts and safe reason codes. This history survives screen changes and rotation in this process, but not process restart. No credentials, receiver addresses, tunnel names or phone data are recorded. Copy shares only these diagnostics through the clipboard. Clear removes diagnostics, not an already copied clipboard entry; it does not cancel work.</string>
     <string name="diagnostics_copy">Copy diagnostics</string>
     <string name="diagnostics_clear">Clear</string>
 </resources>

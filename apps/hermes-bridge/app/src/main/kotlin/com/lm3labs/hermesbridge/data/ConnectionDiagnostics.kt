@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 enum class ConnectionDiagnosticEvent(val message: String) {
     STARTED("Connection test started"),
+    SYNC_STARTED("Sync started"),
+    SYNC_FINISHED("Sync ended"),
+    SYNC_CANCELLED("Sync cancelled"),
     CONFIG_UNAVAILABLE("Saved connection configuration unavailable; receiver check skipped"),
     RECEIVER_OK("Receiver health check succeeded"),
     RECEIVER_AUTH("Receiver rejected authentication"),
@@ -38,28 +41,31 @@ enum class ConnectionDiagnosticEvent(val message: String) {
     VPN_TIMEOUT("Owned private connection did not become authenticated before timeout"),
 }
 
-/** ViewModel-owned memory only: no logs, preferences, backups or automatic export. */
+/** Process memory only: shared across destinations, no persistence or automatic export. */
 class ConnectionDiagnostics(
     private val wallClock: () -> Instant = Instant::now,
     private val elapsedClock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
+    companion object { val shared = ConnectionDiagnostics() }
     private var generation = 0L
     private var active: Session? = null
     private val mutableText = MutableStateFlow("")
     val text = mutableText.asStateFlow()
 
     @Synchronized
-    fun start(): Session {
-        cancelActive()
-        val session = Session(elapsedClock(), generation)
+    fun start(sync: Boolean = false): Session {
+        // UI Test/Save may be refused by the operation coordinator. They do not own a sync export.
+        if (!sync && active?.sync == true) return Session(elapsedClock(), generation, false, closed = true)
+        active?.finish(cancelled = true)
+        val session = Session(elapsedClock(), generation, sync)
         active = session
-        session.record(ConnectionDiagnosticEvent.STARTED)
+        session.record(if (sync) ConnectionDiagnosticEvent.SYNC_STARTED else ConnectionDiagnosticEvent.STARTED)
         return session
     }
 
     @Synchronized
     fun cancelActive() {
-        active?.finish(cancelled = true)
+        active?.takeUnless { it.sync }?.finish(cancelled = true)
     }
 
     @Synchronized
@@ -71,9 +77,10 @@ class ConnectionDiagnostics(
     inner class Session internal constructor(
         private val startedAt: Long,
         private val generationAtStart: Long,
+        internal val sync: Boolean,
+        private var closed: Boolean = false,
     ) {
         private var firstRecord = true
-        private var closed = false
 
         fun recordReceiverOutcome(outcome: NetworkOutcome) = record(
             when (outcome) {
@@ -90,19 +97,30 @@ class ConnectionDiagnostics(
         fun finish(cancelled: Boolean = false) {
             synchronized(this@ConnectionDiagnostics) {
                 if (closed) return
-                record(if (cancelled) ConnectionDiagnosticEvent.CANCELLED else ConnectionDiagnosticEvent.FINISHED)
+                record(if (sync) {
+                    if (cancelled) ConnectionDiagnosticEvent.SYNC_CANCELLED else ConnectionDiagnosticEvent.SYNC_FINISHED
+                } else if (cancelled) ConnectionDiagnosticEvent.CANCELLED else ConnectionDiagnosticEvent.FINISHED)
                 closed = true
                 if (active === this) active = null
             }
         }
 
+        fun stage(stage: String, count: Int = 0, reason: com.lm3labs.hermesbridge.archive.ArchiveError? = null) {
+            if (stage !in com.lm3labs.hermesbridge.archive.AttemptStore.safeStages) return
+            append("$stage | count=${count.coerceAtLeast(0)}" + (reason?.let { " | reason=${it.name}" } ?: ""))
+        }
+
         fun record(event: ConnectionDiagnosticEvent, waitMs: Long? = null) {
+            val wait = waitMs?.let { " | VPN wait: ${it.coerceAtLeast(0)} ms" }.orEmpty()
+            append(event.message + wait)
+        }
+
+        private fun append(message: String) {
             synchronized(this@ConnectionDiagnostics) {
                 if (closed || generationAtStart != generation) return
                 val elapsedMs = if (firstRecord) 0 else elapsedClock() - startedAt
                 firstRecord = false
-                val wait = waitMs?.let { " | VPN wait: ${it.coerceAtLeast(0)} ms" }.orEmpty()
-                val line = "${wallClock()} +${elapsedMs.coerceAtLeast(0)} ms | ${event.message}$wait"
+                val line = "${wallClock()} +${elapsedMs.coerceAtLeast(0)} ms | $message"
                 mutableText.value = (mutableText.value.lines().filter { it.isNotEmpty() } + line)
                     .takeLast(100).joinToString("\n")
             }

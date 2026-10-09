@@ -8,7 +8,7 @@ import kotlinx.coroutines.*
 
 /** Caller holds BridgeOperation for the entire lease, including teardown. */
 class ArchiveSession(private val context: Context) {
-    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, block: suspend (ArchiveClient) -> T): T {
+    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, diagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit = { _, _ -> }, block: suspend (ArchiveClient) -> T): T {
         BridgeLiveStatus.shared.observeNetwork(context)
         val tls = buildReceiverTlsConfig(context)
         fun client(network: Network) = ArchiveClient(SyncClient(config.baseOrigin, config.token,
@@ -19,7 +19,7 @@ class ArchiveSession(private val context: Context) {
             val check = if(observeService) BridgeLiveStatus.shared.checking() else -1L
             try { client(network).identity(); BridgeLiveStatus.shared.checked(check, null); true }
             catch(e: ArchiveFailure) { failure = e; BridgeLiveStatus.shared.checked(check, e.reason); false }
-        }, onStage = stage)
+        }, onStage = stage, onDiagnostic = diagnostic)
         if(route !is WireGuardNetworkResult.Ready) throw when(route) {
             WireGuardNetworkResult.ActiveVpnNotVerified -> ArchiveFailure(ArchiveError.VPN_CONFLICT)
             WireGuardNetworkResult.PermissionMissing -> ArchiveFailure(ArchiveError.VPN_PERMISSION)

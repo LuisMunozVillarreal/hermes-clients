@@ -40,6 +40,7 @@ class MainViewModelConnectionTest {
     private val modelJobs = mutableListOf<kotlinx.coroutines.Job>()
 
     @Before fun setup() {
+        com.lm3labs.hermesbridge.data.ConnectionDiagnostics.shared.clear()
         ProbeNetwork.first = CountDownLatch(1)
         ProbeNetwork.release = CountDownLatch(1)
         ProbeNetwork.second = CountDownLatch(1)

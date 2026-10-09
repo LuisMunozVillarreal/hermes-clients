@@ -33,6 +33,31 @@ class BridgeNotificationsTest {
         } finally { androidx.work.testing.WorkManagerTestInitHelper.closeWorkDatabase() }
     }
 
+    @Test fun `progress updates cannot retarget an issue tap away from History`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        alerts.issue(ArchiveError.LOCAL_STORAGE, false)
+        val issue = manager.activeNotifications.single().notification.contentIntent
+        alerts.progress("work-id", "READING")
+        assertTrue(Shadows.shadowOf(issue).savedIntent.getBooleanExtra("history", false))
+        val progress = manager.activeNotifications.single { it.id == BridgeNotifications.PROGRESS_ID }.notification.contentIntent
+        assertNotEquals(issue, progress)
+        alerts.issue(ArchiveError.AUTHENTICATION, false)
+        assertTrue(manager.activeNotifications.any { Shadows.shadowOf(it.notification.contentIntent).savedIntent.component?.className == com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java.name })
+        alerts.finish()
+    }
+    @Test fun `completed periodic occurrence cannot leave a cancel token for the next occurrence`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        alerts.progress("recurring-id", "READING")
+        val old = manager.activeNotifications.single().notification.actions.single().actionIntent
+        alerts.finish()
+        alerts.progress("recurring-id", "READING")
+        val next = manager.activeNotifications.single().notification.actions.single().actionIntent
+        assertNotEquals(old, next)
+    }
     @Test fun `a stale cancel notification cannot retarget a newer operation`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val manager = context.getSystemService(NotificationManager::class.java)

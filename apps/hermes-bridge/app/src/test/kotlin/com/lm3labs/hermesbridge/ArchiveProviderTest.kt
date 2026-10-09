@@ -18,6 +18,48 @@ import org.robolectric.shadows.ShadowContentResolver
 @org.robolectric.annotation.Config(sdk = [34])
 @RunWith(RobolectricTestRunner::class)
 class ArchiveProviderTest {
+    @Test fun `malformed row between valid records has an inspectable safe skip reason`() = runBlocking {
+        ShadowContentResolver.registerProviderInternal("sms", object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
+                val columns = projection!!
+                return MatrixCursor(columns).apply {
+                    val ids = if (order?.contains("DESC") == true) listOf(3L) else (1L..3L).filter { it > (args?.firstOrNull()?.toLong() ?: 0) }
+                    ids.forEach { id -> addRow(columns.map { column -> when(column) {
+                        "_id" -> id; "date" -> if(id == 2L) -1L else 1L; "address" -> null
+                        "body" -> "private-message-$id"; "type" -> 3; "read" -> 0; "status" -> -1; else -> null
+                    } }.toTypedArray()) }
+                }
+            }
+            override fun getType(uri: Uri) = null
+            override fun insert(uri: Uri, values: ContentValues?) = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        })
+        val events = mutableListOf<String>()
+        val remote = object : ArchiveRemote {
+            override suspend fun identity() = "archive"
+            override suspend fun reconcile(archiveId: String, records: List<ArchiveRecord>) = records.map {
+                kotlinx.serialization.json.buildJsonObject {
+                    put("source_id", kotlinx.serialization.json.JsonPrimitive(it.sourceId))
+                    put("revision", kotlinx.serialization.json.JsonPrimitive(it.revision))
+                    put("ambiguous", kotlinx.serialization.json.JsonPrimitive(false))
+                }
+            }
+            override suspend fun upload(archiveId: String, batchId: String, records: List<ArchiveRecord>, expected: Map<String, String?>): kotlinx.serialization.json.JsonObject = error("unchanged records must not upload")
+        }
+        val seen = mutableListOf<String>()
+        val provider = ArchiveProvider(ApplicationProvider.getApplicationContext(), "phone")
+        val result = ArchiveEngine(remote, { category, consume -> provider.read(category) { page ->
+            seen += page.records.map { it.sourceId }; consume(page)
+        } }, { stage, _ -> events += stage }, { _, _ -> }).sync("attempt", setOf("sms"))
+        assertEquals(listOf("phone:sms:1", "phone:sms:3"), seen)
+        assertEquals(1, result.skipped)
+        assertTrue(result.completeCategories.isEmpty())
+        assertTrue(events.toString(), events.contains("SKIP_INVALID_TIMESTAMP"))
+        assertFalse(events.toString().contains("private-message"))
+    }
+
     @Test fun `all SMS pages include old recipientless drafts beyond five hundred`() = runBlocking {
         ShadowContentResolver.registerProviderInternal("sms", object : ContentProvider() {
             override fun onCreate() = true

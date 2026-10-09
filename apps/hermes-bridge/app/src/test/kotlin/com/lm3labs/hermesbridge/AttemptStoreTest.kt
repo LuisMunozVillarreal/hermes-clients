@@ -15,6 +15,35 @@ class AttemptStoreTest {
         override fun encrypt(token: String) = java.util.Base64.getEncoder().encodeToString(token.toByteArray())
         override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope))
     }
+    @Test fun `history releases its SQLite handle after outer transactions including nested writes`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        val id = store.beginWork("work", "manual", "https://example.com")
+        assertEquals(1, store.list().size)
+        val helper = AttemptStore::class.java.getDeclaredField("helper").apply { isAccessible = true }.get(store)
+        val database = android.database.sqlite.SQLiteOpenHelper::class.java.getDeclaredField("mDatabase").apply { isAccessible = true }.get(helper) as? android.database.sqlite.SQLiteDatabase
+        assertTrue("idle history stores must not retain native database handles", database == null || !database.isOpen)
+        store.finish(id, "successful", setOf("sms"))
+        assertNotNull(store.lastSuccess()["sms"])
+    }
+    @Test fun `queued attempt uses the committed destination actually read at worker admission`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        val queued = store.queueWork("work", "manual", "https://old.example")
+        val running = store.beginWork("work", "manual", "https://new.example")
+        assertEquals(queued, running)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("https://new.example"), store.list().single()["destination"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("running"), store.list().single()["outcome"])
+    }
+    @Test fun `retry after a destination change does not mix new records into the old attempt`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector)
+        val old = store.beginWork("work", "scheduled", "https://old.example")
+        store.finish(old, "retry_waiting")
+        val next = store.beginWork("work", "scheduled", "https://new.example")
+        assertNotEquals(old, next)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("https://old.example"), store.list().last()["destination"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("interrupted"), store.list().last()["outcome"])
+    }
     @Test fun `last success is category specific and survives history clear and retention`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase("bridge_history_v2.db")

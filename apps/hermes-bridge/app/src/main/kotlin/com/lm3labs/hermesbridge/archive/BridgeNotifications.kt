@@ -10,7 +10,9 @@ import com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity
 import kotlinx.coroutines.*
 
 /** Only allowlisted stages, counts and error categories cross the notification boundary. */
-class BridgeNotifications(private val context: Context) {
+class BridgeNotifications(private val context: Context, private val attemptId: String? = null) {
+    private var occurrence = java.util.UUID.randomUUID().toString()
+    private var cancelIntent: PendingIntent? = null
     private val manager = context.getSystemService(NotificationManager::class.java)
     init {
         manager.createNotificationChannel(NotificationChannel("bridge_progress", "Sync progress", NotificationManager.IMPORTANCE_LOW))
@@ -20,12 +22,13 @@ class BridgeNotifications(private val context: Context) {
         Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title).setContentText(text).setVisibility(Notification.VISIBILITY_SECRET)
             .setOnlyAlertOnce(true).setContentIntent(PendingIntent.getActivity(context, target.name.hashCode(),
-                Intent(context, target).putExtra("history", history), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                Intent(context, target).setData(android.net.Uri.Builder().scheme("bridge-destination").authority("open").appendPath(target.simpleName).appendPath(if(history) "history" else "home").build()).putExtra("history", history), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     fun progress(workId: String, stage: String, count: Int = 0) {
         val safe = stage.takeIf { it in AttemptStore.safeStages } ?: "QUEUED"
         val cancel = PendingIntent.getBroadcast(context, 0, Intent(context, CancelBridgeOperation::class.java)
-            .setData(android.net.Uri.Builder().scheme("bridge-operation").authority("cancel").appendPath(workId).build())
-            .putExtra("operation", "sync:$workId"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            .setData(android.net.Uri.Builder().scheme("bridge-operation").authority("cancel").appendPath(workId).appendPath(attemptId ?: occurrence).build())
+            .putExtra("operation", "sync:$workId").putExtra("attempt", attemptId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        cancelIntent = cancel
         post(PROGRESS_ID, builder("bridge_progress", "Bridge sync", "$safe · $count records in this stage", MainActivity::class.java)
             .setOngoing(true).setProgress(0, 0, true)
             .addAction(Notification.Action.Builder(null, "Cancel", cancel).build()).build())
@@ -52,7 +55,11 @@ class BridgeNotifications(private val context: Context) {
     private fun post(id: Int, notification: Notification) {
         try { if(manager.areNotificationsEnabled()) manager.notify(id, notification) } catch (_: SecurityException) { }
     }
-    fun finish() { manager.cancel(PROGRESS_ID) }
+    fun finish() {
+        manager.cancel(PROGRESS_ID)
+        cancelIntent?.cancel(); cancelIntent = null
+        occurrence = java.util.UUID.randomUUID().toString()
+    }
     fun resolved() { ArchiveError.entries.forEach { manager.cancel(ISSUE_BASE + it.ordinal) } }
     companion object { const val PROGRESS_ID = 4400; private const val ISSUE_BASE = 4500 }
 }
@@ -65,7 +72,7 @@ class CancelBridgeOperation : BroadcastReceiver() {
             try {
                 val id = operation.takeIf { it.startsWith("sync:") }?.removePrefix("sync:")
                     ?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
-                if (id != null) com.lm3labs.hermesbridge.data.SyncScheduler(context).cancelManual(id)
+                if (id != null) com.lm3labs.hermesbridge.data.SyncScheduler(context).cancelManual(id, intent.getStringExtra("attempt"))
                 else BridgeOperation.shared.cancelAndAwait(operation)
             }
             catch (_: Exception) { BridgeNotifications(context).issue(ArchiveError.VPN_STOP, false) }

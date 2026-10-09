@@ -16,7 +16,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
 /** Keyset traversal has a fixed upper ID boundary. Every attempt rescans old rows. */
-data class ArchivePage(val records: List<ArchiveRecord>, val skipped: Int)
+enum class SkipReason { INVALID_TIMESTAMP, INVALID_DURATION, RECORD_TOO_LARGE, MALFORMED_RECORD }
+data class SkippedRecord(val sourceId: String, val category: String, val reason: SkipReason)
+data class ArchivePage(val records: List<ArchiveRecord>, val skipped: Int, val skippedRecords: List<SkippedRecord> = emptyList())
 class ArchiveProvider(private val context: Context, private val namespace: String =
     Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: throw ArchiveFailure(ArchiveError.PROVIDER)) {
@@ -31,7 +33,7 @@ class ArchiveProvider(private val context: Context, private val namespace: Strin
             val oldAfter = after
             val page = query(uri, columns, "_id > ? AND _id <= ?", arrayOf(after.toString(), ceiling.toString()), "_id ASC") { cursor ->
                 val records = mutableListOf<ArchiveRecord>()
-                var skipped = 0
+                val skipped = mutableListOf<SkippedRecord>()
                 var bytes = 0
                 var visited = 0
                 while (visited < 64 && bytes < 1_000_000 && cursor.moveToNext()) {
@@ -53,11 +55,17 @@ class ArchiveProvider(private val context: Context, private val namespace: Strin
                             cursor.text("body") ?: "", type, cursor.getInt(cursor.getColumnIndexOrThrow("read")) != 0,
                             cursor.getInt(cursor.getColumnIndexOrThrow("status")))
                         val size = record.content.toByteArray().size
-                        if (timestamp < 0 || size > 1_000_000 || (category == "calls" && record.data["duration"]!!.jsonPrimitive.long < 0)) skipped++
+                        val reason = when {
+                            timestamp < 0 -> SkipReason.INVALID_TIMESTAMP
+                            size > 1_000_000 -> SkipReason.RECORD_TOO_LARGE
+                            category == "calls" && record.data["duration"]!!.jsonPrimitive.long < 0 -> SkipReason.INVALID_DURATION
+                            else -> null
+                        }
+                        if (reason != null) skipped.add(SkippedRecord(record.sourceId, category, reason))
                         else { records.add(record); bytes += size }
-                    } catch (_: IllegalArgumentException) { skipped++ }
+                    } catch (_: IllegalArgumentException) { skipped.add(SkippedRecord("$namespace:$category:$row", category, SkipReason.MALFORMED_RECORD)) }
                 }
-                ArchivePage(records, skipped)
+                ArchivePage(records, skipped.size, skipped)
             }
             if (after == oldAfter) break // All remaining rows were deleted during traversal.
             consume(page)

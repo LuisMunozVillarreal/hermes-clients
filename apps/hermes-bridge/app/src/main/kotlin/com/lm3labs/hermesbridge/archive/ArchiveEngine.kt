@@ -14,7 +14,8 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                     private val source: suspend (String, suspend (ArchivePage) -> Unit) -> Unit,
                     private val event: suspend (String, Int) -> Unit,
                     private val acknowledge: suspend (List<ArchiveRecord>, String) -> Unit,
-                    private val journal: ArchiveJournal = object : ArchiveJournal {}) {
+                    private val journal: ArchiveJournal = object : ArchiveJournal {},
+                    private val skippedRecord: suspend (SkippedRecord) -> Unit = {}) {
     suspend fun sync(attempt: String, categories: Set<String>): ArchiveResult {
         val archive = remote.identity()
         var confirmed = 0
@@ -49,6 +50,10 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                 source(category) { page ->
                     categorySkipped += page.skipped; skipped += page.skipped
                     if(page.skipped > 0) event("SKIPPED",page.skipped)
+                    page.skippedRecords.forEach { skipped ->
+                        skippedRecord(skipped)
+                        event("SKIP_${skipped.reason.name}", 1)
+                    }
                     for(records in page.records.chunked(64)) {
                         currentCoroutineContext().ensureActive()
                         event("RECONCILING",records.size)

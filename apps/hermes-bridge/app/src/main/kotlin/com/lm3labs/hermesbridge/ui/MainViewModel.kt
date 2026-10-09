@@ -65,14 +65,10 @@ data class MainUiState(
     val baseOrigin: String = "",
     val hasStoredConfig: Boolean = false,
     val status: String = "",
-    val summaryText: String = "",
     val scheduleStatus: String = "",
-    val loadingSummary: Boolean = false,
     val savedConfigRevision: Int = 0,
     val configLoaded: Boolean = false,
     val manualSyncActive: Boolean = false,
-    val lastSyncHeading: String = "",
-    val lastSyncDetails: String = "",
     val settingsFeedback: String = "",
 )
 
@@ -102,11 +98,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
     private val store = SyncConfigStore(appContext)
     private val wireGuardController = WireGuardController(appContext)
     private val scheduler = SyncScheduler(appContext, history)
-    private val repository = CallLogRepository(appContext)
-    private val smsRepository = SmsRepository(appContext)
     private val wireGuardNetworkResolver = WireGuardNetworkResolver(appContext)
     private val receiverTls = buildReceiverTlsConfig(appContext)
-    private val lastSyncReceiptStore = LastSyncReceiptStore(appContext)
     private val saveRevision = AtomicInteger(0)
     private val operationRevision = AtomicInteger(0)
     private val saveMutex = Mutex()
@@ -124,7 +117,6 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
 
     init {
         BridgeLiveStatus.shared.observeNetwork(appContext)
-        observeLastSyncReceipt()
         refreshStaticState()
         restoreManualSync()
         observeHourlySync()
@@ -204,9 +196,10 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                         if (!com.lm3labs.hermesbridge.data.isValidBearerToken(candidateToken)) return@run com.lm3labs.hermesbridge.data.SyncSaveResult(false, false)
                         val candidate = SyncConfig(tunnelName.trim(), normalizedOrigin.normalized, candidateToken)
                         ArchiveSession(appContext).use(candidate) { client ->
-                            val archive = client.identity()
-                            // Verify the progress contract without reading or uploading phone data.
-                            client.reconcile(archive, emptyList())
+                            validateReceiverProgress(client, history.journal("candidate"), buildSet {
+                                if (permissionReadGranted()) add("calls")
+                                if (permissionSmsGranted()) add("sms")
+                            }) { category, consume -> ArchiveProvider(appContext).read(category, consume) }
                         }
                         currentCoroutineContext().ensureActive()
                         store.save(candidate.tunnelName, candidate.baseOrigin, candidate.token, mutation).also {
@@ -229,58 +222,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
         }
     }
 
-    fun refreshSummary() {
-        if (!permissionReadGranted() && !permissionSmsGranted()) {
-            update { it.withStatusUnlessManual(appContext.getString(R.string.status_denied)) }
-            return
-        }
-        update {
-            it.withStatusUnlessManual(appContext.getString(R.string.loading))
-                .copy(loadingSummary = true)
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            var readFailure: String? = null
-            val callPreview = if (permissionReadGranted()) {
-                when (val result = repository.readCallSummary()) {
-                    is CallLogReadResult.Success -> CallSummaryFormatter.formatList(result.summaries)
-                    CallLogReadResult.Unavailable -> {
-                        val message = appContext.getString(R.string.preview_call_log_unavailable)
-                        if (readFailure == null) readFailure = message
-                        message
-                    }
-                }
-            } else {
-                null
-            }
-            val smsPreview = if (permissionSmsGranted()) {
-                when (val result = smsRepository.readRecentMessages()) {
-                    is SmsReadResult.Success -> SmsMessageFormatter.formatMessages(result.messages)
-                    SmsReadResult.Unavailable -> {
-                        val message = appContext.getString(R.string.preview_sms_unavailable)
-                        if (readFailure == null) readFailure = message
-                        message
-                    }
-                }
-            } else {
-                null
-            }
-            val combined = listOfNotNull(callPreview, smsPreview).joinToString("\n\n").ifBlank {
-                // Only reachable if both permissions were revoked between the guard above and
-                // these reads; report the accurate no-permission state rather than a call-log
-                // error.
-                appContext.getString(R.string.status_denied)
-            }
-            update {
-                it.copy(
-                    summaryText = combined,
-                    loadingSummary = false,
-                    status = preserveManualSyncStatus(it.manualSyncActive, it.status, readFailure ?: ""),
-                )
-            }
-        }
-    }
-
-    val connectionDiagnostics = ConnectionDiagnostics()
+    val connectionDiagnostics = ConnectionDiagnostics.shared
 
     fun testConnection() {
         val diagnostics = connectionDiagnostics.start()
@@ -398,7 +340,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
     }
 
     override fun onCleared() {
-        connectionDiagnostics.cancelActive()
+        connectionTestJob?.cancel()
     }
 
     private fun recordPreflightFailure(parentAttempt: String?): Boolean = try {
@@ -470,7 +412,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
             try {
                 if (id == null && operation != null) BridgeOperation.shared.cancelAndAwait(operation)
                 manualSyncMutex.withLock {
-                    (id ?: manualSyncWorkId.takeIf { manualSyncGate.isCancelling() })?.let(scheduler::cancelManual)
+                    (id ?: manualSyncWorkId.takeIf { manualSyncGate.isCancelling() })?.let { scheduler.cancelManual(it) }
                 }
             } catch (_: Exception) {
                 update { it.copy(status = "Stopping failed. Configuration was not changed.") }
@@ -576,20 +518,6 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 }
             } finally {
                 manualSyncRestoration.complete(admissionAllowed)
-            }
-        }
-    }
-
-    private fun observeLastSyncReceipt() {
-        viewModelScope.launch(Dispatchers.IO) {
-            lastSyncReceiptStore.observe().collect { receipt ->
-                val display = receipt?.let(::formatLastSyncReceipt)
-                update {
-                    it.copy(
-                        lastSyncHeading = display?.heading ?: "",
-                        lastSyncDetails = display?.details ?: "",
-                    )
-                }
             }
         }
     }
