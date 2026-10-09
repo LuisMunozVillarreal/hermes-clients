@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
+import androidx.activity.OnBackPressedCallback
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
@@ -29,6 +32,7 @@ open class ManualVpnActivity : ComponentActivity() {
     protected open suspend fun stopOwnedTunnel() { EmbeddedTunnelController.get(this).stop() }
     protected open fun generatePrivateKey(): String = KeyPair().privateKey.toBase64()
     private val store by lazy { createStore() }
+    private val retained: VpnDraft by viewModels()
     private lateinit var feedback: TextView
     private lateinit var copy: MaterialButton
     private lateinit var preview: TextView
@@ -47,7 +51,10 @@ open class ManualVpnActivity : ComponentActivity() {
                 android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
         val toolbar = findViewById<MaterialToolbar>(R.id.vpn_editor_toolbar)
-        toolbar.setNavigationOnClickListener { finish() }
+        toolbar.setNavigationOnClickListener { leaveEditor() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = leaveEditor()
+        })
         applyVpnInsets(findViewById(R.id.vpn_editor_root), toolbar, findViewById(R.id.vpn_editor_scroll))
         feedback = findViewById(R.id.vpn_editor_feedback)
         copy = findViewById(R.id.vpn_copy_public_button)
@@ -73,11 +80,46 @@ open class ManualVpnActivity : ComponentActivity() {
                 feedback.setText(R.string.vpn_public_copied)
             }
         }
+        retained.values?.forEach { (field, value) -> input(field).setText(value) }
+        VpnField.entries.forEach { field -> input(field).doAfterTextChanged {
+            retained.values = VpnField.entries.associateWith { input(it).text.toString() }
+        } }
+        for (field in listOf(VpnField.PRIVATE_KEY, VpnField.PRESHARED_KEY)) {
+            findViewById<TextInputLayout>(field.layoutId).endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+        }
+        if (retained.values == null && intent.getBooleanExtra("edit", false)) lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { store.load() }
+            if (saved != null && retained.values == null) {
+                retained.load(saved)
+                val values = retained.values!!
+                values.forEach { (field, value) -> input(field).setText(value) }
+            }
+        }
         findViewById<MaterialButton>(R.id.vpn_save_button).setOnClickListener { save() }
     }
 
-    private fun save() {
+    private fun leaveEditor() {
+        if (retained.values.orEmpty().any { (field, value) -> value != retained.original[field].orEmpty() }) {
+            MaterialAlertDialogBuilder(this).setTitle("Discard changes?")
+                .setMessage("The saved VPN will not change.")
+                .setNegativeButton("Keep editing", null)
+                .setPositiveButton("Discard") { _, _ -> finish() }.show()
+        } else finish()
+    }
+
+    private fun save(confirmed: Boolean = false) {
         if (saving) return
+        if (!confirmed && com.lm3labs.hermesbridge.archive.BridgeOperation.shared.state.value != null) {
+            // Validate before asking to interrupt useful work.
+            val draft = ManualVpnConfig(VpnField.entries.associateWith { input(it).text.toString() })
+            if (draft.validate().config != null) {
+                MaterialAlertDialogBuilder(this).setTitle("Cancel active work and save?")
+                    .setMessage("Wait for Bridge to stop before replacing the saved VPN.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Cancel work and save") { _, _ -> save(true) }.show()
+                return
+            }
+        }
         keyJob?.cancel()
         ++keyOperation
         // Allocate synchronously at acceptance, before validation or IO dispatch.
@@ -100,13 +142,16 @@ open class ManualVpnActivity : ComponentActivity() {
                 return@launch
             }
             val saved = withContext(Dispatchers.IO + NonCancellable) {
-                bridgeVpnGate.runExclusive {
-                    if (!store.isCurrentMutation(token)) return@runExclusive false
-                    try {
-                        stopOwnedTunnel()
-                        config.toWgQuickString().byteInputStream().use { store.importConfig(it, token) }
-                    } catch (_: Exception) { false }
-                }
+                try {
+                    if (confirmed) com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait()
+                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("save_vpn") {
+                        bridgeVpnGate.runExclusive {
+                            if (!store.isCurrentMutation(token)) return@runExclusive false
+                            stopOwnedTunnel()
+                            config.toWgQuickString().byteInputStream().use { store.importConfig(it, token) }
+                        }
+                    }
+                } catch (_: Exception) { false }
             }
             if (operation == uiOperation) {
                 setSaving(false)
@@ -115,6 +160,11 @@ open class ManualVpnActivity : ComponentActivity() {
                     saved -> R.string.vpn_manual_saved
                     else -> R.string.vpn_manual_failed
                 })
+                if (saved && store.isCurrentMutation(token)) {
+                    retained.original = retained.values.orEmpty()
+                    setResult(RESULT_OK)
+                    finish()
+                }
             }
         }
     }

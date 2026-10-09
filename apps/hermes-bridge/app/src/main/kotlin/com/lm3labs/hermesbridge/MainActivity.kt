@@ -107,6 +107,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var settingsFeedbackText: TextView
     private var renderedSaveRevision: Int = 0
     private var configHydrated = false
+    private var activeOperation: String? = null
+    private var live = com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.value
+    private var categorySummary = "Calls: no successful sync yet\nSMS: no successful sync yet"
+    private var connectionSummary = ""
+    private lateinit var connectionStatus: TextView
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -183,6 +188,9 @@ class MainActivity : ComponentActivity() {
         lastSyncOverview = findViewById(R.id.tv_last_sync_overview)
         settingsFeedbackText = findViewById(R.id.tv_settings_feedback)
         syncProgress = findViewById(R.id.progress_sync)
+        connectionStatus = TextView(this).apply { setPadding(16, 16, 16, 16); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val home = findViewById<android.widget.ScrollView>(R.id.page_overview).getChildAt(0) as android.widget.LinearLayout
+        home.addView(connectionStatus)
 
         val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)
         bottomNavigation.setOnItemSelectedListener { item ->
@@ -287,12 +295,61 @@ class MainActivity : ComponentActivity() {
                         findViewById<Button>(R.id.btn_clear_diagnostics).isEnabled = text.isNotEmpty()
                     }
                 }
+                launch {
+                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.state.collect {
+                        activeOperation = it
+                        render(viewModel.uiState.value)
+                    }
+                }
+                launch {
+                    com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.collect {
+                        live = it; render(viewModel.uiState.value)
+                    }
+                }
+                launch {
+                    val history = com.lm3labs.hermesbridge.archive.AttemptStore(this@MainActivity)
+                    val vpn = com.lm3labs.hermesbridge.data.EmbeddedConfigStore(this@MainActivity)
+                    while (true) {
+                        val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val summary = try {
+                                val times = history.lastSuccess()
+                                listOf("calls", "sms").joinToString("\n") { category ->
+                                    "${category.replaceFirstChar { it.uppercase() }}: " + (times[category]?.let { "last confirmed success ${java.time.Instant.ofEpochMilli(it)}" } ?: "no successful sync yet")
+                                }
+                            } catch (_: Exception) { "Encrypted local history unavailable. Saved history has not been erased." }
+                            val configured = vpn.load() != null
+                            summary to if (!configured) "Not configured" else if (!vpn.isEnabled()) "Permission required" else "Saved; permission granted"
+                        }
+                        categorySummary = snapshot.first
+                        connectionSummary = snapshot.second
+                        render(viewModel.uiState.value)
+                        kotlinx.coroutines.delay(1_000)
+                    }
+                }
                 viewModel.uiState.collect { state ->
                     render(state)
                 }
             }
         }
 
+        val historyHost = findViewById<android.widget.ScrollView>(R.id.page_synced).getChildAt(0) as android.widget.LinearLayout
+        for (index in 0 until historyHost.childCount) historyHost.getChildAt(index).visibility = View.GONE
+        com.lm3labs.hermesbridge.ui.HistoryPanel(this, historyHost) { viewModel.syncNow() }
+        val settingsHost = findViewById<android.widget.ScrollView>(R.id.page_settings).getChildAt(0) as android.widget.LinearLayout
+        for(index in 0 until settingsHost.childCount) settingsHost.getChildAt(index).visibility = View.GONE
+        for((name, target) in listOf("Receiver" to com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java,
+            "VPN" to com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java,
+            "Permissions" to com.lm3labs.hermesbridge.ui.PermissionsActivity::class.java,
+            "Help / About" to com.lm3labs.hermesbridge.ui.HelpActivity::class.java)) {
+            settingsHost.addView(com.google.android.material.button.MaterialButton(this).apply {
+                text = name; setOnClickListener { startActivity(Intent(this@MainActivity, target)) }
+            })
+        }
+        val diagnostics = findViewById<View>(R.id.tv_connection_diagnostics)
+        var diagnosticsCard = diagnostics
+        while (diagnosticsCard.parent is View && diagnosticsCard.parent !== settingsHost) diagnosticsCard = diagnosticsCard.parent as View
+        diagnosticsCard.visibility = View.VISIBLE
+        if(intent.getBooleanExtra("history", false)) bottomNavigation.selectedItemId = R.id.nav_synced
         viewModel.refreshStaticState()
         summaryText.text = getString(R.string.summary_hint)
     }
@@ -300,6 +357,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshStaticState()
+        com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.invalidate()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if(intent.getBooleanExtra("history", false)) findViewById<BottomNavigationView>(R.id.bottom_navigation).selectedItemId = R.id.nav_synced
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -330,10 +393,16 @@ class MainActivity : ComponentActivity() {
             )
         }
         scheduleStatusText.text = state.scheduleStatus
-        syncProgress.visibility = if (state.manualSyncActive) View.VISIBLE else View.GONE
-        syncButton.isEnabled = !state.manualSyncActive
+        val active = state.manualSyncActive || activeOperation != null
+        if (activeOperation != null) statusText.text = when {
+            activeOperation == "CANCELLING" -> "Cancelling; waiting for the owned connection to stop"
+            activeOperation!!.startsWith("sync:") -> "Sync: ${live.stage.lowercase().replace('_', ' ')}"
+            else -> activeOperation!!.replace('_', ' ')
+        }
+        syncProgress.visibility = if (active) View.VISIBLE else View.GONE
+        syncButton.isEnabled = !active
         cancelSyncButton.visibility = View.VISIBLE
-        cancelSyncButton.isEnabled = state.manualSyncActive
+        cancelSyncButton.isEnabled = active
         editBearerToken.setHint(
             if (state.hasStoredConfig) R.string.token_saved_hint else R.string.hint_bearer_token,
         )
@@ -349,7 +418,14 @@ class MainActivity : ComponentActivity() {
         wireGuardPermissionButton.setText(R.string.vpn_settings)
         summaryText.text = state.summaryText.ifBlank { getString(R.string.summary_hint) }
         lastSyncHeading.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }
-        lastSyncOverview.text = state.lastSyncHeading.ifBlank { getString(R.string.no_successful_sync) }
+        lastSyncOverview.text = categorySummary
+        connectionStatus.text = "VPN: $connectionSummary; ${live.vpn.lowercase().replace('_', ' ')}\n" +
+            "Service: ${live.service.lowercase().replace('_', ' ')}" +
+            (live.checkedAt?.let { " at ${java.time.Instant.ofEpochMilli(it)}" } ?: "") +
+            (live.reason?.let { " · ${it.name}" } ?: "") +
+            "\nCalls: ${if(state.permissionReadGranted) "permission granted" else "permission required"}; SMS: ${if(state.permissionSmsGranted) "permission granted" else "permission required"}" +
+            "\nReceiver: ${if(state.hasStoredConfig) "saved" else "setup or credential recovery required"}" +
+            if(!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) "\nNotifications denied. Progress may appear only in Android Task Manager. Open Permissions to change this." else ""
         lastSyncDetails.text = state.lastSyncDetails.ifBlank {
             getString(R.string.no_successful_sync_details)
         }

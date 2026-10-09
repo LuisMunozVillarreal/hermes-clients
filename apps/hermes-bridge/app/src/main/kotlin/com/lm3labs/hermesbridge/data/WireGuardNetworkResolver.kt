@@ -89,7 +89,6 @@ class WireGuardNetworkResolver(
         fun event(value: ConnectionDiagnosticEvent) { onDiagnostic?.invoke(value, null) }
         fun conflict(): WireGuardNetworkResult {
             event(ConnectionDiagnosticEvent.VPN_UNVERIFIED)
-            EmbeddedVpnLifecycle.notifyConflict(context)
             return WireGuardNetworkResult.ActiveVpnNotVerified
         }
         // Always authenticate the currently usable route, including another app's VPN.

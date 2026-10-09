@@ -37,8 +37,7 @@ object EmbeddedVpnLifecycle {
         return try {
             val manager = candidate.getSystemService(NotificationManager::class.java)
             channel(manager)
-            if (!notificationsAllowed(manager)) return false
-            val notification = notification(candidate, "Private connection active", "Bridge owns this VPN. Manage or disconnect it in Settings.")
+            val notification = notification(candidate, "Private connection active", "Bridge owns this temporary VPN. Open Home to cancel active work.")
             if (Build.VERSION.SDK_INT >= 34) {
                 candidate.startForeground(FOREGROUND_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
             } else candidate.startForeground(FOREGROUND_ID, notification)
@@ -55,7 +54,10 @@ object EmbeddedVpnLifecycle {
     }
 
     @JvmStatic @Synchronized fun revoked(candidate: Service) {
-        if (service === candidate) { revoked = true; admittedUntil = 0 }
+        if (service === candidate) {
+            revoked = true; admittedUntil = 0
+            com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("DISCONNECTING")
+        }
     }
 
     @JvmStatic @Synchronized fun destroyed(candidate: Service) {
@@ -63,10 +65,13 @@ object EmbeddedVpnLifecycle {
             revoked = true
             admittedUntil = 0
             service = null
+            if(com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.value.vpn != "STOP_FAILED")
+                com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("DISCONNECTING")
         }
     }
 
     fun isRunning(): Boolean = service != null && !revoked
+    fun isStopped(): Boolean = service == null
 
     @Suppress("DEPRECATION") // Includes non-default networks in the safety snapshot.
     fun noVpnVisible(context: Context): Boolean = try {

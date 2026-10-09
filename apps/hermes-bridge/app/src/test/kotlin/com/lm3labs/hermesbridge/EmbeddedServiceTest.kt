@@ -51,12 +51,16 @@ class EmbeddedServiceTest {
         try { EmbeddedVpnLifecycle.beforeEstablish(service); fail("Unadmitted startup must fail closed") } catch (_: IllegalStateException) { }
         controller.destroy()
     }
-    @Test fun `notification denial and revoke prevent tunnel establishment`() {
+    @Test fun `notification denial permits foreground service but revocation prevents establishment`() {
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         EmbeddedVpnLifecycle.admit()
         val denied = Robolectric.buildService(GoBackend.VpnService::class.java).create()
-        assertTrue(shadowOf(denied.get()).isStoppedBySelf)
+        assertFalse(shadowOf(denied.get()).isStoppedBySelf)
+        assertNotNull(shadowOf(denied.get()).lastForegroundNotification)
         denied.destroy()
+        // onDestroy waits on native cleanup on its own thread. Revocation is not completion.
+        repeat(200) { if (!EmbeddedVpnLifecycle.isStopped()) Thread.sleep(10) }
+        assertTrue(EmbeddedVpnLifecycle.isStopped())
         EmbeddedVpnLifecycle.cancelAdmission()
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
         EmbeddedVpnLifecycle.admit()

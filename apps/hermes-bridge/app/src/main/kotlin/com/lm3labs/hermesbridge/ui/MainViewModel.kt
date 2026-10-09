@@ -1,5 +1,8 @@
 package com.lm3labs.hermesbridge.ui
 
+import com.lm3labs.hermesbridge.archive.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -119,6 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState
 
     init {
+        BridgeLiveStatus.shared.observeNetwork(appContext)
         observeLastSyncReceipt()
         refreshStaticState()
         restoreManualSync()
@@ -147,11 +151,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         update { it.withStatusUnlessManual(message) }
     }
 
-    fun saveConfig(tunnelName: String, baseOrigin: String, token: String) {
+    fun saveConfig(tunnelName: String, baseOrigin: String, token: String, cancelActive: Boolean = false) {
         operationRevision.incrementAndGet()
         connectionTestJob?.cancel()
         connectionDiagnostics.cancelActive()
         val revision = saveRevision.incrementAndGet()
+        val mutation = store.beginMutation()
         update {
             it.copy(settingsFeedback = appContext.getString(R.string.status_saving_configuration))
         }
@@ -163,7 +168,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = saveMutex.withLock {
                 if (revision != saveRevision.get()) return@withLock null
-                store.save(tunnelName, normalizedOrigin.normalized, token)
+                try {
+                    connectionTestJob?.join()
+                    if (cancelActive) BridgeOperation.shared.cancelAndAwait()
+                    BridgeOperation.shared.run("validate_receiver") {
+                        val candidateToken = token.trim().ifBlank { store.loadForSync()?.token.orEmpty() }
+                        if (!com.lm3labs.hermesbridge.data.isValidBearerToken(candidateToken)) return@run com.lm3labs.hermesbridge.data.SyncSaveResult(false, false)
+                        val candidate = SyncConfig(tunnelName.trim(), normalizedOrigin.normalized, candidateToken)
+                        ArchiveSession(appContext).use(candidate) { client ->
+                            val archive = client.identity()
+                            // Verify the progress contract without reading or uploading phone data.
+                            client.reconcile(archive, emptyList())
+                        }
+                        currentCoroutineContext().ensureActive()
+                        store.save(candidate.tunnelName, candidate.baseOrigin, candidate.token, mutation).also {
+                            if(it.saved) BridgeLiveStatus.shared.invalidate()
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { com.lm3labs.hermesbridge.data.SyncSaveResult(false, false) }
             } ?: return@launch
             if (revision != saveRevision.get()) return@launch
             if (!result.saved) {
@@ -235,18 +258,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val diagnostics = connectionDiagnostics.start()
         var requestSent = false
         val operation = operationRevision.incrementAndGet()
-        connectionTestJob?.cancel()
+        val previous = connectionTestJob
+        previous?.cancel()
         update { it.copy(settingsFeedback = appContext.getString(R.string.status_testing_connection)) }
         connectionTestJob = viewModelScope.launch(Dispatchers.IO) {
+            var ownedRoute = false
             try {
+                previous?.join()
+                BridgeOperation.shared.run("test") operation@{
+                try {
                 val cfg = currentConfigOrFail { message ->
                     diagnostics.record(ConnectionDiagnosticEvent.CONFIG_UNAVAILABLE)
                     update { state -> state.copy(settingsFeedback = message) }
-                } ?: return@launch
+                } ?: return@operation
                 val resolution = wireGuardNetworkResolver.resolve(
                     tunnelName = cfg.tunnelName,
                     directNetworkAccepted = { network ->
-                        val result = createClient(cfg, network).checkHealth()
+                        val result = archiveHealth(cfg, network)
                         diagnostics.recordReceiverOutcome(result)
                         indicatesReachableReceiver(result)
                     },
@@ -267,40 +295,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     },
                 )
-                if (operation != operationRevision.get()) return@launch
+                if (operation != operationRevision.get()) return@operation
                 val vpnNetwork = when (resolution) {
-                    is WireGuardNetworkResult.Ready -> resolution.network
+                    is WireGuardNetworkResult.Ready -> { ownedRoute = resolution.usedWireGuard; resolution.network }
                     WireGuardNetworkResult.MissingPackage -> {
                         update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_missing)) }
-                        return@launch
+                        return@operation
                     }
                     WireGuardNetworkResult.PermissionMissing -> {
                         update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_permission)) }
-                        return@launch
+                        return@operation
                     }
                     WireGuardNetworkResult.TunnelNameMissing -> {
                         update { it.copy(settingsFeedback = appContext.getString(R.string.status_sync_tunnel_missing)) }
-                        return@launch
+                        return@operation
                     }
                     WireGuardNetworkResult.ActiveVpnNotVerified -> {
                         update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_vpn_unverified)) }
-                        return@launch
+                        return@operation
                     }
                     WireGuardNetworkResult.TimedOut -> {
                         update { it.copy(settingsFeedback = if (requestSent) {
                             ConnectionDiagnosticEvent.VPN_TIMEOUT.message + "."
                         } else appContext.getString(R.string.status_test_vpn_missing)) }
-                        return@launch
+                        return@operation
                     }
                     WireGuardNetworkResult.ActivationFailed,
                     WireGuardNetworkResult.PersistenceFailed,
                     -> {
                         update { it.copy(settingsFeedback = appContext.getString(R.string.status_test_wireguard_unknown)) }
-                        return@launch
+                        return@operation
                     }
                 }
 
-                if (operation != operationRevision.get()) return@launch
+                if (operation != operationRevision.get()) return@operation
 
                 update {
                     if (operation != operationRevision.get()) it else it.copy(
@@ -308,7 +336,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val configResult = probeServer(cfg, vpnNetwork, diagnostics)
-                if (operation != operationRevision.get()) return@launch
+                if (operation != operationRevision.get()) return@operation
                 when (configResult) {
                     is NetworkOutcome.Success -> update { state ->
                         state.copy(settingsFeedback = appContext.getString(R.string.status_test_ok))
@@ -327,6 +355,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(settingsFeedback = appContext.getString(R.string.status_test_retryable))
                     }
                 }
+                } finally {
+                    if (ownedRoute) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        com.lm3labs.hermesbridge.data.EmbeddedTunnelController.get(appContext).stop()
+                    }
+                }
+                }
+            } catch (e: ArchiveFailure) {
+                update { it.copy(settingsFeedback = "Connection busy. Wait for the active operation or cancel it.") }
             } finally {
                 diagnostics.finish(cancelled = !kotlinx.coroutines.currentCoroutineContext().isActive)
             }
@@ -385,6 +421,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try { BridgeOperation.shared.cancelAndAwait() }
+            catch (_: Exception) { update { it.copy(status = "Stopping failed. Configuration was not changed.") } }
+        }
         if (!manualSyncGate.requestCancel()) return
         update {
             it.copy(
@@ -619,6 +659,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trustManager = receiverTls.trustManager,
         )
 
+    private suspend fun archiveHealth(config: SyncConfig, network: Network): NetworkOutcome {
+        val check = BridgeLiveStatus.shared.checking()
+        return try {
+        val client = ArchiveClient(createClient(config, network), com.lm3labs.hermesbridge.BuildConfig.BRIDGE_ENVIRONMENT)
+        val archive = client.identity()
+        client.reconcile(archive, emptyList())
+        BridgeLiveStatus.shared.checked(check, null)
+        NetworkOutcome.Success
+    } catch (e: ArchiveFailure) {
+        BridgeLiveStatus.shared.checked(check, e.reason)
+        if (e.retryable) NetworkOutcome.Retryable("network") else NetworkOutcome.Failure("forbidden")
+    } catch (e: CancellationException) {
+        BridgeLiveStatus.shared.invalidate(); throw e
+    }
+    }
+
     private suspend fun probeServer(
         config: SyncConfig,
         vpnNetwork: Network,
@@ -628,7 +684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val maxAttempts = 2
         repeat(maxAttempts) { index ->
             diagnostics.record(ConnectionDiagnosticEvent.RECEIVER_CHECK)
-            val result = client.checkHealth()
+            val result = archiveHealth(config, vpnNetwork)
             diagnostics.recordReceiverOutcome(result)
             when (result) {
                 is NetworkOutcome.Success -> return result

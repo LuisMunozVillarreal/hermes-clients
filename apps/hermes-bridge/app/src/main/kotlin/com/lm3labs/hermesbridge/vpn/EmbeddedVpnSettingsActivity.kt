@@ -25,16 +25,32 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
     private lateinit var feedback: TextView
     private var consentMutation: Long? = null
     private var uiOperation = 0L
+    private var hasSaved = false
 
-    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         refreshStatus()
+        if (result.resultCode == RESULT_OK) requestConsent()
     }
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) mutate { token ->
-            EmbeddedTunnelController.get(this).stop()
-            val saved = try { contentResolver.openInputStream(uri)?.use { store.importConfig(it, token) } == true }
-                catch (_: Exception) { false }
-            if (saved) R.string.vpn_imported else R.string.vpn_import_failed
+        if (uri != null) lifecycleScope.launch {
+            val config = withContext(Dispatchers.IO) {
+                try { contentResolver.openInputStream(uri)?.use { store.validateImport(it) } } catch (_: Exception) { null }
+            }
+            if (config == null) { feedback.setText(R.string.vpn_import_failed); return@launch }
+            MaterialAlertDialogBuilder(this@EmbeddedVpnSettingsActivity).setTitle("Save imported VPN?")
+                .setMessage("Replace the saved tunnel. Any active Bridge operation will be cancelled first.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Save") { _, _ -> mutate { token ->
+                    // validateImport adds our application allowlist. Reparse the original input contract.
+                    val plain = com.wireguard.config.Interface.Builder().addAddresses(config.`interface`.addresses)
+                        .addDnsServers(config.`interface`.dnsServers).addDnsSearchDomains(config.`interface`.dnsSearchDomains)
+                        .setKeyPair(config.`interface`.keyPair).apply {
+                            config.`interface`.mtu.ifPresent { setMtu(it) }
+                            config.`interface`.listenPort.ifPresent { setListenPort(it) }
+                        }.build()
+                    val text = com.wireguard.config.Config.Builder().setInterface(plain).addPeers(config.peers).build().toWgQuickString()
+                    if (store.importConfig(text.byteInputStream(), token)) R.string.vpn_imported else R.string.vpn_import_failed
+                } }.show()
         }
     }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -57,7 +73,7 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         findViewById<MaterialButton>(R.id.vpn_create_button).setOnClickListener {
             consentMutation = null
             ++uiOperation
-            editor.launch(android.content.Intent(this, ManualVpnActivity::class.java))
+            editor.launch(android.content.Intent(this, ManualVpnActivity::class.java).putExtra("edit", hasSaved))
         }
         feedback = findViewById(R.id.vpn_feedback)
         fun button(id: Int, action: () -> Unit) {
@@ -84,16 +100,15 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.vpn_continue) { _, _ -> requestConsent() }.show()
         }
-        button(R.id.vpn_disable_button) { mutate { token ->
-            val saved = store.setEnabled(false, token)
-            EmbeddedTunnelController.get(this).stop()
-            if (saved) R.string.vpn_disabled else R.string.vpn_unavailable
-        } }
-        button(R.id.vpn_forget_button) { mutate { token ->
-            val saved = store.clear(token)
-            EmbeddedTunnelController.get(this).stop()
-            if (saved) R.string.vpn_forgotten else R.string.vpn_unavailable
-        } }
+        findViewById<MaterialButton>(R.id.vpn_enable_button).text = "Grant VPN permission"
+        button(R.id.vpn_forget_button) {
+            MaterialAlertDialogBuilder(this).setTitle("Delete saved VPN?")
+                .setMessage("Cancel active Bridge work first. Receiver credentials and other apps' VPNs will not change.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Delete") { _, _ -> mutate { token ->
+                    if (store.clear(token)) R.string.vpn_forgotten else R.string.vpn_unavailable
+                } }.show()
+        }
         refreshStatus()
     }
 
@@ -106,7 +121,15 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
                     else if (store.isEnabled()) R.string.vpn_ready else R.string.vpn_disabled
                 }
             }
-            if (operation == uiOperation) feedback.setText(message)
+            val config = withContext(Dispatchers.IO) { store.load() }
+            if (operation == uiOperation) {
+                hasSaved = config != null
+                feedback.setText(message)
+                findViewById<MaterialButton>(R.id.vpn_create_button).text = if(hasSaved) "Edit" else getString(R.string.vpn_create)
+                findViewById<TextView>(R.id.vpn_saved_values).text = if(config == null) "No saved VPN" else
+                    "Addresses: ${config.`interface`.addresses.joinToString()}\nPublic key: ${config.`interface`.keyPair.publicKey.toBase64()}\nPrivate key: ••••••••\nPeer: ${config.peers.single().publicKey.toBase64()}\nEndpoint: ${config.peers.single().endpoint.orElse(null)}\nAllowed IPs: ${config.peers.single().allowedIps.joinToString()}\nPreshared key: ${if(config.peers.single().preSharedKey.isPresent) "••••••••" else "Not set"}"
+                findViewById<MaterialButton>(R.id.vpn_forget_button).isEnabled = hasSaved
+            }
         }
     }
 
@@ -115,12 +138,9 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         val token = store.beginMutation()
         val operation = ++uiOperation
         lifecycleScope.launch {
-            val configured = withContext(Dispatchers.IO) { store.load() != null }
+            val configured = withContext(Dispatchers.IO) { bridgeVpnGate.runExclusive { store.load() != null } }
             if (operation != uiOperation) return@launch
             if (!configured) { feedback.setText(R.string.vpn_unavailable); return@launch }
-            if (!EmbeddedVpnLifecycle.notificationsEnabled(this@EmbeddedVpnSettingsActivity)) {
-                feedback.setText(R.string.vpn_need_notifications); return@launch
-            }
             // This is the sole prepare() call. It is not a read-only permission query.
             // Only run after the user's explicit confirmation and a fresh all-network check.
             if (!EmbeddedVpnLifecycle.noVpnVisible(this@EmbeddedVpnSettingsActivity)) {
@@ -154,9 +174,21 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         feedback.setText(R.string.vpn_working)
         lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val message = withContext(Dispatchers.IO + NonCancellable) {
-                bridgeVpnGate.runExclusive { action(token) }
+                try {
+                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.cancelAndAwait()
+                    com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("save_vpn") {
+                        bridgeVpnGate.runExclusive {
+                            EmbeddedTunnelController.get(this@EmbeddedVpnSettingsActivity).stop()
+                            action(token)
+                        }
+                    }
+                } catch (_: Exception) { R.string.vpn_unavailable }
             }
-            if (operation == uiOperation) feedback.setText(message)
+            if (operation == uiOperation) {
+                feedback.setText(message)
+                refreshStatus()
+                if(message == R.string.vpn_imported) requestConsent()
+            }
         }
     }
 }

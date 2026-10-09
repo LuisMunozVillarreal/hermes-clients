@@ -2,186 +2,83 @@ package com.lm3labs.hermesbridge.worker
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.Network
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.lm3labs.hermesbridge.data.CallLogReadResult
-import com.lm3labs.hermesbridge.data.CallLogRepository
-import com.lm3labs.hermesbridge.data.KEY_SYNC_FAILURE
-import com.lm3labs.hermesbridge.data.KEY_SYNC_STAGE
-import com.lm3labs.hermesbridge.data.LastSyncReceiptStore
-import com.lm3labs.hermesbridge.data.NetworkOutcome
-import com.lm3labs.hermesbridge.data.NetworkPrivateDns
-import com.lm3labs.hermesbridge.data.SmsReadResult
-import com.lm3labs.hermesbridge.data.SmsRepository
-import com.lm3labs.hermesbridge.data.SyncClient
-import com.lm3labs.hermesbridge.data.SyncConfig
-import com.lm3labs.hermesbridge.data.SyncConfigStore
-import com.lm3labs.hermesbridge.data.SyncFailure
-import com.lm3labs.hermesbridge.data.SyncStage
-import com.lm3labs.hermesbridge.data.WireGuardNetworkResolver
-import com.lm3labs.hermesbridge.data.WireGuardNetworkResult
-import com.lm3labs.hermesbridge.data.buildReceiverTlsConfig
-import com.lm3labs.hermesbridge.data.buildUploadPayloadJson
-import com.lm3labs.hermesbridge.data.indicatesReachableReceiver
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import com.lm3labs.hermesbridge.archive.*
+import com.lm3labs.hermesbridge.data.*
+import kotlinx.coroutines.*
 
-private const val MAX_HEALTH_PROBES = 3
-private const val MAX_WORKER_ATTEMPTS = 3
-private const val PERMISSION_READ_CALL_LOG = android.Manifest.permission.READ_CALL_LOG
-private const val PERMISSION_READ_SMS = android.Manifest.permission.READ_SMS
+fun shouldRetryWorker(runAttemptCount: Int): Boolean = runAttemptCount + 1 < 3
+fun receiptPersistenceFailure(receiptSaved: Boolean): SyncFailure? = if(receiptSaved) null else SyncFailure.RECEIPT_PERSISTENCE
 
-fun shouldRetryWorker(runAttemptCount: Int): Boolean =
-    runAttemptCount + 1 < MAX_WORKER_ATTEMPTS
-
-fun receiptPersistenceFailure(receiptSaved: Boolean): SyncFailure? =
-    if (receiptSaved) null else SyncFailure.RECEIPT_PERSISTENCE
-
-class CallLogSyncWorker(
-    context: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(context, params) {
-    private val store = SyncConfigStore(context)
-    private val repository = CallLogRepository(context)
-    private val smsRepository = SmsRepository(context)
-    private val wireGuardNetworkResolver = WireGuardNetworkResolver(context)
-    private val receiverTls = buildReceiverTlsConfig(context)
-    private val lastSyncReceiptStore = LastSyncReceiptStore(context)
-
-    override suspend fun doWork(): Result = executionGate.runExclusive {
-        withContext(Dispatchers.IO) {
-        val hasCallLog = hasCallLogPermission()
-        val hasSms = hasSmsPermission()
-        if (!hasCallLog && !hasSms) return@withContext fail(SyncFailure.MISSING_PERMISSION)
-        val config = store.loadForSync() ?: return@withContext fail(SyncFailure.MISSING_CONFIG)
-        val selectedNetwork = when (
-            val result = wireGuardNetworkResolver.resolve(
-                tunnelName = config.tunnelName,
-                directNetworkAccepted = { network ->
-                    indicatesReachableReceiver(createClient(config, network).checkHealth())
-                },
-                onStage = ::publishStage,
-            )
-        ) {
-            is WireGuardNetworkResult.Ready -> result.network
-            WireGuardNetworkResult.MissingPackage -> return@withContext fail(SyncFailure.WIREGUARD_MISSING)
-            WireGuardNetworkResult.PermissionMissing -> return@withContext fail(SyncFailure.WIREGUARD_PERMISSION)
-            WireGuardNetworkResult.TunnelNameMissing -> return@withContext fail(
-                SyncFailure.WIREGUARD_TUNNEL_MISSING,
-            )
-            WireGuardNetworkResult.ActiveVpnNotVerified -> return@withContext fail(
-                SyncFailure.ACTIVE_VPN_UNVERIFIED,
-            )
-            WireGuardNetworkResult.ActivationFailed -> return@withContext fail(
-                SyncFailure.WIREGUARD_ACTIVATION,
-            )
-            WireGuardNetworkResult.TimedOut -> return@withContext retryOrFail(
-                SyncFailure.WIREGUARD_TIMEOUT,
-            )
-            WireGuardNetworkResult.PersistenceFailed -> return@withContext fail(
-                SyncFailure.WIREGUARD_PERSISTENCE,
-            )
-        }
-
-        val summaries = if (hasCallLog) {
-            publishStage(SyncStage.READING_CALL_LOG)
-            when (val readResult = repository.readCallSummary()) {
-                is CallLogReadResult.Success -> readResult.summaries
-                CallLogReadResult.Unavailable -> return@withContext retryOrFail(
-                    SyncFailure.CALL_LOG_UNAVAILABLE,
-                )
+class CallLogSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context,params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            BridgeOperation.shared.run("sync:$id") { sync() }
+        } catch(e: ArchiveFailure) {
+            if(e.reason == ArchiveError.BUSY) Result.success() // Existing owner will reconcile all records.
+            else {
+                BridgeNotifications(applicationContext).issue(e.reason, false)
+                Result.failure(workDataOf(KEY_SYNC_FAILURE to SyncFailure.RECEIPT_PERSISTENCE.name))
             }
-        } else {
-            null
         }
-
-        val messages = if (hasSms) {
-            publishStage(SyncStage.READING_SMS)
-            when (val readResult = smsRepository.readRecentMessages()) {
-                is SmsReadResult.Success -> readResult.messages
-                SmsReadResult.Unavailable -> return@withContext retryOrFail(
-                    SyncFailure.SMS_UNAVAILABLE,
-                )
+    }
+    private suspend fun sync(): Result {
+        val alerts = BridgeNotifications(applicationContext)
+        val history = AttemptStore(applicationContext)
+        val store = SyncConfigStore(applicationContext)
+        val attempt = history.beginWork(id.toString(), inputData.getString("trigger") ?: "scheduled", store.loadMeta()?.baseOrigin ?: "Not configured")
+        try {
+            BridgeLiveStatus.shared.stage("QUEUED")
+            alerts.progress(id.toString(), "QUEUED")
+            val categories = buildSet {
+                if(granted(android.Manifest.permission.READ_CALL_LOG)) add("calls")
+                if(granted(android.Manifest.permission.READ_SMS)) add("sms")
             }
-        } else {
-            null
-        }
-
-        val client = createClient(config, selectedNetwork)
-        val payload = buildUploadPayloadJson(summaries, messages)
-        publishStage(SyncStage.CHECKING_RECEIVER)
-        return@withContext when (runHealthWithRetry(client)) {
-            is NetworkOutcome.Success -> {
-                publishStage(SyncStage.UPLOADING)
-                when (val outcome = client.upload(payload)) {
-                    is NetworkOutcome.Success -> {
-                        receiptPersistenceFailure(lastSyncReceiptStore.saveSuccessfulPayload(payload))
-                            ?.let(::fail)
-                            ?: Result.success()
-                    }
-                    is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
-                    is NetworkOutcome.Failure -> fail(
-                        if (outcome.reason == "route_not_found") {
-                            SyncFailure.RECEIVER_ROUTE_NOT_FOUND
-                        } else {
-                            SyncFailure.UPLOAD_REJECTED
-                        },
-                    )
-                }
+            if(categories.isEmpty()) {
+                history.finish(attempt,"failed")
+                alerts.issue(ArchiveError.PROVIDER, false)
+                return failure(SyncFailure.MISSING_PERMISSION)
             }
-            is NetworkOutcome.Retryable -> retryOrFail(SyncFailure.RECEIVER_UNAVAILABLE)
-            is NetworkOutcome.Failure -> fail(SyncFailure.UPLOAD_REJECTED)
-        }
-        }
+            val config = store.loadForSync() ?: run {
+                history.finish(attempt,"failed")
+                alerts.issue(ArchiveError.AUTHENTICATION, false)
+                return failure(SyncFailure.MISSING_CONFIG)
+            }
+            val result = ArchiveSession(applicationContext).use(config, { setProgress(workDataOf(KEY_SYNC_STAGE to it.name)) }, observeService = true) { client ->
+                val archive = client.identity()
+                ArchiveEngine(client, ArchiveProvider(applicationContext)::read,
+                    { stage, count ->
+                        BridgeLiveStatus.shared.stage(stage)
+                        alerts.progress(id.toString(), stage, count)
+                        history.event(attempt,stage,count)
+                        setProgress(workDataOf(KEY_SYNC_STAGE to when(stage) {
+                            "READING" -> SyncStage.READING_CALL_LOG.name
+                            "UPLOADING" -> SyncStage.UPLOADING.name
+                            else -> SyncStage.CHECKING_RECEIVER.name
+                        }))
+                    }, { records, at -> history.acknowledge(attempt,archive,records,at) }
+                ).sync("$attempt:$runAttemptCount", categories)
+            }
+            history.finish(attempt,result.outcome,result.completeCategories)
+            if(result.outcome in setOf("successful", "up_to_date")) alerts.resolved()
+            else alerts.issue(ArchiveError.PROVIDER, false)
+            return if(result.outcome == "failed" || result.outcome == "partial") failure(SyncFailure.UPLOAD_REJECTED)
+                else Result.success()
+        } catch(e: CancellationException) {
+            withContext(NonCancellable) { history.event(attempt,"CANCELLING"); history.finish(attempt,"cancelled") }
+            throw e
+        } catch(e: ArchiveFailure) {
+            val retry = e.retryable && shouldRetryWorker(runAttemptCount)
+            alerts.issue(e.reason, retry)
+            BridgeLiveStatus.shared.stage(if(retry) "RETRY_WAITING" else "FAILED")
+            history.event(attempt,if(retry) "RETRY_WAITING" else "FAILED")
+            history.finish(attempt,if(retry) "retry_waiting" else "failed")
+            return if(retry) Result.retry() else failure(if(e.reason == ArchiveError.LOCAL_STORAGE) SyncFailure.RECEIPT_PERSISTENCE else SyncFailure.UPLOAD_REJECTED)
+        } finally { alerts.finish() }
     }
-
-    private fun createClient(config: SyncConfig, network: Network) =
-        SyncClient(
-            configOrigin = config.baseOrigin,
-            token = config.token,
-            socketFactory = network.socketFactory,
-            dns = NetworkPrivateDns(network),
-            sslSocketFactory = receiverTls.socketFactory,
-            trustManager = receiverTls.trustManager,
-        )
-
-    private suspend fun publishStage(stage: SyncStage) {
-        setProgress(workDataOf(KEY_SYNC_STAGE to stage.name))
-    }
-
-    private suspend fun runHealthWithRetry(client: SyncClient): NetworkOutcome {
-        var outcome: NetworkOutcome = NetworkOutcome.Retryable("not_run")
-        repeat(MAX_HEALTH_PROBES) { index ->
-            outcome = client.checkHealth()
-            if (outcome is NetworkOutcome.Success || outcome is NetworkOutcome.Failure) return outcome
-            if (index + 1 < MAX_HEALTH_PROBES) delay(1_000L shl index)
-        }
-        return outcome
-    }
-
-    private fun fail(reason: SyncFailure): Result =
-        Result.failure(workDataOf(KEY_SYNC_FAILURE to reason.name))
-
-    private fun retryOrFail(reason: SyncFailure): Result =
-        if (shouldRetryWorker(runAttemptCount)) Result.retry() else fail(reason)
-
-    private fun hasCallLogPermission(): Boolean =
-        ContextCompat.checkSelfPermission(
-            applicationContext,
-            PERMISSION_READ_CALL_LOG,
-        ) == PackageManager.PERMISSION_GRANTED
-
-    private fun hasSmsPermission(): Boolean =
-        ContextCompat.checkSelfPermission(
-            applicationContext,
-            PERMISSION_READ_SMS,
-        ) == PackageManager.PERMISSION_GRANTED
-
-    private companion object {
-        val executionGate = SyncExecutionGate()
-    }
+    private fun granted(permission: String) = ContextCompat.checkSelfPermission(applicationContext,permission) == PackageManager.PERMISSION_GRANTED
+    private fun failure(reason: SyncFailure) = Result.failure(workDataOf(KEY_SYNC_FAILURE to reason.name))
 }

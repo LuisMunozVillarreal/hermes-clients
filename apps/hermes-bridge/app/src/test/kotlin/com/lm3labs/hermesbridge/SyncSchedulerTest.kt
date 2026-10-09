@@ -41,6 +41,12 @@ class SyncSchedulerTest {
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
+    @Test fun `new periodic work is delayed so saving never uploads immediately`() {
+        scheduler.reconcile(true)
+        val info = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()
+        assertEquals(java.util.concurrent.TimeUnit.HOURS.toMillis(1), info.initialDelayMillis)
+    }
+
     @Test
     fun `reconcile schedules and cancels one unique hourly worker`() {
         assertEquals("scheduled", scheduler.reconcile(true))

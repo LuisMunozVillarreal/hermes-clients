@@ -38,6 +38,7 @@ class SyncScheduler(context: Context) {
 
     fun scheduleManual(): UUID {
         val request = OneTimeWorkRequestBuilder<CallLogSyncWorker>()
+            .setInputData(androidx.work.workDataOf("trigger" to "manual"))
             .setConstraints(constraints)
             .build()
         workManager.enqueueUniqueWork(
@@ -65,6 +66,7 @@ class SyncScheduler(context: Context) {
 
     private fun scheduleHourly() {
         val request = PeriodicWorkRequestBuilder<CallLogSyncWorker>(1, TimeUnit.HOURS)
+            .setInitialDelay(1, TimeUnit.HOURS)
             .setConstraints(constraints)
             .build()
         workManager.enqueueUniquePeriodicWork(

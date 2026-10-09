@@ -20,25 +20,25 @@ class EmbeddedConfigStore(
 
     fun isCurrentMutation(mutation: Long): Boolean = synchronized(lock) { mutation == generation }
 
-    fun importConfig(input: InputStream, mutation: Long): Boolean {
-        val envelope = try {
+    fun validateImport(input: InputStream): Config? {
+        return try {
             val buffer = java.io.ByteArrayOutputStream()
             val chunk = ByteArray(4096)
             while (buffer.size() <= MAX_CONFIG_BYTES) {
                 val count = input.read(chunk, 0, minOf(chunk.size, MAX_CONFIG_BYTES + 1 - buffer.size()))
                 if (count < 0) break
-                if (count == 0) return false
+                if (count == 0) return null
                 buffer.write(chunk, 0, count)
             }
             val bytes = buffer.toByteArray()
-            if (bytes.isEmpty() || bytes.size > MAX_CONFIG_BYTES) return false
+            if (bytes.isEmpty() || bytes.size > MAX_CONFIG_BYTES) return null
             val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
             val parsed = Config.parse(text.byteInputStream())
             val iface = parsed.`interface`
-            if (iface.includedApplications.isNotEmpty() || iface.excludedApplications.isNotEmpty()) return false
+            if (iface.includedApplications.isNotEmpty() || iface.excludedApplications.isNotEmpty()) return null
             if (iface.addresses.isEmpty() || parsed.peers.size != 1 ||
-                parsed.peers.any { it.allowedIps.isEmpty() || !it.endpoint.isPresent }) return false
+                parsed.peers.any { it.allowedIps.isEmpty() || !it.endpoint.isPresent }) return null
             val ownedInterface = Interface.Builder().addAddresses(iface.addresses)
                 .addDnsServers(iface.dnsServers).addDnsSearchDomains(iface.dnsSearchDomains)
                 .setKeyPair(iface.keyPair).includeApplication(packageName).apply {
@@ -46,10 +46,15 @@ class EmbeddedConfigStore(
                     iface.listenPort.ifPresent { setListenPort(it) }
                 }.build()
             val owned = Config.Builder().setInterface(ownedInterface).addPeers(parsed.peers).build()
-            protector.encrypt(owned.toWgQuickString())
-        } catch (_: Exception) { return false }
+            owned
+        } catch (_: Exception) { null }
+    }
+
+    fun importConfig(input: InputStream, mutation: Long): Boolean {
+        val parsed = validateImport(input) ?: return false
+        val envelope = try { protector.encrypt(parsed.toWgQuickString()) } catch (_: Exception) { return false }
         return synchronized(lock) {
-            mutation == generation && prefs.edit().putString("config", envelope).putBoolean("enabled", false).commit()
+            mutation == generation && prefs.edit().putString("config", envelope).putBoolean("enabled", prefs.getBoolean("enabled", false)).commit()
         }
     }
 

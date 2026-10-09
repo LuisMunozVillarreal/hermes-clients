@@ -14,6 +14,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.lm3labs.hermesbridge.vpn.ManualVpnActivity
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.launch
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -75,7 +76,35 @@ class ManualVpnActivityTest {
         descendants(activity.window.decorView).filterIsInstance<TextInputEditText>()
             .associate { it.id to it.text.toString() }
 
-    @Test fun `valid save retains every editor field and disables without starting or double saving`() {
+    @Test fun `save during active operation asks before stopping and awaits cleanup`() {
+        val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
+        val started = java.util.concurrent.CountDownLatch(1)
+        val cleaned = java.util.concurrent.atomic.AtomicBoolean(false)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val job = scope.launch {
+            com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("sync") {
+                try { started.countDown(); kotlinx.coroutines.awaitCancellation() }
+                finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    kotlinx.coroutines.delay(100); cleaned.set(true)
+                } }
+            }
+        }
+        try {
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val activity = controller.get()
+            populate(activity)
+            activity.findViewById<MaterialButton>(R.id.vpn_save_button).performClick()
+            await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true || activity.writes > 0 }
+            assertEquals("Must not write before confirmation", 0, activity.writes)
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            await { activity.isFinishing }
+            assertTrue(cleaned.get())
+            assertEquals(1, activity.writes)
+        } finally { kotlinx.coroutines.runBlocking { job.cancel(); job.join() }; controller.pause().stop().destroy() }
+    }
+
+    @Test fun `valid save returns to saved view and preserves consent without starting or double saving`() {
         val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
         try {
             val activity = controller.get()
@@ -90,7 +119,8 @@ class ManualVpnActivityTest {
             save.performClick()
             await { activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.toString() == activity.getString(R.string.vpn_manual_saved) }
             val config = activity.loaded()!!
-            assertFalse(activity.enabled())
+            assertTrue(activity.enabled())
+            assertTrue(activity.isFinishing)
             assertEquals(1, activity.stops)
             assertEquals(1, activity.writes)
             assertTrue(activity.ioOnly)
@@ -138,7 +168,7 @@ class ManualVpnActivityTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun `repeat save updates optional fields while recreation discards only the editor draft`() {
+    @Test fun `repeat save updates optional fields while recreation retains the editor draft`() {
         val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
         try {
             val activity = controller.get()
@@ -169,11 +199,11 @@ class ManualVpnActivityTest {
             val envelope = activity.getSharedPreferences("embedded_wireguard", 0).getString("config", null)
             controller.recreate()
             val recreated = controller.get()
-            assertTrue(draft(recreated).values.all { it.isEmpty() })
+            assertEquals(updated, draft(recreated))
             assertEquals(envelope, recreated.getSharedPreferences("embedded_wireguard", 0).getString("config", null))
             assertEquals(saved.toWgQuickString(), recreated.loaded()!!.toWgQuickString())
             assertFalse(recreated.enabled())
-            assertFalse(recreated.findViewById<MaterialButton>(R.id.vpn_copy_public_button).isEnabled)
+            await { recreated.findViewById<MaterialButton>(R.id.vpn_copy_public_button).isEnabled }
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -243,7 +273,7 @@ class ManualVpnActivityTest {
             kotlinx.coroutines.runBlocking { com.lm3labs.hermesbridge.data.bridgeVpnGate.runExclusive { } }
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertNull(activity.loaded())
-            assertTrue(descendants(activity.window.decorView).filterIsInstance<TextInputEditText>().all { it.text.isNullOrEmpty() })
+            assertEquals("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", activity.findViewById<TextInputEditText>(R.id.vpn_private_key_input).text.toString())
             assertEquals("", activity.findViewById<TextView>(R.id.vpn_editor_feedback).text.toString())
         } finally { release.countDown(); controller.pause().stop().destroy() }
     }
@@ -373,7 +403,7 @@ class ManualVpnActivityTest {
             for (index in listOf(0, 6)) assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 fields[index].editText!!.inputType and InputType.TYPE_MASK_VARIATION)
             controller.recreate()
-            assertTrue(descendants(controller.get().window.decorView).filterIsInstance<TextInputEditText>().all { it.text.isNullOrEmpty() })
+            assertTrue(descendants(controller.get().window.decorView).filterIsInstance<TextInputEditText>().all { it.text.toString() == "draft-secret" })
         } finally { controller.pause().stop().destroy() }
     }
 }

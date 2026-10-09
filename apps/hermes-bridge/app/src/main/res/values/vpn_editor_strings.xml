@@ -10,7 +10,7 @@
     <string name="vpn_public_copied">Public key copied.</string>
     <string name="vpn_key_failed">Could not generate a key. Try again.</string>
     <string name="vpn_manual_save">Save configuration</string>
-    <string name="vpn_manual_saved">Configuration encrypted and saved. Fallback is disabled. Go back to enable it with Android VPN consent.</string>
+    <string name="vpn_manual_saved">Configuration encrypted and saved.</string>
     <string name="vpn_manual_invalid">Check the highlighted fields. The saved configuration was not changed.</string>
     <string name="vpn_manual_superseded">A newer VPN settings action replaced this save. Go back to check the current configuration.</string>
     <string name="vpn_manual_failed">Could not save this configuration. The saved configuration was not replaced. Try again.</string>

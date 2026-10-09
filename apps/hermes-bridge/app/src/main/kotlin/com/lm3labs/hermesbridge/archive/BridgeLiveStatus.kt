@@ -1,0 +1,44 @@
+package com.lm3labs.hermesbridge.archive
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class LiveSnapshot(val vpn: String = "DISCONNECTED", val service: String = "NOT_CHECKED",
+    val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED")
+
+/** Observations only. This model never opens a network connection or establishes a VPN. */
+class BridgeLiveStatus {
+    private var generation = 0L
+    private var observing = false
+    @Synchronized fun observeNetwork(context: android.content.Context) {
+        if (observing) return
+        val cm = context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        try {
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) = invalidate()
+                override fun onLost(network: android.net.Network) = invalidate()
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) = invalidate()
+                override fun onLinkPropertiesChanged(network: android.net.Network, properties: android.net.LinkProperties) = invalidate()
+            })
+            observing = true
+        } catch (_: Exception) { invalidate() }
+    }
+    private val mutable = MutableStateFlow(LiveSnapshot())
+    val state = mutable.asStateFlow()
+    @Synchronized fun invalidate() { generation++; mutable.value = mutable.value.copy(service = "NOT_CHECKED", checkedAt = null, reason = null) }
+    @Synchronized fun checking(): Long {
+        generation++; mutable.value = mutable.value.copy(service = "CHECKING", reason = null); return generation
+    }
+    @Synchronized fun checked(check: Long, reason: ArchiveError?, now: Long = System.currentTimeMillis()) {
+        if(check == generation) mutable.value = mutable.value.copy(service = if(reason == null) "REACHABLE" else "CANNOT_CONNECT", checkedAt = now, reason = reason)
+    }
+    @Synchronized fun vpn(value: String) {
+        require(value in setOf("DISCONNECTED", "CONNECTING", "CONNECTED", "DISCONNECTING", "STOP_FAILED"))
+        if(value != mutable.value.vpn) { invalidate(); mutable.value = mutable.value.copy(vpn = value) }
+    }
+    @Synchronized fun stage(value: String) {
+        require(value in AttemptStore.safeStages)
+        mutable.value = mutable.value.copy(stage = value)
+    }
+    companion object { val shared = BridgeLiveStatus() }
+}

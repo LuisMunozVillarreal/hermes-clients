@@ -79,6 +79,16 @@ class MainViewModelConnectionTest {
         }
     }
 
+    @Test fun `test cannot acquire network while sync owns operation`() = kotlinx.coroutines.runBlocking {
+        val model = model()
+        com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("sync") {
+            model.testConnection()
+            kotlinx.coroutines.delay(300)
+            assertEquals(0, ProbeNetwork.calls.get())
+            assertTrue(model.uiState.value.settingsFeedback.contains("busy", ignoreCase = true))
+        }
+    }
+
     @Test fun `clearing model during current-route probe closes history without activation`() = kotlinx.coroutines.runBlocking {
         val model = model()
         model.testConnection()

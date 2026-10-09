@@ -89,6 +89,42 @@ class SyncClient(
         return executeRequest(request)
     }
 
+    suspend fun archiveRequest(path: String, environment: String, body: String? = null): kotlinx.serialization.json.JsonObject {
+        val request = Request.Builder().url(configOrigin + path)
+            .header("Authorization", "Bearer $token").header("X-Bridge-Environment", environment)
+            .apply { if (body == null) get() else post(body.toRequestBody(JSON_MIME.toMediaType())) }.build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.NETWORK, true)))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use {
+                            if (it.code !in 200..299) throw com.lm3labs.hermesbridge.archive.ArchiveFailure(
+                                when(it.code) {
+                                    401 -> com.lm3labs.hermesbridge.archive.ArchiveError.AUTHENTICATION
+                                    403 -> com.lm3labs.hermesbridge.archive.ArchiveError.WRONG_ENVIRONMENT
+                                    404 -> com.lm3labs.hermesbridge.archive.ArchiveError.UNSUPPORTED
+                                    409 -> com.lm3labs.hermesbridge.archive.ArchiveError.RECONCILE_REQUIRED
+                                    else -> com.lm3labs.hermesbridge.archive.ArchiveError.NETWORK
+                                }, it.code == 408 || it.code == 429 || it.code >= 500)
+                            val source = it.body?.source() ?: throw IOException()
+                            if (source.request(262145)) throw IOException()
+                            kotlinx.serialization.json.Json.parseToJsonElement(source.readUtf8()) as kotlinx.serialization.json.JsonObject
+                        }
+                    }.recoverCatching { error ->
+                        if (error is com.lm3labs.hermesbridge.archive.ArchiveFailure) throw error
+                        throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.INVALID_ACK)
+                    }
+                    if (continuation.isActive) continuation.resumeWith(result)
+                }
+            })
+        }
+    }
+
     private suspend fun executeRequest(request: Request): NetworkOutcome =
         suspendCancellableCoroutine { continuation ->
             val call = try {

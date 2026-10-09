@@ -112,15 +112,17 @@ class SyncConfigStore(
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadMeta(): SyncConfigMeta? {
-        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim().orEmpty()
-        val origin = prefs.getString(PREF_ORIGIN, null)?.trim()
+        val snapshot = prefs.all
+        val tunnel = (snapshot[PREF_TUNNEL] as? String)?.trim().orEmpty()
+        val origin = (snapshot[PREF_ORIGIN] as? String)?.trim()
         return if (origin.isNullOrBlank()) null else SyncConfigMeta(tunnel, origin)
     }
 
     fun loadForSync(): SyncConfig? {
-        val tunnel = prefs.getString(PREF_TUNNEL, null)?.trim().orEmpty()
-        val origin = prefs.getString(PREF_ORIGIN, null)?.trim()
-        val envelope = prefs.getString(PREF_TOKEN, null)
+        val snapshot = prefs.all
+        val tunnel = (snapshot[PREF_TUNNEL] as? String)?.trim().orEmpty()
+        val origin = (snapshot[PREF_ORIGIN] as? String)?.trim()
+        val envelope = snapshot[PREF_TOKEN] as? String
         if (origin.isNullOrBlank() || envelope.isNullOrBlank()) return null
         val validatedOrigin = normalizeHttpsOrigin(origin)
         if (!validatedOrigin.isValid || validatedOrigin.normalized != origin) return null
@@ -129,7 +131,9 @@ class SyncConfigStore(
         return SyncConfig(tunnel, origin, token)
     }
 
-    fun save(tunnelName: String, baseOrigin: String, token: String): SyncSaveResult {
+    fun beginMutation(): Long = synchronized(lock) { ++generation }
+
+    fun save(tunnelName: String, baseOrigin: String, token: String, mutation: Long = beginMutation()): SyncSaveResult {
         val tunnel = tunnelName.trim()
         val origin = baseOrigin.trim()
         val trimmedToken = token.trim()
@@ -151,17 +155,25 @@ class SyncConfigStore(
                 return SyncSaveResult(false, false)
             }
         }
-        val saved = prefs.edit()
+        val saved = synchronized(lock) {
+            if (mutation != generation) return SyncSaveResult(false, false)
+            prefs.edit()
             .putString(PREF_TUNNEL, tunnel)
             .putString(PREF_ORIGIN, origin)
             .putString(PREF_TOKEN, envelope)
             .commit()
+        }
         return SyncSaveResult(saved, saved)
     }
 
-    fun clearConfig(): Boolean = prefs.edit()
+    fun clearConfig(): Boolean = synchronized(lock) {
+        ++generation
+        prefs.edit()
         .remove(PREF_TUNNEL)
         .remove(PREF_ORIGIN)
         .remove(PREF_TOKEN)
         .commit()
+    }
+
+    companion object { private val lock = Any(); private var generation = 0L }
 }

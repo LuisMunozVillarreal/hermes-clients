@@ -13,8 +13,23 @@ android {
         applicationId = "com.lm3labs.hermesbridge"
         minSdk = 28
         targetSdk = 36
-        versionCode = 20
-        versionName = "2.2.1"
+        versionCode = 21
+        versionName = "3.0"
+    }
+
+    flavorDimensions += "environment"
+    productFlavors {
+        create("production") {
+            dimension = "environment"
+            buildConfigField("String", "BRIDGE_ENVIRONMENT", "\"production\"")
+        }
+        create("sandbox") {
+            dimension = "environment"
+            applicationIdSuffix = ".testing"
+            versionNameSuffix = "-testing"
+            resValue("string", "app_name", "Hermes Bridge Testing")
+            buildConfigField("String", "BRIDGE_ENVIRONMENT", "\"sandbox\"")
+        }
     }
 
     buildTypes {

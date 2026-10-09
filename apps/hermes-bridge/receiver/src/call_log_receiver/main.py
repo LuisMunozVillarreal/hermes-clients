@@ -76,7 +76,7 @@ class BodyLimitMiddleware:
             return
 
         path = scope.get("path")
-        if path not in AUTHENTICATED_PATHS:
+        if path not in AUTHENTICATED_PATHS and not str(path).startswith("/v2/"):
             await self.app(scope, receive, send)
             return
 
@@ -383,9 +383,13 @@ def _write_if_newer(
         return True
 
 
-def build_app(token: str, output_path: Path) -> FastAPI:
+def build_app(token: str, output_path: Path, *, archive_path: Path | None = None,
+              environment: str = "production") -> FastAPI:
     if len(token) not in range(32, 4097) or BEARER_TOKEN_PATTERN.fullmatch(token) is None:
         raise ConfigError("CALL_LOG_INGEST_TOKEN required")
+
+    if archive_path is not None and archive_path.resolve() == output_path.resolve():
+        raise ConfigError("archive and legacy output must use separate paths")
 
     app = FastAPI(
         title="call-log-receiver",
@@ -424,6 +428,10 @@ def build_app(token: str, output_path: Path) -> FastAPI:
     def upload_phone_data(payload: CallSummariesPayload, _: None = Depends(authorize)):
         return store_snapshot(payload)
 
+    if archive_path is not None:
+        from .archive import install_archive
+        install_archive(app, authorize, archive_path, environment)
+
     return app
 
 
@@ -431,7 +439,9 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", help="WireGuard bind host")
     parser.add_argument("--port", type=int, default=8443)
-    parser.add_argument("--output", help="Output snapshot path")
+    parser.add_argument("--output", help="Legacy output snapshot path")
+    parser.add_argument("--archive", help="Opt-in v2 archive database path")
+    parser.add_argument("--environment", choices=("production", "sandbox"), help="Archive environment")
     parser.add_argument("--cert", help="Path to PEM certificate")
     parser.add_argument("--key", help="Path to PEM key")
     return parser
@@ -482,7 +492,10 @@ def main(argv: list[str] | None = None) -> None:
     key = _resolve_required_value(args.key, "CALL_LOG_INGEST_TLS_KEY", "TLS key required")
     _validate_tls_files(cert, key)
 
-    app = build_app(token=token, output_path=Path(output))
+    archive = args.archive or os.environ.get("BRIDGE_ARCHIVE_PATH")
+    environment = args.environment or os.environ.get("BRIDGE_ENVIRONMENT", "production")
+    app = build_app(token=token, output_path=Path(output),
+                    archive_path=Path(archive) if archive else None, environment=environment)
     uvicorn.run(
         app,
         host=bind,

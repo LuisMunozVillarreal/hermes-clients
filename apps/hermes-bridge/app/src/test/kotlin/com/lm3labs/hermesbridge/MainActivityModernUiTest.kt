@@ -21,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlinx.coroutines.launch
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -41,6 +42,22 @@ class MainActivityModernUiTest {
     @After
     fun tearDown() {
         WorkManagerTestInitHelper.closeWorkDatabase()
+    }
+
+    @Test fun `Home shows automatic operation and Cancel without a manual work ID`() = kotlinx.coroutines.runBlocking {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            com.lm3labs.hermesbridge.archive.BridgeOperation.shared.run("sync:periodic-id") {
+                started.complete(Unit); kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        try {
+            started.await()
+            repeat(50) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
+            assertTrue(controller.get().findViewById<Button>(R.id.btn_cancel_sync).isEnabled)
+            assertFalse(controller.get().findViewById<Button>(R.id.btn_sync).isEnabled)
+        } finally { job.cancel(); job.join(); controller.pause().stop().destroy() }
     }
 
     @Test
@@ -274,15 +291,17 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `phone data copy distinguishes bounded SMS from minimized calls`() {
+    fun `phone data copy describes archival calls and all SMS including drafts`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
-        assertEquals("Hermes Bridge", context.getString(R.string.app_name))
+        assertEquals(if(BuildConfig.BRIDGE_ENVIRONMENT == "sandbox") "Hermes Bridge Testing" else "Hermes Bridge", context.getString(R.string.app_name))
         assertEquals(
-            "Send a bounded snapshot of your call summaries and SMS to your private receiver.",
+            "Archive individual calls and all available SMS, including drafts, to your private receiver.",
             context.getString(R.string.overview_subtitle),
         )
-        assertTrue(context.getString(R.string.about_message).contains("body (up to 4000 characters)"))
+        assertTrue(context.getString(R.string.about_message).contains("including drafts"))
+        assertEquals("Home",context.getString(R.string.nav_overview))
+        assertEquals("History",context.getString(R.string.nav_synced))
     }
 
     @Test

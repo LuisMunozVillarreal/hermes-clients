@@ -9,7 +9,7 @@ import android.os.Build
 import android.os.Process
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,6 +33,8 @@ class EmbeddedTunnelController private constructor(private val context: Context)
     private val configStore = EmbeddedConfigStore(context)
     private var backend: GoBackend? = null
     @Volatile private var up = false
+    private val teardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var teardown: Deferred<Unit>? = null
     private val tunnel = object : Tunnel {
         override fun getName() = "bridge-private"
         override fun onStateChange(newState: Tunnel.State) { up = newState == Tunnel.State.UP }
@@ -54,11 +56,13 @@ class EmbeddedTunnelController private constructor(private val context: Context)
     } catch (_: Exception) { true }
 
     override suspend fun start(): WireGuardNetworkResult? {
+        if (synchronized(this) { teardown?.isCompleted == false } || !EmbeddedVpnLifecycle.isStopped() || up)
+            return WireGuardNetworkResult.ActivationFailed
         val config = configStore.load() ?: return WireGuardNetworkResult.TunnelNameMissing
         if (Build.VERSION.SDK_INT < 30 || !configStore.isEnabled()) return WireGuardNetworkResult.PermissionMissing
-        if (!EmbeddedVpnLifecycle.notificationsEnabled(context)) return WireGuardNetworkResult.PermissionMissing
         if (hasConflictOrUnknown() || !EmbeddedVpnLifecycle.noVpnVisible(context)) return WireGuardNetworkResult.ActiveVpnNotVerified
         if (up || EmbeddedVpnLifecycle.isRunning()) return WireGuardNetworkResult.ActivationFailed
+        com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("CONNECTING")
         var succeeded = false
         try {
             currentCoroutineContext().ensureActive()
@@ -70,6 +74,7 @@ class EmbeddedTunnelController private constructor(private val context: Context)
             }
             currentCoroutineContext().ensureActive()
             if (!up || !EmbeddedVpnLifecycle.isRunning()) return WireGuardNetworkResult.ActivationFailed
+            com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("CONNECTED")
             succeeded = true
             return null
         } catch (e: CancellationException) { throw e
@@ -81,15 +86,25 @@ class EmbeddedTunnelController private constructor(private val context: Context)
     }
 
     override suspend fun stop() {
+        com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("DISCONNECTING")
         EmbeddedVpnLifecycle.cancelAdmission()
-        // Exact in-process backend only. Never send external broadcasts or revoke VPN consent.
-        withContext(Dispatchers.IO) {
-            try { backend?.setState(tunnel, Tunnel.State.DOWN, null) } catch (_: Exception) { }
-            context.stopService(Intent(context, GoBackend.VpnService::class.java))
+        // Keep the native task owned after a timeout. No new start may overlap it.
+        val pending = synchronized(this) {
+            teardown?.takeIf { !it.isCompleted } ?: teardownScope.async {
+                try { backend?.setState(tunnel, Tunnel.State.DOWN, null) }
+                finally { context.stopService(Intent(context, GoBackend.VpnService::class.java)) }
+                Unit
+            }.also { teardown = it }
         }
-        repeat(20) {
-            if (!EmbeddedVpnLifecycle.isRunning()) return
-            delay(50)
+        try {
+            withTimeout(5_000) {
+                pending.await()
+                while (up || !EmbeddedVpnLifecycle.isStopped()) delay(50)
+            }
+            com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("DISCONNECTED")
+        } catch (e: Exception) {
+            com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.vpn("STOP_FAILED")
+            throw e
         }
     }
 

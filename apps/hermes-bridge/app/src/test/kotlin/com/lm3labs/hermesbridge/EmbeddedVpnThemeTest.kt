@@ -22,6 +22,14 @@ class EmbeddedVpnThemeTest {
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 
+    @Test @Config(qualifiers = "night") fun `system dark mode uses dark surfaces and light text`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val surface = ContextCompat.getColor(context, R.color.surface)
+        val text = ContextCompat.getColor(context, R.color.on_surface)
+        assertTrue(androidx.core.graphics.ColorUtils.calculateLuminance(surface) < 0.1)
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(text, surface) >= 4.5)
+    }
+
     @Test fun `VPN setup applies status and navigation insets without accumulating`() {
         val controller = Robolectric.buildActivity(EmbeddedVpnSettingsActivity::class.java).setup()
         try {
