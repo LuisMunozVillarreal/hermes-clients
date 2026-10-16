@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
-import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,7 +30,6 @@ import kotlinx.coroutines.launch
 open class SettingsPage : ComponentActivity() {
     protected lateinit var content: LinearLayout
     protected fun page(title: String, back: () -> Unit = { finish() }) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = MaterialToolbar(this).apply {
             this.title = title; setNavigationIcon(R.drawable.ic_vpn_back)

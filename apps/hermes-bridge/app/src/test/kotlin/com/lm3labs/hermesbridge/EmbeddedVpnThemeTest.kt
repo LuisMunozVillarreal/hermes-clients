@@ -136,7 +136,7 @@ class EmbeddedVpnThemeTest {
             assertTrue("Import is a secondary outlined action", importButton.strokeWidth > 0)
             val status = views.filterIsInstance<TextView>().single { it.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }
             assertEquals(ContextCompat.getColor(activity, R.color.on_primary_container), status.currentTextColor)
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             assertFalse(buttons.any { it.text.toString() == activity.getString(R.string.vpn_back) })
         } finally { controller.pause().stop().destroy() }
     }

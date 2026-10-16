@@ -3,7 +3,6 @@ package com.lm3labs.hermesbridge.vpn
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -45,7 +44,6 @@ open class ManualVpnActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_vpn_editor)
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             findViewById<android.view.View>(R.id.vpn_editor_root).importantForContentCapture =

@@ -223,7 +223,7 @@ class ManualVpnActivityTest {
             assertTrue(saved.`interface`.dnsServers.isEmpty())
             assertTrue(saved.`interface`.dnsSearchDomains.isEmpty())
             assertFalse(saved.peers.single().preSharedKey.isPresent)
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 activity.findViewById<TextInputEditText>(R.id.vpn_private_key_input).inputType and InputType.TYPE_MASK_VARIATION)
             val envelope = activity.getSharedPreferences("embedded_wireguard", 0).getString("config", null)
@@ -414,7 +414,7 @@ class ManualVpnActivityTest {
         try {
             val activity = controller.get()
             val views = descendants(activity.window.decorView)
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             assertEquals("Create from scratch", views.filterIsInstance<MaterialToolbar>().single().title.toString())
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
