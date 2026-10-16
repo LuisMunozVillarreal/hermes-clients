@@ -1,7 +1,7 @@
 # Hermes Bridge
 
 - `apps/hermes-bridge` — Android + receiver stack ("Hermes Bridge") for
-  minimized private call and SMS snapshots with explicit WireGuard tunnel
-  control and authenticated HTTPS upload.
+  private calls/SMS archiving with authenticated HTTPS and optional embedded
+  WireGuard routing.
 
 [Build and setup](apps/hermes-bridge/README.md)

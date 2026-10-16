@@ -2,7 +2,15 @@
 
 All 64 criteria remain required. This is a local implementation checkpoint, not release acceptance. Component tests do not establish device behaviour or end-to-end completion.
 
-## Delivery boundary
+## Source integration and merge boundary
+
+The owner has authorized integrating the approved calls/SMS/WireGuard work and screenshot-blocking removal into the existing PR, resolving conflicts, publishing and merging after verification. Earlier local-only restrictions below describe historical checkpoints and are superseded for this source integration only. Receiver deployment, live compatibility investigation, phone operations, secrets changes and new APK distribution remain outside this task.
+
+The integration preserves the approved app source through `7c0a82779512fe9a8e6d60db53163c4432ccbc1f` and current main. Live Voice remains separate. The uncommitted testing-build version/signing overrides are not included. Screenshots are allowed throughout the app while masking, encrypted storage and the no-secret-saved-state policy remain unchanged.
+
+This source merge is not full Q1–Q64 or physical-device acceptance. The statuses below remain open where indicated. Historical test counts and signing/distribution statements describe their named checkpoints, not current release certification. Final integration tests and hosted CI are recorded in the PR.
+
+## Historical delivery boundary
 
 - Base: `0aa80b15f829e2afb9bf68a267983044854e7678`.
 - Local implementation and commits only. No push, PR, upload, receiver deployment or phone action.

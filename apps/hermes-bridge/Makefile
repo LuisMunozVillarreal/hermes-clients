@@ -15,7 +15,7 @@ build:
 	./gradlew assembleDebug
 
 lint:
-	./gradlew lintDebug
+	./gradlew lintProductionDebug lintSandboxDebug
 
 install: build
 	adb install -r app/build/outputs/apk/debug/app-debug.apk
