@@ -1,0 +1,10 @@
+<resources>
+    <item name="btn_save" type="id" />
+    <item name="btn_test" type="id" />
+    <item name="tv_settings_feedback" type="id" />
+    <item name="btn_permission" type="id" />
+    <item name="btn_sms_permission" type="id" />
+    <item name="receiver_edit" type="id" />
+    <item name="edit_base_origin" type="id" />
+    <item name="edit_bearer_token" type="id" />
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vpn_setup_subtitle">An optional private connection for this app. Your current route is always checked first.</string>
+    <string name="vpn_status_heading">Connection status</string>
+    <string name="vpn_manage_heading">Manage connection</string>
+    <string name="vpn_notices">Open-source notices</string>
+    <string name="vpn_settings">Private VPN setup</string>
+    <string name="vpn_import">Import WireGuard configuration</string>
+    <string name="vpn_enable">Grant VPN permission</string>
+    <string name="vpn_disable">Disable and disconnect owned VPN</string>
+    <string name="vpn_forget">Forget VPN configuration</string>
+    <string name="vpn_notifications">Allow connection notifications</string>
+    <string name="vpn_working">Working…</string>
+    <string name="vpn_imported">Configuration encrypted and saved. Fallback is disabled. Enable it to request Android VPN consent.</string>
+    <string name="vpn_import_failed">Import failed. Use a valid UTF-8 WireGuard file of at most 64 KiB with one peer and no app overrides. Existing encrypted configuration was preserved.</string>
+    <string name="vpn_ready">Configuration saved. Android VPN permission was granted. Current-route authentication is always tried first.</string>
+    <string name="vpn_disabled">Configuration saved. Android VPN permission is required before private fallback can be used.</string>
+    <string name="vpn_forgotten">VPN configuration removed. Receiver credentials are unchanged.</string>
+    <string name="vpn_unavailable">Configuration unavailable or write failed. No secrets were removed. Retry or import a replacement.</string>
+    <string name="vpn_conflict">Another VPN is active, or its ownership cannot be checked. It was not changed. Disconnect it yourself before enabling Bridge fallback, or use it to reach the receiver.</string>
+    <string name="vpn_denied">VPN consent was not granted. Direct sync still works.</string>
+    <string name="vpn_need_notifications">Enable Android notifications and the Private connection channel before enabling fallback. If notifications are blocked, conflicts can only be shown inside Bridge.</string>
+    <string name="vpn_consent_title">Allow Bridge to own a private VPN?</string>
+    <string name="vpn_consent_body">This explicit action asks Android to prepare Bridge as the VPN owner. Do not start another VPN while consenting. Bridge refuses an already-visible competing VPN, never requests consent in the background, and never silently reclaims ownership after another app takes it. Background reconnection uses only the ownership already granted by Android. Android cannot atomically guard the network check and VPN consent or establishment against another app starting a VPN at the same time; simultaneous changes can still cause displacement.</string>
+    <string name="vpn_continue">Continue to Android consent</string>
+    <string name="vpn_requires_android10">Owned fallback requires Android 11 or newer for verified VPN ownership. Current-route sync remains available.</string>
+    <string name="vpn_back">Back</string>
+    <string name="vpn_create">Create from scratch</string>
+    <string name="vpn_stop_failed">The owned connection did not finish stopping. Configuration is unchanged. Retry in VPN settings.</string>
+</resources>

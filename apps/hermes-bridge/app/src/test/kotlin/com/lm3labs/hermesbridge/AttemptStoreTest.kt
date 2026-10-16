@@ -1,0 +1,119 @@
+package com.lm3labs.hermesbridge
+
+import androidx.test.core.app.ApplicationProvider
+import com.lm3labs.hermesbridge.archive.*
+import com.lm3labs.hermesbridge.data.TokenProtector
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class) @Config(sdk = [34])
+class AttemptStoreTest {
+    private val protector = object : TokenProtector {
+        override fun encrypt(token: String) = java.util.Base64.getEncoder().encodeToString(token.toByteArray())
+        override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope))
+    }
+    @Test fun `clearing history refuses to erase a running attempt needed for acknowledgement`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector)
+        store.start("active", "manual", "https://example.com")
+        try { store.clear() } catch (_: ArchiveFailure) { }
+        assertEquals(1, store.list().size)
+        store.acknowledge("active", "archive", listOf(ArchiveRecord.sms("phone:sms:1", 1, null, null, "draft", 3, false, -1)), "2026-01-01T00:00:00Z")
+        assertEquals(1, store.details("active").size)
+    }
+
+    @Test fun `category failure is inspectable without replacing the last confirmed success`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector) { 1000L }
+        store.start("success", "manual", "https://example.com")
+        store.finish("success", "successful", setOf("calls"))
+        store.start("failure", "scheduled", "https://example.com")
+        store.event("failure", "CALLS_READ_FAILED")
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("PROVIDER"),
+            (store.list().first()["category_problems"] as? kotlinx.serialization.json.JsonObject)?.get("calls"))
+        assertEquals(1000L, store.lastSuccess()["calls"])
+        assertEquals(mapOf("calls" to ArchiveError.PROVIDER), store.categoryProblems())
+        store.finish("failure", "partial", setOf("sms"))
+        assertEquals(mapOf("calls" to ArchiveError.PROVIDER), store.categoryProblems())
+        store.finish("failure", "up_to_date", setOf("calls"))
+        assertTrue(store.categoryProblems().isEmpty())
+    }
+
+    @Test fun `history list is a bounded newest-first page`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector) { 1000L }
+        repeat(205) { store.start("attempt-$it", "manual", "https://example.com"); store.finish("attempt-$it", "failed") }
+        val page = store.list()
+        assertEquals(100, page.size)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("attempt-204"), page.first()["id"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("attempt-105"), page.last()["id"])
+    }
+
+    @Test fun `history releases its SQLite handle after outer transactions including nested writes`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        val id = store.beginWork("work", "manual", "https://example.com")
+        assertEquals(1, store.list().size)
+        val helper = AttemptStore::class.java.getDeclaredField("helper").apply { isAccessible = true }.get(store)
+        val database = android.database.sqlite.SQLiteOpenHelper::class.java.getDeclaredField("mDatabase").apply { isAccessible = true }.get(helper) as? android.database.sqlite.SQLiteDatabase
+        assertTrue("idle history stores must not retain native database handles", database == null || !database.isOpen)
+        store.finish(id, "successful", setOf("sms"))
+        assertNotNull(store.lastSuccess()["sms"])
+    }
+    @Test fun `queued attempt uses the committed destination actually read at worker admission`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        val queued = store.queueWork("work", "manual", "https://old.example")
+        val running = store.beginWork("work", "manual", "https://new.example")
+        assertEquals(queued, running)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("https://new.example"), store.list().single()["destination"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("running"), store.list().single()["outcome"])
+    }
+    @Test fun `retry after a destination change does not mix new records into the old attempt`() {
+        val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector)
+        val old = store.beginWork("work", "scheduled", "https://old.example")
+        store.finish(old, "retry_waiting")
+        val next = store.beginWork("work", "scheduled", "https://new.example")
+        assertNotEquals(old, next)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("https://old.example"), store.list().last()["destination"])
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("interrupted"), store.list().last()["outcome"])
+    }
+    @Test fun `last success is category specific and survives history clear and retention`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase("bridge_history_v2.db")
+        var now = 1000L
+        val store = AttemptStore(context, protector) { now }
+        store.start("first", "manual", "https://example.com")
+        store.finish("first", "partial", setOf("calls"))
+        assertEquals(1000L, store.lastSuccess()["calls"])
+        assertNull(store.lastSuccess()["sms"])
+        now += 31L * 24 * 60 * 60 * 1000
+        store.clear()
+        assertEquals(1000L, store.lastSuccess()["calls"])
+        store.start("second", "scheduled", "https://example.com")
+        store.finish("second", "up_to_date", setOf("sms"))
+        assertEquals(now, store.lastSuccess()["sms"])
+        assertEquals(1000L, store.lastSuccess()["calls"])
+    }
+    @Test fun `history retains independent attempts with acknowledged deltas and expires locally`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase("bridge_history_v2.db")
+        var now = 1000L
+        val store = AttemptStore(context, protector) { now }
+        store.start("first", "manual", "https://example.com")
+        val item = ArchiveRecord.sms("phone:sms:1", 1, "number", null, "private message", 3, false, -1)
+        store.acknowledge("first", "archive", listOf(item), "2026-01-01T00:00:00Z")
+        store.finish("first", "partial")
+        store.start("second", "scheduled", "https://example.org")
+        store.finish("second", "up_to_date")
+        assertEquals(2, store.list().size)
+        assertEquals("private message", store.details("first").single().data["body"].toString().trim('"'))
+        assertEquals(1, store.known("archive").size)
+        now += 31L * 24 * 60 * 60 * 1000
+        assertTrue(store.list().isEmpty())
+        assertTrue(store.details("first").isEmpty())
+        assertEquals(1, store.known("archive").size)
+        store.clear()
+        assertEquals(1, store.known("archive").size)
+    }
+}

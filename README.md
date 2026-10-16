@@ -1,7 +1,7 @@
 # Hermes Bridge
 
-- `apps/call-log-companion` — Android + receiver stack for minimized private
-  call summaries with explicit WireGuard tunnel control and authenticated HTTPS
-  upload.
+- `apps/hermes-bridge` — Android + receiver stack ("Hermes Bridge") for
+  private calls/SMS archiving with authenticated HTTPS and optional embedded
+  WireGuard routing.
 
-[Build and setup](apps/call-log-companion/README.md)
+[Build and setup](apps/hermes-bridge/README.md)

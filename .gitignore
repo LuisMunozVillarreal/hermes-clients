@@ -17,7 +17,7 @@ coverage.xml
 build/
 .DS_Store
 
-# Android (apps/call-log-companion)
+# Android (apps/hermes-bridge)
 .gradle/
 local.properties
 *.iml

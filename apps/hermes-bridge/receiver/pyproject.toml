@@ -1,0 +1,33 @@
+[project]
+name = "call-log-receiver"
+version = "0.1.0"
+description = "Private FastAPI receiver for call and SMS summaries"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.116.0",
+  "uvicorn>=0.34.0",
+  "pydantic>=2.11.0",
+  "orjson>=3.10.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-cov>=5.0.0",
+  "httpx>=0.28.0",
+]
+
+[project.scripts]
+call-log-receiver = "call_log_receiver.main:main"
+
+[build-system]
+requires = ["uv_build>=0.8.0,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--cov=call_log_receiver --cov-report=term-missing --cov-report=xml --cov-fail-under=100"
+filterwarnings = [
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+]
