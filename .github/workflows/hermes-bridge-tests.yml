@@ -5,14 +5,12 @@ on:
     paths:
       - 'apps/hermes-bridge/**'
       - 'Makefile'
-      - 'README.md'
       - '.github/workflows/hermes-bridge-tests.yml'
   push:
     branches: [main]
     paths:
       - 'apps/hermes-bridge/**'
       - 'Makefile'
-      - 'README.md'
       - '.github/workflows/hermes-bridge-tests.yml'
 
 permissions:
