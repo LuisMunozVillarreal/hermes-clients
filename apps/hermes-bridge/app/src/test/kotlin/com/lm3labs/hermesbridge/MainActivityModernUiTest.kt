@@ -267,6 +267,31 @@ class MainActivityModernUiTest {
     }
 
     @Test
+    fun `toolbar title aligns with all three page starts`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val root = activity.findViewById<View>(android.R.id.content)
+            val bar = activity.findViewById<android.view.ViewGroup>(R.id.top_app_bar)
+            val title = (0 until bar.childCount).map { bar.getChildAt(it) }
+                .filterIsInstance<TextView>().single { it.text == activity.getString(R.string.app_name) }
+            val nav = activity.findViewById<BottomNavigationView>(R.id.bottom_navigation)
+            fun start(view: View) = IntArray(2).also { view.getLocationInWindow(it) }[0]
+            for ((tab, page) in listOf(R.id.nav_overview to R.id.page_overview,
+                R.id.nav_synced to R.id.page_synced, R.id.nav_settings to R.id.page_settings)) {
+                nav.selectedItemId = tab
+                root.measure(View.MeasureSpec.makeMeasureSpec(780, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1688, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 780, 1688)
+                val column = activity.findViewById<android.widget.ScrollView>(page).getChildAt(0) as android.view.ViewGroup
+                assertEquals(activity.resources.getResourceEntryName(page), start(column.getChildAt(0)), start(title))
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun `toolbar title is inset below the status bar`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val toolbar = activity.findViewById<View>(R.id.top_app_bar)
