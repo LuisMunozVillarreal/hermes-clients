@@ -1,111 +1,200 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/vpn_editor_root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/surface" android:saveEnabled="false"
-    android:importantForAutofill="noExcludeDescendants">
-    <com.google.android.material.appbar.MaterialToolbar android:id="@+id/vpn_editor_toolbar"
-        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?attr/actionBarSize"
-        app:navigationIcon="@drawable/ic_vpn_back" app:navigationIconTint="@color/on_surface"
-        app:navigationContentDescription="@string/vpn_back" app:title="@string/vpn_create"
-        app:titleTextAppearance="@style/BridgeSettingsToolbarTitle" />
-    <ScrollView android:id="@+id/vpn_editor_scroll" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:saveEnabled="false">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="8dp" android:paddingBottom="28dp">
-            <TextView style="@style/BridgeVpnBody" android:text="@string/settings_vpn_editor_intro" />
-            <com.google.android.material.card.MaterialCardView style="@style/BridgeVpnCard">
-                <LinearLayout style="@style/BridgeVpnPanelContent">
-                    <TextView style="@style/BridgeVpnHeading" android:text="@string/vpn_interface" />
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_private_key_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_private_key">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_private_key_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textPassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/vpn_generate_button" style="@style/BridgeVpnOutlinedButton" android:text="@string/vpn_generate" />
-                    <View style="@style/BridgeVpnRule" />
-                    <TextView style="@style/BridgeVpnBody" android:textAppearance="@style/TextAppearance.Material3.LabelLarge"
-                        android:textColor="@color/on_surface" android:text="@string/vpn_public_key" />
-                    <TextView android:id="@+id/vpn_public_preview" style="@style/BridgeVpnBody" android:fontFamily="monospace" android:saveEnabled="false" android:text="@string/vpn_public_key_empty" />
-                    <com.google.android.material.button.MaterialButton android:id="@+id/vpn_copy_public_button" style="@style/BridgeVpnTextButton" android:enabled="false" android:text="@string/vpn_copy_public" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView style="@style/BridgeVpnCard">
-                <LinearLayout style="@style/BridgeVpnPanelContent">
-                    <TextView style="@style/BridgeVpnHeading" android:text="@string/settings_vpn_addressing" />
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_addresses_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_addresses" app:helperText="@string/vpn_addresses_help">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_addresses_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_dns_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_dns" app:helperText="@string/vpn_dns_help">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_dns_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_listen_port_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_listen_port">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_listen_port_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_mtu_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_mtu">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_mtu_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView style="@style/BridgeVpnCard">
-                <LinearLayout style="@style/BridgeVpnPanelContent">
-                    <TextView style="@style/BridgeVpnHeading" android:text="@string/vpn_peer" />
-                    <TextView style="@style/BridgeVpnBody" android:text="@string/settings_vpn_peer_note" />
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_peer_public_key_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_peer_public_key">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_peer_public_key_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_preshared_key_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_preshared_key">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_preshared_key_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textPassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_endpoint_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_endpoint" app:helperText="@string/vpn_endpoint_help">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_endpoint_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_allowed_ips_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_allowed_ips" app:helperText="@string/vpn_allowed_ips_help">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_allowed_ips_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                    <com.google.android.material.textfield.TextInputLayout android:id="@+id/vpn_keepalive_layout"
-                        style="@style/BridgeVpnField" android:hint="@string/vpn_keepalive">
-                        <com.google.android.material.textfield.TextInputEditText android:id="@+id/vpn_keepalive_input"
-                            android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textVisiblePassword"
-                            android:maxLines="1" android:maxLength="4096" android:saveEnabled="false" android:importantForAutofill="no"
-                            android:imeOptions="flagNoPersonalizedLearning|actionNext" />
-                    </com.google.android.material.textfield.TextInputLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <TextView android:id="@+id/vpn_editor_feedback" style="@style/BridgeVpnBody" android:accessibilityLiveRegion="polite" android:saveEnabled="false" />
-            <com.google.android.material.button.MaterialButton android:id="@+id/vpn_save_button" style="@style/BridgeVpnButton" android:text="@string/vpn_manual_save" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/vpn_editor_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:importantForAutofill="noExcludeDescendants"
+    android:orientation="vertical"
+    android:saveEnabled="false">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/vpn_editor_toolbar"
+        style="@style/SettingsToolbar"
+        app:title="@string/vpn_create" />
+
+    <ScrollView
+        android:id="@+id/vpn_editor_scroll"
+        style="@style/SettingsScroll"
+        android:saveEnabled="false">
+
+        <LinearLayout style="@style/SettingsContent">
+            <LinearLayout style="@style/BridgeGroup">
+                <TextView
+                    style="@style/SettingsHeading"
+                    android:drawableStart="@drawable/bridge_vpn"
+                    android:text="@string/vpn_interface" />
+
+                <TextView
+                    style="@style/BridgeLine"
+                    android:text="@string/settings_keys_help" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_private_key_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_private_key">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_private_key_input"
+                        style="@style/BridgeVpnInput"
+                        android:inputType="textPassword" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/vpn_generate_button"
+                    style="@style/SettingsOutline"
+                    android:text="@string/vpn_generate" />
+
+                <View style="@style/SettingsDivider" />
+
+                <TextView
+                    style="@style/SettingsHeading"
+                    android:text="@string/vpn_public_key"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/vpn_public_preview"
+                    style="@style/BridgeLine"
+                    android:breakStrategy="simple"
+                    android:saveEnabled="false"
+                    android:text="@string/vpn_public_key_empty" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/vpn_copy_public_button"
+                    style="@style/SettingsTextAction"
+                    android:enabled="false"
+                    android:text="@string/vpn_copy_public" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/BridgeGroup">
+                <TextView
+                    style="@style/SettingsHeading"
+                    android:drawableStart="@drawable/bridge_permissions"
+                    android:text="@string/settings_network" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_addresses_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_addresses"
+                    app:helperText="@string/vpn_addresses_help">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_addresses_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_dns_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_dns"
+                    app:helperText="@string/vpn_dns_help">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_dns_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_listen_port_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_listen_port">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_listen_port_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_mtu_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_mtu">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_mtu_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/BridgeGroup">
+                <TextView
+                    style="@style/SettingsHeading"
+                    android:drawableStart="@drawable/bridge_receiver"
+                    android:text="@string/vpn_peer" />
+
+                <TextView
+                    style="@style/BridgeLine"
+                    android:text="@string/vpn_manual_peer_help" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_peer_public_key_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_peer_public_key">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_peer_public_key_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_preshared_key_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_preshared_key">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_preshared_key_input"
+                        style="@style/BridgeVpnInput"
+                        android:inputType="textPassword" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_endpoint_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_endpoint"
+                    app:helperText="@string/vpn_endpoint_help">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_endpoint_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_allowed_ips_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_allowed_ips"
+                    app:helperText="@string/vpn_allowed_ips_help">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_allowed_ips_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/vpn_keepalive_layout"
+                    style="@style/SettingsField"
+                    android:hint="@string/vpn_keepalive">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/vpn_keepalive_input"
+                        style="@style/BridgeVpnInput" />
+                </com.google.android.material.textfield.TextInputLayout>
+            </LinearLayout>
+
+            <TextView
+                style="@style/BridgeLine"
+                android:layout_marginHorizontal="4dp"
+                android:text="@string/settings_save_vpn_help" />
+
+            <TextView
+                android:id="@+id/vpn_editor_feedback"
+                style="@style/SettingsFeedback"
+                android:layout_marginHorizontal="4dp"
+                android:layout_marginTop="6dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/vpn_save_button"
+                style="@style/SettingsAction"
+                android:layout_marginTop="0dp"
+                android:text="@string/vpn_manual_save" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

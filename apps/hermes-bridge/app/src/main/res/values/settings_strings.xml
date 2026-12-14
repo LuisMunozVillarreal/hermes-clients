@@ -1,0 +1,49 @@
+<resources>
+    <string name="settings_destination">Destination</string>
+    <string name="settings_loading_receiver">Loading saved receiver…</string>
+    <string name="settings_no_receiver">No saved receiver</string>
+    <string name="settings_receiver_intro">Enter the HTTPS address and token for your private receiver. Bridge checks them before sending any phone data.</string>
+    <string name="settings_receiver_edit">Edit</string>
+    <string name="settings_origin">HTTPS origin</string>
+    <string name="settings_origin_hint">Use the server address without a path, such as https://example.com</string>
+    <string name="settings_token">Token</string>
+    <string name="settings_token_new">Enter the bearer token for this receiver.</string>
+    <string name="settings_token_saved">Leave blank to keep the saved token.</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_cancel_edit">Cancel editing</string>
+    <string name="settings_test">Test saved receiver</string>
+    <string name="settings_cancel_operation">Cancel operation</string>
+    <string name="settings_service_initial">Service: not checked</string>
+    <string name="settings_vpn_link">VPN settings</string>
+    <string name="settings_route_hint">If your receiver needs a private route, set up the VPN before saving.</string>
+
+    <string name="settings_data_info">Allow calls, SMS including drafts, or both. Contacts add names to matching records.</string>
+    <string name="settings_restrictions">On some devices the installer must allow call log or SMS access before you can grant it here.</string>
+    <string name="settings_contacts">Contacts, optional</string>
+    <string name="settings_allow">%1$s: allow</string>
+    <string name="settings_granted">%1$s: granted</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_info">Notifications show sync problems and let you cancel work. Without them, Android may only show active work in Task Manager. Bridge won’t keep asking.</string>
+    <string name="settings_notifications_action">Allow notifications</string>
+
+    <string name="settings_version">Version %1$s, build %2$d</string>
+    <string name="settings_connect">Connecting a receiver</string>
+    <string name="settings_connect_info">If the receiver needs a VPN, set it up first. Save checks the new address and token without uploading records. Test always uses the saved receiver.</string>
+    <string name="settings_schedule">When sync runs</string>
+    <string name="settings_schedule_info">Bridge tries about once an hour over Wi-Fi or cellular. Android may delay background work. Use Sync now to start an attempt yourself.</string>
+    <string name="settings_archive">What gets archived</string>
+    <string name="settings_archive_info">Bridge sends available call history, including unknown callers, and SMS, including drafts, to your private receiver. It collects no MMS, RCS or voice recordings.</string>
+    <string name="settings_history">History and backups</string>
+    <string name="settings_history_info">History keeps encrypted records of confirmed changes for 30 days. Clearing it never deletes the server archive. Once local history expires, you need a server backup to recover records deleted from your phone.</string>
+    <string name="settings_duplicates">If Android changes a record ID or Bridge cannot match a sent message to a draft, Bridge keeps both records. Restores can include duplicates.</string>
+    <string name="settings_privacy">Keys and privacy</string>
+    <string name="settings_privacy_info">Android Keystore protects tokens, VPN keys and local history. Unsaved secrets survive rotation in memory, but disappear if Android stops the app process. Screenshots can include revealed secrets and phone data.</string>
+    <string name="settings_vpn_sharing">Sharing the VPN slot</string>
+    <string name="settings_vpn_info">Bridge checks the current route first and leaves a visible VPN alone. Android shares one VPN slot, even with the testing app. Starting another VPN during consent or connection can still displace one of them.</string>
+    <string name="settings_device_info">Permission restrictions and background limits vary by device. Check both on the phone you use for sync.</string>
+
+    <string name="settings_tunnel">WireGuard</string>
+    <string name="settings_network">Network</string>
+    <string name="settings_keys_help">Use the private key for this phone or generate a new pair. Share only the public key with your VPN administrator.</string>
+    <string name="settings_save_vpn_help">Saving replaces the tunnel on this phone. Android may ask for VPN permission next.</string>
+</resources>

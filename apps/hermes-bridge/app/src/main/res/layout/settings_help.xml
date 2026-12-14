@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/SettingsContent">
+
+    <LinearLayout
+        style="@style/BridgeGroup"
+        android:background="@drawable/bridge_hero"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="20dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                style="@style/SettingsHeading"
+                android:text="@string/app_name"
+                android:textColor="@android:color/white"
+                android:textSize="21sp" />
+
+            <TextView
+                android:id="@+id/settings_version"
+                style="@style/BridgeLine"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <ImageView
+            android:layout_width="92dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:src="@drawable/bridge_span" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_receiver"
+            android:text="@string/settings_connect" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_connect_info" />
+
+        <View style="@style/SettingsDivider" />
+
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_clock"
+            android:text="@string/settings_schedule" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_schedule_info" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_sms"
+            android:text="@string/settings_archive" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_archive_info" />
+
+        <View style="@style/SettingsDivider" />
+
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_clock"
+            android:text="@string/settings_history" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_history_info" />
+        <TextView
+            style="@style/BridgeLine"
+            android:layout_marginTop="8dp"
+            android:text="@string/settings_duplicates" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_permissions"
+            android:text="@string/settings_privacy" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_privacy_info" />
+
+        <View style="@style/SettingsDivider" />
+
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_vpn"
+            android:text="@string/settings_vpn_sharing" />
+        <TextView style="@style/BridgeLine" android:text="@string/settings_vpn_info" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/BridgeLine"
+        android:layout_marginHorizontal="4dp"
+        android:text="@string/settings_device_info" />
+</LinearLayout>

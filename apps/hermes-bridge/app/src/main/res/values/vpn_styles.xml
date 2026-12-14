@@ -1,85 +1,23 @@
 <resources>
-    <style name="BridgeSettingsToolbarTitle" parent="TextAppearance.Material3.TitleLarge">
-        <item name="android:textColor">@color/on_surface</item>
-        <item name="android:fontFamily">sans-serif-medium</item>
-    </style>
-    <style name="BridgeSettingsSectionTitle" parent="TextAppearance.Material3.TitleLarge">
-        <item name="android:fontFamily">serif</item>
-        <item name="android:textColor">@color/on_surface</item>
-    </style>
-    <style name="BridgeVpnBody">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:textAppearance">@style/TextAppearance.Material3.BodyMedium</item>
-        <item name="android:textColor">@color/on_surface_variant</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="android:lineSpacingExtra">2dp</item>
-    </style>
-    <style name="BridgeVpnHeading" parent="BridgeVpnBody">
-        <item name="android:layout_marginTop">0dp</item>
-        <item name="android:textAppearance">@style/BridgeSettingsSectionTitle</item>
-        <item name="android:textColor">@color/on_surface</item>
-        <item name="android:accessibilityHeading">true</item>
-    </style>
     <style name="BridgeVpnCard" parent="Widget.Material3.CardView.Filled">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">12dp</item>
-        <item name="cardBackgroundColor">@color/panel</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="cardBackgroundColor">@color/surface_container</item>
         <item name="cardCornerRadius">20dp</item>
         <item name="cardElevation">0dp</item>
-        <item name="strokeColor">@color/hairline</item>
-        <item name="strokeWidth">1dp</item>
+        <item name="strokeWidth">0dp</item>
     </style>
-    <style name="BridgeVpnPanelContent">
+
+    <style name="BridgeVpnSection">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:padding">20dp</item>
+        <item name="android:padding">16dp</item>
     </style>
-    <style name="BridgeVpnRule">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">1dp</item>
-        <item name="android:layout_marginTop">12dp</item>
-        <item name="android:background">@color/hairline</item>
-        <item name="android:importantForAccessibility">no</item>
-    </style>
-    <style name="BridgeVpnField" parent="Widget.Material3.TextInputLayout.OutlinedBox">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">12dp</item>
-        <item name="boxCornerRadiusTopStart">12dp</item>
-        <item name="boxCornerRadiusTopEnd">12dp</item>
-        <item name="boxCornerRadiusBottomStart">12dp</item>
-        <item name="boxCornerRadiusBottomEnd">12dp</item>
-    </style>
-    <style name="BridgeVpnButton" parent="Widget.Material3.Button">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">52dp</item>
-        <item name="android:layout_marginTop">12dp</item>
-        <item name="cornerRadius">14dp</item>
-    </style>
-    <style name="BridgeVpnOutlinedButton" parent="Widget.Material3.Button.OutlinedButton">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">52dp</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="cornerRadius">14dp</item>
-    </style>
-    <style name="BridgeVpnTextButton" parent="Widget.Material3.Button.TextButton">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">48dp</item>
-        <item name="android:layout_marginTop">4dp</item>
-    </style>
-    <style name="BridgeSettingsQuietAction" parent="">
-        <item name="materialButtonStyle">@style/BridgeVpnTextButton</item>
-    </style>
-    <style name="BridgeSettingsPrimaryAction" parent="">
-        <item name="materialButtonStyle">@style/BridgeVpnButton</item>
-    </style>
-    <style name="BridgeSettingsFieldTheme" parent="">
-        <item name="textInputStyle">@style/BridgeVpnField</item>
+
+    <style name="BridgeVpnInput" parent="SettingsInput">
+        <item name="android:inputType">textVisiblePassword</item>
+        <item name="android:maxLength">4096</item>
     </style>
 </resources>

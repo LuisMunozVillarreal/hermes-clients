@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/SettingsContent"
+    android:importantForAutofill="noExcludeDescendants">
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_receiver"
+            android:text="@string/settings_destination" />
+
+        <TextView
+            android:id="@+id/settings_receiver_saved"
+            style="@style/BridgeLine"
+            android:text="@string/settings_loading_receiver"
+            android:textColor="@color/on_surface"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/settings_receiver_intro"
+            style="@style/BridgeLine"
+            android:layout_marginTop="6dp"
+            android:text="@string/settings_receiver_intro"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/receiver_edit"
+            style="@style/SettingsAction"
+            android:text="@string/settings_receiver_edit" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/settings_origin_layout"
+            style="@style/SettingsField"
+            android:hint="@string/settings_origin"
+            app:helperText="@string/settings_origin_hint">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@id/edit_base_origin"
+                style="@style/SettingsInput"
+                android:inputType="textUri" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/settings_token_layout"
+            style="@style/SettingsField"
+            android:hint="@string/settings_token"
+            app:endIconMode="password_toggle">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@id/edit_bearer_token"
+                style="@style/SettingsInput"
+                android:imeOptions="flagNoPersonalizedLearning|actionDone"
+                android:inputType="textPassword" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/btn_save"
+            style="@style/SettingsAction"
+            android:text="@string/settings_save" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings_cancel_edit"
+            style="@style/SettingsTextAction"
+            android:text="@string/settings_cancel_edit" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            android:id="@id/tv_settings_feedback"
+            style="@style/SettingsFeedback"
+            android:layout_marginBottom="12dp"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_clock"
+            android:text="@string/connection_title" />
+
+        <TextView
+            android:id="@+id/settings_service"
+            style="@style/BridgeLine"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/settings_service_initial" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/btn_test"
+            style="@style/SettingsOutline"
+            android:text="@string/settings_test" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings_cancel_operation"
+            style="@style/SettingsTextAction"
+            android:text="@string/settings_cancel_operation" />
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/BridgeGroup"
+        android:padding="4dp">
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings_vpn_link"
+            style="@style/BridgeRow"
+            android:drawableStart="@drawable/bridge_vpn"
+            android:drawablePadding="12dp"
+            android:text="@string/settings_vpn_link" />
+
+        <TextView
+            android:id="@+id/settings_route_hint"
+            style="@style/BridgeLine"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="12dp"
+            android:text="@string/settings_route_hint"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

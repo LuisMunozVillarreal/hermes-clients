@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/SettingsContent">
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:text="@string/access_heading" />
+
+        <TextView
+            style="@style/BridgeLine"
+            android:layout_marginBottom="8dp"
+            android:text="@string/settings_data_info" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/btn_permission"
+            style="@style/SettingsPermissionRow"
+            app:icon="@drawable/bridge_calls" />
+
+        <View style="@style/BridgeDivider" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/btn_sms_permission"
+            style="@style/SettingsPermissionRow"
+            app:icon="@drawable/bridge_sms" />
+
+        <View style="@style/BridgeDivider" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings_contacts"
+            style="@style/SettingsPermissionRow"
+            app:icon="@drawable/bridge_permissions" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/BridgeLine"
+        android:layout_marginHorizontal="4dp"
+        android:layout_marginBottom="20dp"
+        android:text="@string/settings_restrictions" />
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView
+            style="@style/SettingsHeading"
+            android:drawableStart="@drawable/bridge_bell"
+            android:text="@string/settings_notifications" />
+
+        <TextView
+            style="@style/BridgeLine"
+            android:text="@string/settings_notifications_info" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings_notifications_action"
+            style="@style/SettingsOutline"
+            android:text="@string/settings_notifications_action"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>
