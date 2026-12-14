@@ -2,6 +2,10 @@ package com.lm3labs.hermesbridge.ui
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
@@ -11,6 +15,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
@@ -25,28 +31,83 @@ import com.lm3labs.hermesbridge.R
 import com.lm3labs.hermesbridge.BuildConfig
 import com.lm3labs.hermesbridge.archive.BridgeOperation
 import com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 open class SettingsPage : ComponentActivity() {
-    protected lateinit var content: LinearLayout
+    private lateinit var content: LinearLayout
+    protected fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
     protected fun page(title: String, back: () -> Unit = { finish() }) {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val toolbar = MaterialToolbar(this).apply {
-            this.title = title; setNavigationIcon(R.drawable.ic_vpn_back)
-            navigationContentDescription = "Back"; setNavigationOnClickListener { back() }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.surface))
         }
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 16, 32, 24) }
-        val scroll = ScrollView(this).apply { addView(content) }
-        root.addView(toolbar); root.addView(scroll)
+        val toolbar = MaterialToolbar(this).apply {
+            this.title = title
+            setTitleTextAppearance(context, R.style.BridgeSettingsToolbarTitle)
+            setTitleTextColor(getColor(R.color.on_surface))
+            setNavigationIcon(R.drawable.ic_vpn_back)
+            setNavigationIconTint(getColor(R.color.on_surface))
+            navigationContentDescription = getString(R.string.vpn_back)
+            setNavigationOnClickListener { back() }
+            minimumHeight = dp(56)
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), 0, dp(20), dp(28))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(content)
+        }
+        root.addView(toolbar, MATCH_PARENT, WRAP_CONTENT)
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(root)
         com.lm3labs.hermesbridge.vpn.applyVpnInsets(root, toolbar, scroll)
     }
-    protected fun label(value: String) = TextView(this).apply {
-        text = value; setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-        setPadding(0,16,0,16); content.addView(this)
+
+    protected fun group(@StringRes title: Int, accent: Boolean = false): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(getColor(if (accent) R.color.primary_container else R.color.panel))
+                if (!accent) setStroke(dp(1), getColor(R.color.hairline))
+            }
+        }
+        content.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        box.addView(TextView(this).apply {
+            setText(title)
+            setTextAppearance(R.style.BridgeSettingsSectionTitle)
+            setTextColor(getColor(if (accent) R.color.on_primary_container else R.color.on_surface))
+            isAccessibilityHeading = true
+        })
+        return box
     }
-    protected fun button(value: String, action: () -> Unit) = MaterialButton(this).apply {
-        text = value; content.addView(this); setOnClickListener { action() }
+
+    protected fun LinearLayout.label(value: String) = TextView(this@SettingsPage).apply {
+        text = value
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+        setTextColor(getColor(R.color.on_surface_variant))
+        this@label.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+    }
+
+    protected fun LinearLayout.rule() {
+        addView(View(context).apply { setBackgroundColor(getColor(R.color.hairline)) },
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { topMargin = dp(8) })
+    }
+
+    protected fun LinearLayout.button(value: String, primary: Boolean = false, action: () -> Unit): MaterialButton {
+        val themed = ContextThemeWrapper(context, if (primary) R.style.BridgeSettingsPrimaryAction else R.style.BridgeSettingsQuietAction)
+        return MaterialButton(themed).apply {
+            text = value
+            if (!primary) gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            this@button.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            setOnClickListener { action() }
+        }
     }
 }
 
@@ -60,6 +121,7 @@ class ReceiverDraft : ViewModel() {
 class ReceiverActivity : SettingsPage() {
     private val model: MainViewModel by viewModels()
     private val draft: ReceiverDraft by viewModels()
+    private lateinit var editor: LinearLayout
     private lateinit var origin: TextInputEditText
     private lateinit var token: TextInputEditText
     private lateinit var originLayout: TextInputLayout
@@ -74,8 +136,11 @@ class ReceiverActivity : SettingsPage() {
         super.onCreate(state)
         page("Receiver") { leave() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = leave() })
-        saved = label("Loading saved receiver…")
-        val service = label("Service: not checked").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val destination = group(R.string.settings_saved_destination, accent = true)
+        saved = destination.label("Loading saved receiver…").apply { setTextColor(getColor(R.color.on_primary_container)) }
+        editor = group(R.string.settings_edit_destination)
+        val connection = group(R.string.settings_connection_check)
+        val service = connection.label("Service: not checked").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared.state.collect { live ->
@@ -85,27 +150,30 @@ class ReceiverActivity : SettingsPage() {
                 }
             }
         }
-        edit = button("Edit") {
+        edit = destination.button("Edit", primary = true) {
             draft.editing = true; draft.origin = model.uiState.value.baseOrigin; draft.token = ""
             origin.setText(draft.origin); token.setText(""); render()
         }.apply { id = R.id.receiver_edit }
         fun field(name: String, secret: Boolean): Pair<TextInputLayout, TextInputEditText> {
-            val layout = TextInputLayout(this).apply { hint = name }
-            val input = TextInputEditText(this).apply {
+            val layout = TextInputLayout(ContextThemeWrapper(this, R.style.BridgeSettingsFieldTheme)).apply {
+                hint = name
+                if (secret) helperText = getString(R.string.settings_token_hint)
+            }
+            val input = TextInputEditText(layout.context).apply {
                 isSaveEnabled = false; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or if(secret) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_URI
             }
             layout.addView(input)
             if(secret) layout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
-            content.addView(layout)
+            editor.addView(layout, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             return layout to input
         }
         field("HTTPS origin", false).let { originLayout = it.first; origin = it.second; origin.id = R.id.edit_base_origin }
-        field("Token, blank keeps saved token", true).let { tokenLayout = it.first; token = it.second; token.id = R.id.edit_bearer_token }
+        field("Token", true).let { tokenLayout = it.first; token = it.second; token.id = R.id.edit_bearer_token }
         origin.setText(draft.origin); token.setText(draft.token)
         origin.doAfterTextChanged { draft.origin = it.toString() }
         token.doAfterTextChanged { draft.token = it.toString() }
-        save = button("Save") saveClick@{
+        save = editor.button("Save", primary = true) saveClick@{
             if (!com.lm3labs.hermesbridge.data.normalizeHttpsOrigin(draft.origin).isValid) {
                 model.saveConfig("", draft.origin, draft.token)
                 feedback.setText(R.string.status_invalid_origin)
@@ -125,11 +193,17 @@ class ReceiverActivity : SettingsPage() {
             }
         }
         save.id = R.id.btn_save
-        discard = button("Cancel editing") { leaveEditor(false) }
-        button("Test saved receiver") { model.testConnection() }.id = R.id.btn_test
-        cancel = button("Cancel operation") { model.cancelSync() }
-        button("VPN settings") { startActivity(Intent(this, EmbeddedVpnSettingsActivity::class.java)) }
-        feedback = label("").apply { id = R.id.tv_settings_feedback; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        discard = editor.button("Cancel editing") { leaveEditor(false) }
+        feedback = connection.label("").apply {
+            id = R.id.tv_settings_feedback
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
+            doAfterTextChanged { visibility = if (it.isNullOrEmpty()) View.GONE else View.VISIBLE }
+        }
+        connection.button("Test saved receiver") { model.testConnection() }.id = R.id.btn_test
+        cancel = connection.button("Cancel operation") { model.cancelSync() }
+        connection.rule()
+        connection.button("VPN settings") { startActivity(Intent(this, EmbeddedVpnSettingsActivity::class.java)) }
         render()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -147,6 +221,7 @@ class ReceiverActivity : SettingsPage() {
     }
     private fun render() {
         val visible = if(draft.editing) View.VISIBLE else View.GONE
+        editor.visibility = visible
         originLayout.visibility = visible; tokenLayout.visibility = visible; save.visibility = visible; discard.visibility = visible
         edit.visibility = if(draft.editing) View.GONE else View.VISIBLE
     }
@@ -165,23 +240,39 @@ class PermissionsActivity : SettingsPage() {
     private val request = registerForActivityResult(ActivityResultContracts.RequestPermission()) { recreate() }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state); page("Permissions")
-        label("Calls and SMS work independently. Contacts are optional and only enrich matching records. Call and SMS access may require installer allowlisting on this device.")
-        for((name, permission) in listOf("Calls" to Manifest.permission.READ_CALL_LOG, "SMS" to Manifest.permission.READ_SMS, "Contacts, optional" to Manifest.permission.READ_CONTACTS)) {
-            button(name + if(checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) ": granted" else ": allow") { request.launch(permission) }.apply { if(permission == Manifest.permission.READ_CALL_LOG) id = R.id.btn_permission; if(permission == Manifest.permission.READ_SMS) id = R.id.btn_sms_permission }
+        val records = group(R.string.settings_phone_records)
+        records.label(getString(R.string.settings_phone_access))
+        for ((name, permission) in listOf("Calls" to Manifest.permission.READ_CALL_LOG, "SMS" to Manifest.permission.READ_SMS, "Contacts, optional" to Manifest.permission.READ_CONTACTS)) {
+            records.rule()
+            val granted = checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            records.button(name + if (granted) ": granted" else ": allow") { request.launch(permission) }.apply {
+                if (permission == Manifest.permission.READ_CALL_LOG) id = R.id.btn_permission
+                if (permission == Manifest.permission.READ_SMS) id = R.id.btn_sms_permission
+            }
         }
-        label("Notifications show background problems and Cancel. If denied, Android may show foreground work only in Task Manager. Bridge does not repeatedly prompt.")
-        if(android.os.Build.VERSION.SDK_INT >= 33) button("Allow notifications") { request.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        val notifications = group(R.string.settings_notifications)
+        notifications.label(getString(R.string.settings_notification_access))
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            notifications.rule()
+            notifications.button("Allow notifications") { request.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
     }
 }
 
 class HelpActivity : SettingsPage() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state); page("Help / About")
-        label("Hermes Bridge ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}")
-        label("Sync attempts run approximately hourly on Wi-Fi or cellular, subject to Android scheduling and quotas. Sync now starts an explicit attempt. History retains encrypted acknowledged changes for 30 days; clearing it never deletes the server archive.")
-        label("Configure the VPN first if receiver validation needs a private route. Receiver Save validates the candidate without uploading. Test always uses the saved receiver. Calls and SMS include available history, including drafts and unknown callers. No MMS, RCS or voice is collected.")
-        label("Bridge authenticates the current route first and never intentionally replaces another app's visible VPN. Android cannot atomically guard against another VPN starting between inspection and consent or establishment. A separate testing app still shares Android's VPN slot.")
-        label("Changed provider IDs and uncertain draft transitions are preserved separately. Universal duplicate-free restore is not guaranteed. Server backups are needed for records deleted from the phone after their local history expires.")
-        label("Tokens, VPN keys and local history use Android Keystore. Draft secrets survive rotation only in memory and are discarded on process loss. Android permission restrictions and device-specific background behaviour require device verification.")
+        group(R.string.app_name, accent = true).label("${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}").apply {
+            setTextColor(getColor(R.color.on_primary_container))
+        }
+        fun topic(@StringRes title: Int, @StringRes first: Int, @StringRes second: Int) {
+            val section = group(title)
+            section.label(getString(first))
+            section.label(getString(second))
+        }
+        topic(R.string.settings_sync_history, R.string.settings_sync_schedule, R.string.settings_sync_history_detail)
+        topic(R.string.settings_receiver_vpn, R.string.settings_receiver_validation, R.string.settings_vpn_ownership)
+        topic(R.string.settings_archive, R.string.settings_archive_scope, R.string.settings_archive_restore)
+        topic(R.string.settings_privacy, R.string.settings_secrets, R.string.settings_device_limits)
     }
 }

@@ -56,7 +56,13 @@ class MainActivityModernUiTest {
         try {
             started.await()
             repeat(50) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
-            assertTrue(controller.get().findViewById<Button>(R.id.btn_cancel_sync).isEnabled)
+            val cancel = controller.get().findViewById<Button>(R.id.btn_cancel_sync)
+            assertTrue(cancel.isShown && cancel.isEnabled)
+            val nav = controller.get().findViewById<BottomNavigationView>(R.id.bottom_navigation)
+            nav.selectedItemId = R.id.nav_synced
+            assertTrue(cancel.isShown)
+            nav.selectedItemId = R.id.nav_settings
+            assertFalse(cancel.isShown)
             assertFalse(controller.get().findViewById<Button>(R.id.btn_sync).isEnabled)
         } finally { job.cancel(); job.join(); controller.pause().stop().destroy() }
     }
@@ -209,7 +215,7 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `about remains discoverable and cancel is hidden only in settings`() {
+    fun `idle Home prioritises setup and hides inactive cancellation`() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val about = activity.findViewById<Button>(R.id.btn_about)
         val cancel = activity.findViewById<Button>(R.id.btn_cancel_sync)
@@ -217,12 +223,16 @@ class MainActivityModernUiTest {
         val navigation = activity.findViewById<BottomNavigationView>(R.id.bottom_navigation)
 
         assertEquals("About", about.text.toString())
-        assertEquals(View.VISIBLE, cancel.visibility)
+        assertFalse(cancel.isShown)
+        assertTrue(activity.findViewById<Button>(R.id.btn_receiver_setup).isShown)
+        assertFalse(activity.findViewById<Button>(R.id.btn_sync).isShown)
+        activity.findViewById<Button>(R.id.btn_view_synced).performClick()
+        assertEquals(R.id.nav_synced, navigation.selectedItemId)
         assertFalse(cancel.isEnabled)
         assertEquals(persistentControls, cancel.parent)
 
         navigation.selectedItemId = R.id.nav_synced
-        assertEquals(View.VISIBLE, persistentControls.visibility)
+        assertFalse(cancel.isShown)
         navigation.selectedItemId = R.id.nav_settings
         assertEquals(View.GONE, persistentControls.visibility)
 

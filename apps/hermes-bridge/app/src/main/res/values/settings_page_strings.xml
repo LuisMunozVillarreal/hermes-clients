@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_saved_destination">Saved destination</string>
+    <string name="settings_token_hint">Leave blank to keep the saved token.</string>
+    <string name="settings_edit_destination">Edit destination</string>
+    <string name="settings_connection_check">Connection check</string>
+    <string name="settings_phone_records">Phone records</string>
+    <string name="settings_phone_access">Allow calls, SMS or both. Contacts add names to matching records. Some devices require the installer to allow call or SMS access first.</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notification_access">Notifications report background problems and let you cancel work. If you decline, Android may show running work only in Task Manager. Bridge will not keep asking.</string>
+    <string name="settings_sync_history">Sync and history</string>
+    <string name="settings_sync_schedule">Bridge tries to sync about once an hour over Wi-Fi or cellular, subject to Android scheduling and quotas. Choose Sync now to start an attempt yourself.</string>
+    <string name="settings_sync_history_detail">History keeps acknowledged changes encrypted for 30 days. Clearing it does not delete the server archive.</string>
+    <string name="settings_receiver_vpn">Receiver and VPN</string>
+    <string name="settings_receiver_validation">Save checks the new receiver without uploading phone records. Test checks the saved receiver. Set up the VPN first if the receiver needs a private route.</string>
+    <string name="settings_vpn_ownership">Bridge checks the current route first and will not deliberately replace another visible VPN. Android cannot prevent a second VPN from starting at the same time. Even a separate testing app shares the same VPN slot.</string>
+    <string name="settings_archive">What gets archived</string>
+    <string name="settings_archive_scope">Bridge archives available calls and SMS, including unknown callers and drafts. It does not collect MMS, RCS or voice.</string>
+    <string name="settings_archive_restore">Bridge keeps separate records when provider IDs change or it cannot match a draft. A restore may contain duplicates. Keep server backups for records that no longer exist on the phone and have expired from local history.</string>
+    <string name="settings_privacy">On this device</string>
+    <string name="settings_secrets">Android Keystore protects tokens, VPN keys and local history. Unsaved secrets stay in memory across rotation and disappear if the process ends. Revealed secrets can appear in screenshots.</string>
+    <string name="settings_device_limits">Permission limits and background scheduling vary by device. Check both on the phone you use.</string>
+    <string name="settings_vpn_addressing">Interface network</string>
+    <string name="settings_vpn_configuration">Tunnel configuration</string>
+    <string name="settings_vpn_editor_intro">Saving replaces the tunnel configuration. It does not connect the VPN or grant Android permission.</string>
+    <string name="settings_vpn_peer_note">Ask your VPN administrator to register the interface public key on the server. Bridge supports one peer.</string>
+</resources>
