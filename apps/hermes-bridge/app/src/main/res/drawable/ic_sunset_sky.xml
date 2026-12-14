@@ -1,0 +1,16 @@
+<vector xmlns:aapt="http://schemas.android.com/aapt"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="150" android:viewportHeight="150">
+    <!-- The central 100 units are the visible 72dp adaptive viewport. -->
+    <group android:translateX="25" android:translateY="25">
+        <path android:pathData="M-25,-25H125V125H-25Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="0" android:startY="0" android:endX="80" android:endY="100"
+                    android:startColor="#105555" android:endColor="#092C35" />
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#1B6E69" android:pathData="M-25,60H0Q24,44 49,59T100,50H125V125H-25Z" />
+        <path android:fillColor="#165554" android:pathData="M-25,78H0Q40,62 65,70T100,63H125V125H-25Z" />
+    </group>
+</vector>
