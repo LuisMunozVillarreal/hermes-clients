@@ -7,6 +7,7 @@ import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
@@ -267,14 +268,17 @@ class MainActivityModernUiTest {
     }
 
     @Test
-    fun `toolbar title aligns with all three page starts`() {
+    @Config(qualifiers = "w390dp-h844dp-xhdpi")
+    fun `Sunset icon aligns with all three pages and leaves room for the title and About`() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val activity = controller.get()
             val root = activity.findViewById<View>(android.R.id.content)
             val bar = activity.findViewById<android.view.ViewGroup>(R.id.top_app_bar)
-            val title = (0 until bar.childCount).map { bar.getChildAt(it) }
-                .filterIsInstance<TextView>().single { it.text == activity.getString(R.string.app_name) }
+            val title = bar.descendants.filterIsInstance<TextView>().single { it.text == activity.getString(R.string.app_name) }
+            val icon = bar.descendants.filterIsInstance<android.widget.ImageView>().single()
+            val about = activity.findViewById<Button>(R.id.btn_about)
+            val density = activity.resources.displayMetrics.density
             val nav = activity.findViewById<BottomNavigationView>(R.id.bottom_navigation)
             fun start(view: View) = IntArray(2).also { view.getLocationInWindow(it) }[0]
             for ((tab, page) in listOf(R.id.nav_overview to R.id.page_overview,
@@ -284,7 +288,12 @@ class MainActivityModernUiTest {
                     View.MeasureSpec.makeMeasureSpec(1688, View.MeasureSpec.EXACTLY))
                 root.layout(0, 0, 780, 1688)
                 val column = activity.findViewById<android.widget.ScrollView>(page).getChildAt(0) as android.view.ViewGroup
-                assertEquals(activity.resources.getResourceEntryName(page), start(column.getChildAt(0)), start(title))
+                assertEquals(activity.resources.getResourceEntryName(page), start(column.getChildAt(0)), start(icon))
+                assertTrue(icon.isShown && icon.drawable is android.graphics.drawable.AdaptiveIconDrawable)
+                assertEquals((28 * density).toInt(), icon.width)
+                assertEquals(icon.width, icon.height)
+                assertEquals((10 * density).toInt(), start(title) - start(icon) - icon.width)
+                assertTrue(about.isShown && start(title) + title.width <= start(about))
             }
         } finally {
             controller.pause().stop().destroy()
