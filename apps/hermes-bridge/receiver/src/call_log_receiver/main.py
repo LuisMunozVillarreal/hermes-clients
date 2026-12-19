@@ -1,43 +1,26 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import ipaddress
 import logging
 import os
 import re
 import secrets
 import stat
-import tempfile
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 import orjson
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 import uvicorn
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-LOGGER: Final = logging.getLogger("call_log_receiver")
-# Sized above the worst-case valid unified payload: 500 contacts (120-character names) plus
-# 500 SMS messages (4000-character bodies and 320-character addresses). Each character can be
-# up to 4 UTF-8 bytes, so the theoretical worst case is roughly
-#   500 × (4000 + 320 + ~80) × 4  ≈ 8.8 MiB  (messages)
-# + 500 × (120 + ~60) × 4         ≈ 0.4 MiB  (contacts)
-# ≈ 9.2 MiB before JSON structure. 16 MiB keeps a comfortable margin while still bounded.
+from .archive import install_archive
+
 MAX_BODY_BYTES: Final = 16 * 1024 * 1024
-MAX_CONTACTS: Final = 500
-MAX_CONTACT_NAME_LENGTH: Final = 120
-MAX_SMS_MESSAGES: Final = 500
-MAX_ADDRESS_LENGTH: Final = 320
-MAX_BODY_LENGTH: Final = 4000
-MIN_TIMESTAMP: Final = datetime(2000, 1, 1, tzinfo=timezone.utc)
-MAX_CLOCK_SKEW: Final = timedelta(minutes=5)
-AUTHENTICATED_PATHS: Final = frozenset({"/v1/health", "/v1/phone-data", "/v1/call-summaries"})
+AUTHENTICATED_PATHS: Final = frozenset({"/archive", "/reconcile", "/batches"})
 BEARER_TOKEN_PATTERN: Final = re.compile(r"^[A-Za-z0-9._~+\-/]+={0,2}$")
 PRIVATE_BIND_NETWORKS: Final = tuple(
     ipaddress.ip_network(network)
@@ -75,8 +58,7 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        path = scope.get("path")
-        if path not in AUTHENTICATED_PATHS and not str(path).startswith("/v2/"):
+        if scope["path"] not in AUTHENTICATED_PATHS:
             await self.app(scope, receive, send)
             return
 
@@ -151,116 +133,6 @@ def _headers_are_authorized(headers: list[tuple[bytes, bytes]], expected_token: 
     return False
 
 
-def _normalize_datetime(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        raise ValueError("missing timezone")
-    max_date = datetime.now(tz=value.tzinfo) + MAX_CLOCK_SKEW
-    if value < MIN_TIMESTAMP or value > max_date:
-        raise ValueError("timestamp out of range")
-    return value
-
-
-class ContactSummary(BaseModel):
-    contact: StrictStr = Field(min_length=1, max_length=MAX_CONTACT_NAME_LENGTH)
-    last_call_at: datetime
-    last_direction: Literal["incoming", "outgoing", "missed", "other"]
-    call_count: StrictInt = Field(ge=1, le=10000)
-
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("contact")
-    @classmethod
-    def trim_and_validate_contact(cls, value: str) -> str:
-        trimmed = value.strip()
-        if not trimmed:
-            raise ValueError("invalid contact")
-        return trimmed
-
-    @field_validator("last_call_at", mode="before")
-    @classmethod
-    def require_last_call_string(cls, value: object) -> object:
-        if not isinstance(value, str):
-            raise ValueError("timestamp must be an ISO-8601 string")
-        return value
-
-    @field_validator("last_call_at")
-    @classmethod
-    def validate_last_call_at(cls, value: datetime) -> datetime:
-        return _normalize_datetime(value)
-
-
-class SmsMessage(BaseModel):
-    address: StrictStr = Field(min_length=1, max_length=MAX_ADDRESS_LENGTH)
-    body: StrictStr = Field(max_length=MAX_BODY_LENGTH)
-    timestamp: datetime
-    direction: Literal["incoming", "outgoing", "other"]
-    read: StrictBool
-
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("address")
-    @classmethod
-    def trim_and_validate_address(cls, value: str) -> str:
-        trimmed = value.strip()
-        if not trimmed:
-            raise ValueError("invalid address")
-        return trimmed
-
-    @field_validator("timestamp", mode="before")
-    @classmethod
-    def require_timestamp_string(cls, value: object) -> object:
-        if not isinstance(value, str):
-            raise ValueError("timestamp must be an ISO-8601 string")
-        return value
-
-    @field_validator("timestamp")
-    @classmethod
-    def validate_timestamp(cls, value: datetime) -> datetime:
-        return _normalize_datetime(value)
-
-
-class CallSummariesPayload(BaseModel):
-    generated_at: datetime
-    contacts: list[ContactSummary] | None = Field(default=None, max_length=MAX_CONTACTS)
-    messages: list[SmsMessage] | None = Field(default=None, max_length=MAX_SMS_MESSAGES)
-
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("generated_at", mode="before")
-    @classmethod
-    def require_generated_string(cls, value: object) -> object:
-        if not isinstance(value, str):
-            raise ValueError("timestamp must be an ISO-8601 string")
-        return value
-
-    @field_validator("generated_at")
-    @classmethod
-    def validate_generated_at(cls, value: datetime) -> datetime:
-        return _normalize_datetime(value)
-
-    @model_validator(mode="after")
-    def validate_call_order(self) -> "CallSummariesPayload":
-        if self.contacts is not None and any(
-            contact.last_call_at > self.generated_at for contact in self.contacts
-        ):
-            raise ValueError("call timestamp after snapshot generation")
-        return self
-
-    @model_validator(mode="after")
-    def validate_message_order(self) -> "CallSummariesPayload":
-        if self.messages is not None and any(
-            message.timestamp > self.generated_at for message in self.messages
-        ):
-            raise ValueError("message timestamp after snapshot generation")
-        return self
-
-
-@dataclass(frozen=True)
-class ReceiverConfig:
-    token: str = field(repr=False)
-    output_path: Path
-
-
 def _validation_error_handler(_: Request, __: RequestValidationError) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -285,111 +157,9 @@ def create_secret_guard(expected: str):
     return authorize
 
 
-def _ensure_parent_directory(path: Path) -> None:
-    parent = path.parent
-    if parent == path:
-        raise ConfigError("invalid output parent")
-    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if stat.S_IMODE(parent.stat().st_mode) & 0o077:
-        raise ConfigError("output parent must be private")
-
-
-def _fsync_parent_directory(parent: Path) -> None:
-    parent_fd = os.open(str(parent), os.O_RDONLY)
-    try:
-        os.fsync(parent_fd)
-    finally:
-        os.close(parent_fd)
-
-
-def _write_atomic_json(path: Path, payload: dict[str, object]) -> None:
-    _ensure_parent_directory(path)
-    encoded = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS | orjson.OPT_UTC_Z) + b"\n"
-    temp_path: Path | None = None
-
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            temp_path = Path(tmp.name)
-            tmp.write(encoded)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-
-        os.chmod(temp_path, 0o600)
-        os.replace(temp_path, path)
-        _fsync_parent_directory(path.parent)
-    finally:
-        if temp_path is not None and temp_path.exists():
-            temp_path.unlink(missing_ok=True)
-
-
-def _parse_snapshot_time(value: object) -> datetime:
-    if not isinstance(value, str):
-        raise ConfigError("invalid stored snapshot")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ConfigError("invalid stored snapshot") from exc
-    if parsed.tzinfo is None:
-        raise ConfigError("invalid stored snapshot")
-    return parsed
-
-
-def _write_if_newer(
-    path: Path,
-    payload: dict[str, object],
-    *,
-    preserve_existing_contacts: bool = False,
-    preserve_existing_messages: bool = False,
-) -> bool:
-    _ensure_parent_directory(path)
-    lock_path = path.parent / f".{path.name}.lock"
-    with lock_path.open("a+b") as lock_handle:
-        os.chmod(lock_path, 0o600)
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
-        existing: dict[str, object] | None = None
-        if path.exists():
-            if path.is_symlink() or not path.is_file() or stat.S_IMODE(path.stat().st_mode) != 0o600:
-                raise ConfigError("stored snapshot must be a private regular file")
-            try:
-                existing = orjson.loads(path.read_bytes())
-            except (OSError, orjson.JSONDecodeError) as exc:
-                raise ConfigError("invalid stored snapshot") from exc
-            if not isinstance(existing, dict):
-                raise ConfigError("invalid stored snapshot")
-            if _parse_snapshot_time(existing.get("generated_at")) >= _parse_snapshot_time(
-                payload.get("generated_at"),
-            ):
-                return False
-        # A category the client omitted (permission not granted) is carried forward from the
-        # existing snapshot so a partial upload cannot silently wipe previously stored data.
-        # Existing data was written from an already-validated payload by this receiver (0600 +
-        # symlink-checked); re-validating would reject legitimate stored data if validation rules
-        # ever evolve, so it is deliberately skipped.
-        merged = dict(payload)
-        if preserve_existing_contacts:
-            merged["contacts"] = existing.get("contacts", []) if existing else []
-        else:
-            merged.setdefault("contacts", [])
-        if preserve_existing_messages:
-            merged["messages"] = existing.get("messages", []) if existing else []
-        else:
-            merged.setdefault("messages", [])
-        _write_atomic_json(path, merged)
-        return True
-
-
-def build_app(token: str, output_path: Path, *, archive_path: Path | None = None,
-              environment: str = "production") -> FastAPI:
+def build_app(token: str, archive_path: Path, *, environment: str = "production") -> FastAPI:
     if len(token) not in range(32, 4097) or BEARER_TOKEN_PATTERN.fullmatch(token) is None:
         raise ConfigError("CALL_LOG_INGEST_TOKEN required")
-
-    if archive_path is not None and archive_path.resolve() == output_path.resolve():
-        raise ConfigError("archive and legacy output must use separate paths")
 
     app = FastAPI(
         title="call-log-receiver",
@@ -400,38 +170,7 @@ def build_app(token: str, output_path: Path, *, archive_path: Path | None = None
     app.add_middleware(BodyLimitMiddleware, expected_token=token)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
 
-    authorize = create_secret_guard(token)
-
-    @app.get("/v1/health")
-    def health(_: None = Depends(authorize)):
-        return {"status": "ok"}
-
-    def store_snapshot(payload: CallSummariesPayload) -> dict[str, str]:
-        # A category is preserved when it is absent OR explicitly null; only a provided list
-        # (including an empty one) replaces it. This keeps the "no permission => preserve" and
-        # "granted but empty => wipe" semantics distinct regardless of how a client encodes
-        # "not provided".
-        if not _write_if_newer(
-            output_path,
-            payload.model_dump(mode="json", exclude_none=True),
-            preserve_existing_contacts=payload.contacts is None,
-            preserve_existing_messages=payload.messages is None,
-        ):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale snapshot")
-        return {"status": "accepted"}
-
-    @app.post("/v1/call-summaries", status_code=201)
-    def upload_call_summaries(payload: CallSummariesPayload, _: None = Depends(authorize)):
-        return store_snapshot(payload)
-
-    @app.post("/v1/phone-data", status_code=201)
-    def upload_phone_data(payload: CallSummariesPayload, _: None = Depends(authorize)):
-        return store_snapshot(payload)
-
-    if archive_path is not None:
-        from .archive import install_archive
-        install_archive(app, authorize, archive_path, environment)
-
+    install_archive(app, create_secret_guard(token), archive_path, environment)
     return app
 
 
@@ -439,8 +178,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", help="WireGuard bind host")
     parser.add_argument("--port", type=int, default=8443)
-    parser.add_argument("--output", help="Legacy output snapshot path")
-    parser.add_argument("--archive", help="Opt-in v2 archive database path")
+    parser.add_argument("--archive", help="SQLite archive database path")
     parser.add_argument("--environment", choices=("production", "sandbox"), help="Archive environment")
     parser.add_argument("--cert", help="Path to PEM certificate")
     parser.add_argument("--key", help="Path to PEM key")
@@ -482,7 +220,7 @@ def _validate_tls_files(cert: str, key: str) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = build_argument_parser().parse_args(argv)
     token = _resolve_required_value(None, "CALL_LOG_INGEST_TOKEN", "CALL_LOG_INGEST_TOKEN required")
-    output = _resolve_required_value(args.output, "CALL_LOG_INGEST_OUTPUT", "CALL_LOG_INGEST_OUTPUT required")
+    archive = _resolve_required_value(args.archive, "BRIDGE_ARCHIVE_PATH", "BRIDGE_ARCHIVE_PATH required")
 
     bind = _bound_bind_host(
         _resolve_required_value(args.bind, "CALL_LOG_INGEST_BIND", "CALL_LOG_INGEST_BIND required"),
@@ -492,10 +230,8 @@ def main(argv: list[str] | None = None) -> None:
     key = _resolve_required_value(args.key, "CALL_LOG_INGEST_TLS_KEY", "TLS key required")
     _validate_tls_files(cert, key)
 
-    archive = args.archive or os.environ.get("BRIDGE_ARCHIVE_PATH")
     environment = args.environment or os.environ.get("BRIDGE_ENVIRONMENT", "production")
-    app = build_app(token=token, output_path=Path(output),
-                    archive_path=Path(archive) if archive else None, environment=environment)
+    app = build_app(token=token, archive_path=Path(archive), environment=environment)
     uvicorn.run(
         app,
         host=bind,

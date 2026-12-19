@@ -1,5 +1,7 @@
 package com.lm3labs.hermesbridge
 
+import com.lm3labs.hermesbridge.archive.ArchiveError
+import com.lm3labs.hermesbridge.archive.ArchiveFailure
 import com.lm3labs.hermesbridge.data.NetworkOutcome
 import com.lm3labs.hermesbridge.data.SyncClient
 import com.lm3labs.hermesbridge.data.indicatesReachableReceiver
@@ -70,48 +72,46 @@ class SyncClientTest {
     }
 
     @Test
-    fun `health uses fixed authenticated endpoint`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(200).setBody("ignored"))
+    fun `archive requests use authenticated HTTPS and JSON`() = runBlocking {
+        server.enqueue(MockResponse().setBody("{}"))
+        client.archiveRequest("/archive", "sandbox")
+        val identity = server.takeRequest()
+        assertEquals("GET", identity.method)
+        assertEquals("/archive", identity.path)
+        assertEquals("Bearer $testToken", identity.getHeader("Authorization"))
+        assertEquals("sandbox", identity.getHeader("X-Bridge-Environment"))
 
-        assertEquals(NetworkOutcome.Success, client.checkHealth())
+        server.enqueue(MockResponse().setResponseCode(201).setBody("{}"))
+        val payload = """{"records":[]}"""
+        client.archiveRequest("/batches", "sandbox", payload)
         val request = server.takeRequest()
-        assertEquals("/v1/health", request.path)
-        assertEquals("Bearer $testToken", request.getHeader("Authorization"))
+        assertEquals("POST", request.method)
+        assertEquals("/batches", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+        assertEquals(payload, request.body.readUtf8())
     }
 
     @Test
-    fun `upload uses fixed JSON endpoint and classifies responses`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(201))
-        assertEquals(NetworkOutcome.Success, client.upload("{\"contacts\":[]}"))
-        val request = server.takeRequest()
-        assertEquals("/v1/phone-data", request.path)
-        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
-        assertEquals("{\"contacts\":[]}", request.body.readUtf8())
-
-        server.enqueue(MockResponse().setResponseCode(401))
-        assertTrue(client.checkHealth() is NetworkOutcome.Failure)
-        server.enqueue(MockResponse().setResponseCode(403))
-        assertTrue(client.checkHealth() is NetworkOutcome.Failure)
-        server.enqueue(MockResponse().setResponseCode(422))
-        assertTrue(client.checkHealth() is NetworkOutcome.Failure)
-        server.enqueue(MockResponse().setResponseCode(408))
-        assertTrue(client.checkHealth() is NetworkOutcome.Retryable)
-        server.enqueue(MockResponse().setResponseCode(429))
-        assertTrue(client.checkHealth() is NetworkOutcome.Retryable)
-        server.enqueue(MockResponse().setResponseCode(503))
-        assertTrue(client.checkHealth() is NetworkOutcome.Retryable)
-        server.enqueue(MockResponse().setResponseCode(418))
-        assertTrue(client.checkHealth() is NetworkOutcome.Failure)
-        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/redirected"))
-        server.enqueue(MockResponse().setResponseCode(200))
-        assertTrue(client.checkHealth() is NetworkOutcome.Failure)
-        assertEquals(9, server.requestCount)
+    fun `archive requests classify failures without following redirects`() = runBlocking {
+        val codes = listOf(401, 403, 404, 409, 422, 408, 429, 503, 418, 302)
+        for (code in codes) {
+            server.enqueue(MockResponse().setResponseCode(code).setHeader("Location", "/redirected"))
+            val error = runCatching { client.archiveRequest("/archive", "sandbox") }.exceptionOrNull() as ArchiveFailure
+            assertEquals(code in setOf(408, 429, 503), error.retryable)
+            when (code) {
+                401 -> assertEquals(ArchiveError.AUTHENTICATION, error.reason)
+                403 -> assertEquals(ArchiveError.WRONG_ENVIRONMENT, error.reason)
+                404 -> assertEquals(ArchiveError.UNSUPPORTED, error.reason)
+                409 -> assertEquals(ArchiveError.RECONCILE_REQUIRED, error.reason)
+            }
+        }
+        assertEquals(codes.size, server.requestCount)
     }
 
     @Test
     fun `cancelling a coroutine cancels an in-flight HTTP call promptly`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        val request = launch(Dispatchers.IO) { client.upload("{\"contacts\":[]}") }
+        val request = launch(Dispatchers.IO) { client.archiveRequest("/batches", "sandbox", "{}") }
         withTimeout(2_000) {
             while (server.requestCount == 0) delay(10)
         }

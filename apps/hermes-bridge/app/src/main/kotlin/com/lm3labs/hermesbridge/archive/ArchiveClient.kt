@@ -5,8 +5,8 @@ import kotlinx.serialization.json.*
 
 class ArchiveClient(private val transport: SyncClient, private val environment: String) : ArchiveRemote {
     override suspend fun identity(): String {
-        val data = transport.archiveRequest("/v2/archive", environment)
-        if (data["protocol"]?.jsonPrimitive?.intOrNull != 2 || data["max_batch"]?.jsonPrimitive?.intOrNull != 128)
+        val data = transport.archiveRequest("/archive", environment)
+        if (data["max_batch"]?.jsonPrimitive?.intOrNull != 128)
             throw ArchiveFailure(ArchiveError.UNSUPPORTED)
         if (data["environment"]?.jsonPrimitive?.content != environment) throw ArchiveFailure(ArchiveError.WRONG_ENVIRONMENT)
         return data["archive_id"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it.length <= 128 }
@@ -16,7 +16,7 @@ class ArchiveClient(private val transport: SyncClient, private val environment: 
         reconcileFingerprints(archiveId, records.map { it.identity() })
     override suspend fun reconcileFingerprints(archiveId: String, fingerprints: List<JsonObject>): List<JsonObject> {
         val records = fingerprints.map { JsonObject(it.filterKeys { key -> key in setOf("source_id", "revision") }) }
-        val data = transport.archiveRequest("/v2/reconcile", environment, buildJsonObject {
+        val data = transport.archiveRequest("/reconcile", environment, buildJsonObject {
             put("archive_id", archiveId); put("records", JsonArray(records))
         }.toString())
         try {
@@ -35,7 +35,7 @@ class ArchiveClient(private val transport: SyncClient, private val environment: 
         } catch (_: Exception) { throw ArchiveFailure(ArchiveError.INVALID_ACK) }
     }
     override suspend fun upload(archiveId: String, batchId: String, records: List<ArchiveRecord>, expected: Map<String, String?>): JsonObject {
-        val data = transport.archiveRequest("/v2/batches", environment, buildJsonObject {
+        val data = transport.archiveRequest("/batches", environment, buildJsonObject {
             put("archive_id", archiveId); put("batch_id", batchId)
             put("records", JsonArray(records.map { it.observation(expected[it.sourceId]) }))
         }.toString())

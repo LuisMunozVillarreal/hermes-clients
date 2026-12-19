@@ -1,9 +1,10 @@
-"""V2 tests use only temporary databases, never configured service storage."""
+"""Archive tests use only temporary databases, never configured service storage."""
 import hashlib
 import json
 import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 from call_log_receiver.main import build_app
@@ -20,37 +21,48 @@ def record(source_id="phone:sms:1", body="draft", state="draft"):
 
 def client_for(tmp_path, environment="sandbox"):
     token = secrets.token_urlsafe(32)
-    app = build_app(token, tmp_path / "legacy.json", archive_path=tmp_path / "archive.sqlite",
+    app = build_app(token, archive_path=tmp_path / "archive.sqlite",
                     environment=environment)
     client = TestClient(app)
     client.headers.update({"Authorization": f"Bearer {token}", "X-Bridge-Environment": environment})
     return client
 
 
-def test_durable_ack_replays_without_duplicate_or_legacy_mutation(tmp_path):
+def test_durable_ack_replays_without_duplicate(tmp_path):
     client = client_for(tmp_path)
-    identity = client.get("/v2/archive").json()
-    assert identity["protocol"] == 2
+    identity = client.get("/archive").json()
+    assert set(identity) == {"archive_id", "environment", "max_batch"}
+    assert identity["max_batch"] == 128
     assert identity["environment"] == "sandbox"
     payload = {"archive_id": identity["archive_id"], "batch_id": "attempt-1:batch-1", "records": [record()]}
-    first = client.post("/v2/batches", json=payload)
+    first = client.post("/batches", json=payload)
     assert first.status_code == 200
     assert first.json()["accepted"][0]["revision"] == record()["revision"]
-    assert client.post("/v2/batches", json=payload).json() == first.json()
-    manifest = client.post("/v2/reconcile", json={"archive_id": identity["archive_id"],
+    assert client.post("/batches", json=payload).json() == first.json()
+    manifest = client.post("/reconcile", json={"archive_id": identity["archive_id"],
         "records": [{"source_id": record()["source_id"], "revision": record()["revision"]}]}).json()
     assert manifest["records"][0]["present"] is True
-    assert not (tmp_path / "legacy.json").exists()
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/v1/health"), ("POST", "/v1/phone-data"), ("POST", "/v1/call-summaries"),
+    ("GET", "/v2/archive"), ("POST", "/v2/reconcile"), ("POST", "/v2/batches"),
+])
+def test_removed_routes_are_not_registered(tmp_path, method, path):
+    client = client_for(tmp_path)
+    assert client.request(method, path).status_code == 404
+    client.headers.clear()
+    assert client.request(method, path).status_code == 404
 
 def test_ambiguous_changed_ids_are_preserved_and_flagged(tmp_path):
     client = client_for(tmp_path)
-    archive_id = client.get("/v2/archive").json()["archive_id"]
+    archive_id = client.get("/archive").json()["archive_id"]
     first = record("phone:sms:1")
     second = record("phone:sms:9", state="sent")
     for i, item in enumerate([first, second]):
-        response = client.post("/v2/batches", json={"archive_id": archive_id, "batch_id": str(i), "records": [item]})
+        response = client.post("/batches", json={"archive_id": archive_id, "batch_id": str(i), "records": [item]})
         assert response.status_code == 200
-    manifest = client.post("/v2/reconcile", json={"archive_id": archive_id,
+    manifest = client.post("/reconcile", json={"archive_id": archive_id,
         "records": [{"source_id": r["source_id"], "revision": r["revision"]} for r in [first, second]]}).json()
     assert len(manifest["records"]) == 2
     assert all(r["present"] and r["ambiguous"] for r in manifest["records"])
@@ -73,7 +85,7 @@ def test_changed_id_draft_with_changed_time_is_uncertain_not_merged(tmp_path):
     response = send(client, [sent], "sent")
     assert response.status_code == 200
     assert response.json()["accepted"][0]["ambiguous"] is True
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 2
         assert all(row[0] for row in db.execute("SELECT ambiguity FROM records"))
 
@@ -83,15 +95,15 @@ def test_supported_reinstall_preserves_multiplicity_and_deleted_phone_archive(tm
     observations = [record(f"stable-phone:sms:{i}", body="identical") for i in range(3)]
     assert send(client, observations, "initial").status_code == 200
     restarted = client_for(tmp_path)  # New credential and process, same logical archive.
-    archive_id = restarted.get("/v2/archive").json()["archive_id"]
+    archive_id = restarted.get("/archive").json()["archive_id"]
     manifest = {"archive_id": archive_id, "records": [
         {key: item[key] for key in ("source_id", "revision")} for item in observations]}
-    assert all(item["present"] for item in restarted.post("/v2/reconcile", json=manifest).json()["records"])
+    assert all(item["present"] for item in restarted.post("/reconcile", json=manifest).json()["records"])
     assert send(restarted, observations, "reinstalled").status_code == 200
     assert send(restarted, [], "phone-deleted-all").status_code == 200
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 3
-    assert all(item["present"] for item in restarted.post("/v2/reconcile", json=manifest).json()["records"])
+    assert all(item["present"] for item in restarted.post("/reconcile", json=manifest).json()["records"])
 
 
 def test_archive_connections_close_after_transaction(tmp_path):
@@ -121,7 +133,7 @@ def test_call_records_and_missing_compare_and_swap(tmp_path):
 
 
 def send(client, records, batch_id="batch"):
-    return client.post("/v2/batches", json={"archive_id": client.get("/v2/archive").json()["archive_id"],
+    return client.post("/batches", json={"archive_id": client.get("/archive").json()["archive_id"],
                                           "batch_id": batch_id, "records": records})
 
 
@@ -136,15 +148,15 @@ def test_reconcile_repairs_old_modifications_and_backup_rollback(tmp_path):
     assert send(client, [old], "stale").status_code == 409
     # Phone-side empty category preserves archive data.
     assert send(client, [], "empty").status_code == 200
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
         db.execute("UPDATE records SET revision=?, content=?", (old["revision"], old["content"]))
-    archive_id = client.get("/v2/archive").json()["archive_id"]
+    archive_id = client.get("/archive").json()["archive_id"]
     def reconcile():
-        return client.post("/v2/reconcile", json={"archive_id": archive_id,
+        return client.post("/reconcile", json={"archive_id": archive_id,
             "records": [{"source_id": changed["source_id"], "revision": changed["revision"]}]}).json()["records"][0]
     assert reconcile()["present"] is False
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         db.execute("DELETE FROM records")
     assert reconcile()["revision"] is None
 
@@ -162,7 +174,7 @@ def test_concurrent_replays_are_one_transaction(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as pool:
         responses = list(pool.map(lambda _: send(client, [record()]).json(), range(12)))
     assert all(r == responses[0] for r in responses)
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         assert db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
 
@@ -172,18 +184,18 @@ def test_failed_later_record_rolls_back_whole_batch(tmp_path):
     invalid = record("bad")
     invalid["revision"] = "0" * 64
     assert send(client, [record(), invalid]).status_code == 422
-    with sqlite3.connect(tmp_path / "archive.sqlite") as db:
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
         assert db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 0
 
 
 def test_environment_identity_auth_and_bounds_fail_closed(tmp_path):
     client = client_for(tmp_path)
-    assert client.get("/v2/archive", headers={"X-Bridge-Environment": "production"}).status_code == 403
-    assert client.post("/v2/batches", content="not json", headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.get("/archive", headers={"X-Bridge-Environment": "production"}).status_code == 403
+    assert client.post("/batches", content="not json", headers={"Authorization": "Bearer invalid"}).status_code == 401
     assert send(client, [record(str(i)) for i in range(129)]).status_code == 422
-    assert client.post("/v2/reconcile", json={"archive_id": "wrong", "records": []}).status_code == 409
-    assert client.post("/v2/batches", json={"archive_id": "wrong", "records": [], "batch_id": "a"}).status_code == 409
+    assert client.post("/reconcile", json={"archive_id": "wrong", "records": []}).status_code == 409
+    assert client.post("/batches", json={"archive_id": "wrong", "records": [], "batch_id": "a"}).status_code == 409
     with pytest.raises(ValueError, match="environment mismatch"):
         client_for(tmp_path, "production")
     with pytest.raises(ValueError, match="invalid archive environment"):
