@@ -50,8 +50,18 @@ class EmbeddedOwnershipTest {
         assertEquals(2, probes)
         assertEquals(1, owned.starts)
         assertEquals(0, owned.stops)
-        assertEquals(result, resolver.resolve("", { true }))
+        assertEquals(WireGuardNetworkResult.Ready(network, false), resolver.resolve("", { true }))
         assertEquals(1, owned.starts)
+    }
+
+    @Test fun `reachable receiver needs no VPN ownership or conflict query`() = runTest {
+        transport(true)
+        val untouched = object : OwnedTunnelControl by Owned() {
+            override fun owns(network: Network): Boolean = error("ownership queried")
+            override fun hasConflictOrUnknown(): Boolean = error("conflict queried")
+        }
+        val result = WireGuardNetworkResolver(app, untouched).resolve("", { true })
+        assertEquals(WireGuardNetworkResult.Ready(network, false), result)
     }
 
     @Test fun `competing VPN at suspending stage prevents startup`() = runTest {
@@ -92,11 +102,11 @@ class EmbeddedOwnershipTest {
         assertEquals(1, owned.stops)
     }
 
-    @Test fun `missing capabilities fail closed without probing or startup`() = runTest {
+    @Test fun `missing capabilities prevent startup after a failed receiver probe`() = runTest {
         shadowOf(cm).setNetworkCapabilities(network, null)
         val owned = Owned()
         assertEquals(WireGuardNetworkResult.ActivationFailed,
-            WireGuardNetworkResolver(app, owned).resolve("", { error("No probe without capabilities") }))
+            WireGuardNetworkResolver(app, owned).resolve("", { false }))
         assertEquals(0, owned.starts)
     }
 }

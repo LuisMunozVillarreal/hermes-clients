@@ -308,7 +308,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                         settingsFeedback = appContext.getString(R.string.status_sync_checking_receiver),
                     )
                 }
-                val configResult = probeServer(cfg, vpnNetwork, diagnostics)
+                val configResult = if (ownedRoute) probeServer(cfg, vpnNetwork, diagnostics) else NetworkOutcome.Success
                 if (operation != operationRevision.get()) return@operation
                 when (configResult) {
                     is NetworkOutcome.Success -> update { state ->
@@ -644,7 +644,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
         NetworkOutcome.Success
     } catch (e: ArchiveFailure) {
         BridgeLiveStatus.shared.checked(check, e.reason)
-        if (e.retryable) NetworkOutcome.Retryable("network") else NetworkOutcome.Failure("forbidden")
+        if (!e.retryable) throw e
+        NetworkOutcome.Retryable("network")
     } catch (e: CancellationException) {
         BridgeLiveStatus.shared.invalidate(); throw e
     }

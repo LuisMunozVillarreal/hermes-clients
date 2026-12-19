@@ -99,9 +99,7 @@ class WireGuardNetworkResolver(
                 event(ConnectionDiagnosticEvent.NETWORK_NONE)
             }
             when (verifier.transportKind(network)) {
-                NetworkTransportKind.UNKNOWN -> return@runExclusive WireGuardNetworkResult.ActivationFailed.also {
-                    event(ConnectionDiagnosticEvent.NETWORK_UNKNOWN)
-                }
+                NetworkTransportKind.UNKNOWN -> event(ConnectionDiagnosticEvent.NETWORK_UNKNOWN)
                 NetworkTransportKind.VPN -> event(ConnectionDiagnosticEvent.VPN_OBSERVED)
                 NetworkTransportKind.NON_VPN -> event(ConnectionDiagnosticEvent.NETWORK_DIRECT)
             }
@@ -111,14 +109,15 @@ class WireGuardNetworkResolver(
             currentCoroutineContext().ensureActive()
             if (!stillCurrent()) return@runExclusive WireGuardNetworkResult.ActivationFailed
             if (verifier.activeNetwork() != network) return@repeat
+            if (reachable) {
+                event(ConnectionDiagnosticEvent.DIRECT_SELECTED)
+                // Only an operation that started a tunnel is responsible for stopping it.
+                return@runExclusive WireGuardNetworkResult.Ready(network, usedWireGuard = false)
+            }
+            event(ConnectionDiagnosticEvent.DIRECT_UNREACHABLE)
             if (verifier.transportKind(network) == NetworkTransportKind.UNKNOWN) {
                 return@runExclusive WireGuardNetworkResult.ActivationFailed
             }
-            if (reachable) {
-                event(ConnectionDiagnosticEvent.DIRECT_SELECTED)
-                return@runExclusive WireGuardNetworkResult.Ready(network, usedWireGuard = owned.owns(network))
-            }
-            event(ConnectionDiagnosticEvent.DIRECT_UNREACHABLE)
             if (owned.hasConflictOrUnknown()) return@runExclusive conflict()
             if (owned.owns(network)) return@runExclusive WireGuardNetworkResult.TimedOut
             onStage(SyncStage.REQUESTING_WIREGUARD)

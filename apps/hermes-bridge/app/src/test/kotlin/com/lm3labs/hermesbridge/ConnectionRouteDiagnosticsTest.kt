@@ -57,11 +57,11 @@ class ConnectionRouteDiagnosticsTest {
         assertTrue(messages.contains(ConnectionDiagnosticEvent.DIRECT_CHECK.message))
     }
 
-    @Test fun `unknown capabilities are reported without probing or broadcasting`() = runTest {
+    @Test fun `unknown capabilities do not block an authenticated receiver`() = runTest {
         shadowOf(cm).setNetworkCapabilities(network, null)
-        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { error("No usable route") }, onDiagnostic = diagnostic)
-        assertEquals(WireGuardNetworkResult.ActivationFailed, result)
-        assertTrue(messages.toString(), messages.contains("Android active network capabilities unavailable; receiver check skipped"))
+        val result = WireGuardNetworkResolver(app).resolve("test-tunnel", { true }, onDiagnostic = diagnostic)
+        assertEquals(WireGuardNetworkResult.Ready(network, false), result)
+        assertTrue(messages.contains(ConnectionDiagnosticEvent.NETWORK_UNKNOWN.message))
         assertTrue(shadowOf(app).broadcastIntents.isEmpty())
     }
 

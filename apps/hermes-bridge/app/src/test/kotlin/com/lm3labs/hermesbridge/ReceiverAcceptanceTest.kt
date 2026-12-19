@@ -44,6 +44,7 @@ class ReceiverAcceptanceTest {
     private val reconcileEntered = CountDownLatch(1)
     private lateinit var origin: String
     private var latestModel: MainViewModel? = null
+    @Volatile private var legacyReceiver = false
     @Volatile private var probeFailure = false
     @Volatile private var directRejected = false
     @Before fun setup() {
@@ -55,6 +56,7 @@ class ReceiverAcceptanceTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
+                if (legacyReceiver) return MockResponse().setResponseCode(404)
                 if (directRejected && requests.size == 1) return MockResponse().setResponseCode(503)
                 if (probeFailure && requests.count { it.path == "/v2/archive" } >= 3) return MockResponse().setResponseCode(401)
                 assertEquals("Bearer " + "a".repeat(32), request.getHeader("Authorization"))
@@ -160,6 +162,44 @@ class ReceiverAcceptanceTest {
             assertEquals(setOf(known.identity(), pending.identity(), ArchiveRecord.sms("phone:sms:1", 1, null, null, "current-body", 3, false, -1).identity()), sent.toSet())
         } finally { controller.pause().stop().destroy() }
     }
+    private fun externalVpn() {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork!!, NetworkCapabilities().also {
+            Shadows.shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        })
+    }
+
+    @Test fun `Test accepts one authenticated check on an external VPN`() {
+        externalVpn()
+        holdReconcile.countDown()
+        assertTrue(store.save("", origin, "a".repeat(32)).saved)
+        val controller = open()
+        try {
+            val model = ViewModelProvider(controller.get())[MainViewModel::class.java]
+            model.testConnection()
+            waitFor { model.uiState.value.settingsFeedback == app.getString(R.string.status_test_ok) }
+            assertEquals(listOf("/v2/archive", "/v2/reconcile"), requests.map { it.path })
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun `legacy receiver over external VPN reports incompatibility for sync and Test`() {
+        legacyReceiver = true
+        externalVpn()
+        val cfg = SyncConfig("", origin, "a".repeat(32))
+        val failure = assertThrows(ArchiveFailure::class.java) {
+            kotlinx.coroutines.runBlocking { ArchiveSession(app).use(cfg) { fail("must not upload") } }
+        }
+        assertEquals(ArchiveError.UNSUPPORTED, failure.reason)
+        assertTrue(store.save("", origin, cfg.token).saved)
+        val controller = open()
+        try {
+            val model = ViewModelProvider(controller.get())[MainViewModel::class.java]
+            model.testConnection()
+            waitFor { model.uiState.value.settingsFeedback == ArchiveError.UNSUPPORTED.guidance() }
+            assertEquals(listOf("/v2/archive", "/v2/archive"), requests.map { it.path })
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun `Test success retains operation until native down and service destruction`() = ownedTest("success")
     @Test fun `Test receiver failure still waits for native down and service destruction`() = ownedTest("failure")
     @Test fun `Test cancellation still waits for native down and service destruction`() = ownedTest("cancel")
@@ -232,7 +272,7 @@ class ReceiverAcceptanceTest {
                 waitFor { BridgeOperation.shared.state.value == null }
                 assertEquals("DISCONNECTED", BridgeLiveStatus.shared.state.value.vpn)
                 if (mode == "success") assertEquals(app.getString(R.string.status_test_ok), model.uiState.value.settingsFeedback)
-                if (mode == "failure") assertEquals(app.getString(R.string.status_test_forbidden), model.uiState.value.settingsFeedback)
+                if (mode == "failure") assertEquals(ArchiveError.AUTHENTICATION.guidance(), model.uiState.value.settingsFeedback)
                 if (mode == "cancel") waitFor { model.connectionDiagnostics.text.value.contains(ConnectionDiagnosticEvent.CANCELLED.message) }
             }
             assertTrue(history.list().isEmpty())
