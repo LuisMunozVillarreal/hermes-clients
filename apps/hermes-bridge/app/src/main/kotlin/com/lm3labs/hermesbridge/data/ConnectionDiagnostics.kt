@@ -20,7 +20,7 @@ enum class ConnectionDiagnosticEvent(val message: String) {
     RECEIVER_FAILED("Receiver check failed"),
     DIRECT_SELECTED("Authenticated receiver responded on the current route; no tunnel changes"),
     VPN_UNVERIFIED("Receiver check failed; another VPN or uncertain ownership blocks embedded startup; VPN unchanged"),
-    NETWORK_UNKNOWN("Android active network capabilities unavailable; receiver check skipped"),
+    NETWORK_UNKNOWN("Android active network capabilities unavailable; checking receiver"),
     VPN_RECORDED("Newly observed VPN recorded locally; WireGuard sent no activation acknowledgement"),
     CANCELLED("Connection test cancelled; new unverified owned startup is cleaned up"),
     FINISHED("Connection test ended"),

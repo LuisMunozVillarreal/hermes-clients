@@ -18,7 +18,12 @@ class ArchiveSession(private val context: Context) {
         val route = WireGuardNetworkResolver(context).resolve(config.tunnelName, { network ->
             val check = if(observeService) BridgeLiveStatus.shared.checking() else -1L
             try { client(network).identity(); BridgeLiveStatus.shared.checked(check, null); true }
-            catch(e: ArchiveFailure) { failure = e; BridgeLiveStatus.shared.checked(check, e.reason); false }
+            catch (e: ArchiveFailure) {
+                BridgeLiveStatus.shared.checked(check, e.reason)
+                if (!e.retryable) throw e
+                failure = e
+                false
+            }
         }, onStage = stage, onDiagnostic = diagnostic)
         if(route !is WireGuardNetworkResult.Ready) throw when(route) {
             WireGuardNetworkResult.ActiveVpnNotVerified -> ArchiveFailure(ArchiveError.VPN_CONFLICT)
