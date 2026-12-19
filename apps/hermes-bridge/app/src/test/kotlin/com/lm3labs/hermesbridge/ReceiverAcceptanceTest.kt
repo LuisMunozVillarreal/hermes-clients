@@ -58,12 +58,12 @@ class ReceiverAcceptanceTest {
                 requests += request
                 if (legacyReceiver) return MockResponse().setResponseCode(404)
                 if (directRejected && requests.size == 1) return MockResponse().setResponseCode(503)
-                if (probeFailure && requests.count { it.path == "/v2/archive" } >= 3) return MockResponse().setResponseCode(401)
+                if (probeFailure && requests.count { it.path == "/archive" } >= 3) return MockResponse().setResponseCode(401)
                 assertEquals("Bearer " + "a".repeat(32), request.getHeader("Authorization"))
                 assertEquals(BuildConfig.BRIDGE_ENVIRONMENT, request.getHeader("X-Bridge-Environment"))
                 return when (request.path) {
-                    "/v2/archive" -> MockResponse().setBody("""{"protocol":2,"environment":"${BuildConfig.BRIDGE_ENVIRONMENT}","archive_id":"archive","max_batch":128}""")
-                    "/v2/reconcile" -> {
+                    "/archive" -> MockResponse().setBody("""{"environment":"${BuildConfig.BRIDGE_ENVIRONMENT}","archive_id":"archive","max_batch":128}""")
+                    "/reconcile" -> {
                         reconcileEntered.countDown()
                         if (!holdReconcile.await(30, TimeUnit.SECONDS)) return MockResponse().setResponseCode(503)
                         val records = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject.getValue("records").jsonArray
@@ -157,8 +157,8 @@ class ReceiverAcceptanceTest {
             assertEquals(before, history.list())
             assertEquals(details, history.details("old"))
             assertEquals(listOf(pending.identity()["source_id"]), history.journal("old").pending("archive").map { it["source_id"] })
-            assertTrue(requests.all { it.path in setOf("/v2/archive", "/v2/reconcile") })
-            val sent = requests.filter { it.path == "/v2/reconcile" }.flatMap { Json.parseToJsonElement(it.body.clone().readUtf8()).jsonObject.getValue("records").jsonArray }
+            assertTrue(requests.all { it.path in setOf("/archive", "/reconcile") })
+            val sent = requests.filter { it.path == "/reconcile" }.flatMap { Json.parseToJsonElement(it.body.clone().readUtf8()).jsonObject.getValue("records").jsonArray }
             assertEquals(setOf(known.identity(), pending.identity(), ArchiveRecord.sms("phone:sms:1", 1, null, null, "current-body", 3, false, -1).identity()), sent.toSet())
         } finally { controller.pause().stop().destroy() }
     }
@@ -178,7 +178,7 @@ class ReceiverAcceptanceTest {
             val model = ViewModelProvider(controller.get())[MainViewModel::class.java]
             model.testConnection()
             waitFor { model.uiState.value.settingsFeedback == app.getString(R.string.status_test_ok) }
-            assertEquals(listOf("/v2/archive", "/v2/reconcile"), requests.map { it.path })
+            assertEquals(listOf("/archive", "/reconcile"), requests.map { it.path })
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -196,7 +196,7 @@ class ReceiverAcceptanceTest {
             val model = ViewModelProvider(controller.get())[MainViewModel::class.java]
             model.testConnection()
             waitFor { model.uiState.value.settingsFeedback == ArchiveError.UNSUPPORTED.guidance() }
-            assertEquals(listOf("/v2/archive", "/v2/archive"), requests.map { it.path })
+            assertEquals(listOf("/archive", "/archive"), requests.map { it.path })
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -276,7 +276,7 @@ class ReceiverAcceptanceTest {
                 if (mode == "cancel") waitFor { model.connectionDiagnostics.text.value.contains(ConnectionDiagnosticEvent.CANCELLED.message) }
             }
             assertTrue(history.list().isEmpty())
-            assertTrue(requests.all { it.path in setOf("/v2/archive", "/v2/reconcile") })
+            assertTrue(requests.all { it.path in setOf("/archive", "/reconcile") })
         } finally {
             holdReconcile.countDown()
             NativeBackend.failDown = false

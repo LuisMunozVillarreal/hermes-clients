@@ -23,7 +23,7 @@ class ArchiveClientTest {
             server.enqueue(MockResponse().setBody("""{"archive_id":"archive","records":[{"source_id":"phone:sms:1","revision":"$revision","present":true,"ambiguous":false}]}"""))
             assertTrue(client.reconcileFingerprints("archive", listOf(identity)).single().getValue("present").jsonPrimitive.boolean)
             val request = server.takeRequest()
-            assertEquals("/v2/reconcile", request.path)
+            assertEquals("/reconcile", request.path)
             val sent = Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("records").jsonArray.single().jsonObject
             assertEquals(setOf("source_id", "revision"), sent.keys)
             server.enqueue(MockResponse().setBody("""{"archive_id":"archive","records":[{"source_id":"wrong","revision":"$revision","present":true,"ambiguous":false}]}"""))
@@ -37,12 +37,12 @@ class ArchiveClientTest {
             server.start()
             val transport = SyncClient(server.url("/").toString().removeSuffix("/"), "x".repeat(32), SocketFactory.getDefault(), dns = object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getLoopbackAddress()) })
             val client = ArchiveClient(transport, "sandbox")
-            server.enqueue(MockResponse().setBody("""{"protocol":2,"environment":"sandbox","archive_id":"archive","max_batch":128}"""))
+            server.enqueue(MockResponse().setBody("""{"environment":"sandbox","archive_id":"archive","max_batch":128}"""))
             assertEquals("archive", client.identity())
             val request = server.takeRequest()
-            assertEquals("/v2/archive", request.path)
+            assertEquals("/archive", request.path)
             assertEquals("sandbox", request.getHeader("X-Bridge-Environment"))
-            server.enqueue(MockResponse().setBody("""{"protocol":2,"environment":"production","archive_id":"other","max_batch":128}"""))
+            server.enqueue(MockResponse().setBody("""{"environment":"production","archive_id":"other","max_batch":128}"""))
             try { client.identity(); fail("wrong environment accepted") } catch (e: ArchiveFailure) { assertEquals(ArchiveError.WRONG_ENVIRONMENT, e.reason) }
             server.enqueue(MockResponse().setBody("""{"status":"ok"}"""))
             try { client.identity(); fail("legacy accepted") } catch (e: ArchiveFailure) { assertEquals(ArchiveError.UNSUPPORTED, e.reason) }

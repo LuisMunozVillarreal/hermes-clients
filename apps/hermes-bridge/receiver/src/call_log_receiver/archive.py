@@ -1,4 +1,4 @@
-"""Versioned append-preserving archive. SQLite receipts and records commit together."""
+"""Append-preserving archive. SQLite receipts and records commit together."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -175,14 +175,14 @@ def install_archive(app: FastAPI, authorize, path: Path, environment: str):
         if x_bridge_environment != environment:
             raise HTTPException(403, "wrong environment")
 
-    @app.get("/v2/archive", dependencies=[Depends(environment_guard)])
+    @app.get("/archive", dependencies=[Depends(environment_guard)])
     def identity():
-        return {"protocol": 2, "archive_id": archive.archive_id, "environment": environment, "max_batch": 128}
+        return {"archive_id": archive.archive_id, "environment": environment, "max_batch": 128}
 
-    @app.post("/v2/reconcile", dependencies=[Depends(environment_guard)])
+    @app.post("/reconcile", dependencies=[Depends(environment_guard)])
     def reconcile(manifest: Manifest):
         return archive.reconcile(manifest)
 
-    @app.post("/v2/batches", dependencies=[Depends(environment_guard)])
+    @app.post("/batches", dependencies=[Depends(environment_guard)])
     def accept(batch: Batch):
         return archive.accept(batch)

@@ -4,7 +4,7 @@ Hermes Bridge is an Android calls/SMS archive client with an authenticated priva
 
 ## Data and history
 
-The current app uses the v2 archive protocol, not the older 500-record snapshot workflow.
+Bridge syncs calls and SMS to a persistent archive.
 
 - Calls include individual available provider rows, including unknown callers, with timestamp, address, available name, direction and duration.
 - SMS includes available provider history, including inbox, sent, draft, outbox, failed and queued records. Records include address, body, timestamp, state, direction, read state and the provider's delivery status. That status is not a guarantee of delivery.
@@ -78,7 +78,7 @@ Tokens, VPN keys and local history use Android Keystore-backed encryption. Appli
 - Hermes Bridge installs separately from Call Log Companion. Old preferences, receipts, permissions and schedules are not migrated.
 - Receiver environment variables `CALL_LOG_INGEST_*` and the Python package/entry point `call-log-receiver` remain for compatibility.
 
-Current clients require authenticated `GET /v2/archive`, `POST /v2/reconcile` and `POST /v2/batches`, with the matching environment header. The receiver enables these routes only when an archive path is explicitly configured. Legacy `/v1/health`, `/v1/phone-data` and `/v1/call-summaries` remain for older clients; their snapshot semantics are not the current archive contract. A running legacy receiver does not prove compatibility with this app.
+Bridge uses one authenticated API: `GET /archive`, `POST /reconcile` and `POST /batches`. Requests must include the matching `X-Bridge-Environment` header. Configure the archive database before starting the receiver. Update the phone and receiver together. There are no versioned aliases or snapshot endpoints.
 
 Receiver deployment and sandbox compatibility are separate operational tasks. Merging this source does not deploy or restart a receiver, configure secrets or change phone data. See [receiver configuration](receiver/README.md).
 
