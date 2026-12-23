@@ -10,6 +10,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.lm3labs.hermesbridge.ui.HelpActivity
 import com.lm3labs.hermesbridge.ui.PermissionsActivity
 import com.lm3labs.hermesbridge.ui.ReceiverActivity
+import com.lm3labs.hermesbridge.voice.VoiceActivity
 import com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity
 import com.lm3labs.hermesbridge.vpn.ManualVpnActivity
 import org.junit.After
@@ -77,4 +78,5 @@ class MainActivityPrivacyTest {
     @Test fun `Help allows screenshots`() = assertScreenAllowsScreenshots(HelpActivity::class.java)
     @Test fun `VPN settings allows screenshots`() = assertScreenAllowsScreenshots(EmbeddedVpnSettingsActivity::class.java)
     @Test fun `VPN editor allows screenshots`() = assertScreenAllowsScreenshots(ManualVpnActivity::class.java)
+    @Test fun `Live voice allows screenshots`() = assertScreenAllowsScreenshots(VoiceActivity::class.java)
 }

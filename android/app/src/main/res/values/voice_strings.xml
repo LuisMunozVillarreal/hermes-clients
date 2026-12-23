@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_default_profile" translatable="false">default</string>
+    <string name="voice_title">Live voice</string>
+    <string name="voice_start">Start conversation</string>
+    <string name="voice_mute">Mute microphone</string>
+    <string name="voice_unmute">Unmute microphone</string>
+    <string name="voice_end">End conversation</string>
+    <string name="voice_settings">Gateway settings</string>
+    <string name="voice_back">Back to Bridge</string>
+    <string name="voice_origin">Agent gateway HTTPS origin</string>
+    <string name="voice_origin_help">Example: https://agent.example.com. Not the phone-data receiver.</string>
+    <string name="voice_profile">Gateway profile</string>
+    <string name="voice_token">Gateway access token</string>
+    <string name="voice_token_help">Use a bearer access token issued by the authenticated Hermes dashboard login. Never enter an OpenAI key or the phone-data ingest token. Leave blank to keep a saved token on the same origin.</string>
+    <string name="voice_save">Save voice settings</string>
+    <string name="voice_test">Check readiness (no audio)</string>
+    <string name="voice_forget">Forget voice authorization</string>
+    <string name="voice_ready">Ready to start.</string>
+    <string name="voice_disclosure">Microphone audio goes directly to OpenAI Live. Recent spoken text and delegated requests go to your selected Hermes gateway profile. Live voice has separate OpenAI API billing, including time while muted. End stops audio. Approvals are denied on this phone; use Hermes desktop for interactive requests.</string>
+    <string name="voice_foreground">Keep this screen open. Leaving it, locking the phone, rotating the screen or losing audio focus ends voice. No background microphone service. Each start opens a new Hermes conversation; profile memory and reasoning provider stay on the gateway.</string>
+    <string name="voice_privacy">Captions stay in phone memory and clear on End. Delegated text may remain in gateway session history and provider retention applies to audio. Forget removes only this phone’s gateway credential; revoke it and delete session history on the server separately. Calls and SMS are not attached to voice sessions.</string>
+    <string name="voice_mic_denied">Microphone permission denied. Allow microphone access in Android app settings to start voice.</string>
+    <string name="voice_missing_config">Save separate gateway authorization first. No receiver token is reused.</string>
+    <string name="voice_saved">Voice settings saved. Gateway token remains hidden.</string>
+    <string name="voice_save_failed">Could not save. Check the HTTPS origin, profile and gateway token. A changed origin requires a new token.</string>
+    <string name="voice_saving">Saving voice settings…</string>
+    <string name="voice_checking">Checking saved gateway readiness…</string>
+    <string name="voice_available">Live mode and server-side key are available. This check does not validate provider access, WebRTC or billing.</string>
+    <string name="voice_forgotten">Voice authorization removed from this phone.</string>
+    <string name="voice_forget_failed">Could not remove saved voice authorization.</string>
+    <string name="voice_check_failed">Gateway readiness check failed. Check network and gateway authorization.</string>
+    <string name="voice_notices">Open-source notices</string>
+</resources>
