@@ -11,15 +11,18 @@ onFlowComplete:
       android.permission.READ_SMS: allow
       android.permission.POST_NOTIFICATIONS: allow
 - tapOn: "History"
-- assertVisible: ".*successful.*"
-- tapOn: "Home"
 - scrollUntilVisible:
-    timeout: 60000
-    element: "Receiver settings"
+    element: ".*[Ss]uccessful.*"
     direction: DOWN
-- tapOn: "Receiver settings"
+    timeout: 30000
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
 - assertVisible: ".*Stored and encrypted.*"
 - back
+- tapOn:
+    id: nav_overview
 - scrollUntilVisible:
     timeout: 60000
     element:

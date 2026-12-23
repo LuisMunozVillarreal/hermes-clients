@@ -12,19 +12,22 @@ import run as acceptance
 
 class CancellationTests(unittest.TestCase):
     def test_terminal_text_alone_does_not_prove_owner_stopped(self):
-        for sync, cancel in [('false', 'true'), ('false', 'false'), ('true', 'true')]:
+        for sync, cancel in [('false', None), ('false', 'true'), ('true', 'true')]:
             with self.assertRaises(AssertionError):
                 evidence.assert_cancelled_ui(self.ui(sync, cancel))
-        evidence.assert_cancelled_ui(self.ui('true', 'false'))
+        evidence.assert_cancelled_ui(self.ui('true', None))
         with self.assertRaises(AssertionError):
-            evidence.assert_cancelled_ui(self.ui('true', 'false').replace('Sync was cancelled.', 'Sync completed successfully.'))
+            evidence.assert_cancelled_ui(self.ui('true', 'false'))
+        with self.assertRaises(AssertionError):
+            evidence.assert_cancelled_ui(self.ui('true', None).replace('Sync was cancelled.', 'Sync completed successfully.'))
 
     @staticmethod
     def ui(sync, cancel):
+        cancel_node = '' if cancel is None else f'<node resource-id="com.lm3labs.hermesbridge.ci:id/btn_cancel_sync" enabled="{cancel}"/>'
         return f'''<hierarchy>
           <node resource-id="com.lm3labs.hermesbridge.ci:id/tv_status" text="Sync was cancelled."/>
           <node resource-id="com.lm3labs.hermesbridge.ci:id/btn_sync" enabled="{sync}"/>
-          <node resource-id="com.lm3labs.hermesbridge.ci:id/btn_cancel_sync" enabled="{cancel}"/>
+          {cancel_node}
         </hierarchy>'''
 
     def test_post_release_upload_is_rejected_before_next_flow(self):
@@ -65,7 +68,7 @@ class CancellationTests(unittest.TestCase):
                     patch.object(acceptance.time, 'monotonic', side_effect=[0, 0, 0, 6]), \
                     patch.object(acceptance, 'events', return_value=[]), \
                     patch.object(acceptance, 'run'), \
-                    patch.object(acceptance.subprocess, 'check_output', side_effect=['123', self.ui('true', 'false')]):
+                    patch.object(acceptance.subprocess, 'check_output', side_effect=['123', self.ui('true', None)]):
                 result = acceptance.finish_cancellation(0, '123')
             self.assertTrue(result['owner_and_work_inactive'])
 

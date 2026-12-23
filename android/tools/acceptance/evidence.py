@@ -35,7 +35,7 @@ def assert_cancelled_ui(xml):
     # MainActivity derives these from BOTH WorkManager state and BridgeOperation
     # ownership. Terminal text alone can precede the owner's cleanup.
     assert nodes['btn_sync'].get('enabled') == 'true', 'Sync owner is still active'
-    assert nodes['btn_cancel_sync'].get('enabled') == 'false', 'Cancellation is still active'
+    assert 'btn_cancel_sync' not in nodes, 'Cancel controls should be hidden when idle'
 
 
 def assert_no_uploads(events):

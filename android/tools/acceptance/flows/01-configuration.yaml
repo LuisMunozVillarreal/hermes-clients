@@ -8,11 +8,12 @@ onFlowComplete:
     clearState: true
     permissions:
       all: deny
-- scrollUntilVisible:
+- extendedWaitUntil:
+    visible:
+      id: btn_receiver_setup
     timeout: 60000
-    element: "Set up receiver"
-    direction: DOWN
-- tapOn: "Set up receiver"
+- tapOn:
+    id: btn_receiver_setup
 - tapOn:
     id: receiver_edit
 - tapOn:
@@ -22,6 +23,10 @@ onFlowComplete:
     id: edit_bearer_token
 - inputText: ${TOKEN}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: btn_save
+    direction: DOWN
 - tapOn:
     id: btn_save
 - extendedWaitUntil:
@@ -29,10 +34,9 @@ onFlowComplete:
     timeout: 30000
 - assertVisible: ".*Stored and encrypted.*"
 - back
-- scrollUntilVisible:
-    timeout: 60000
-    element: "Receiver settings"
-    direction: DOWN
-- tapOn: "Receiver settings"
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
 - assertVisible: ".*https://10.0.2.2:8443.*"
 - assertVisible: ".*Stored and encrypted.*"
