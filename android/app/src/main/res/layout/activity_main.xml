@@ -195,6 +195,10 @@
                         android:text="@string/permissions_label" app:icon="@drawable/bridge_permissions" />
                     <View style="@style/BridgeDivider" />
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/open_talk" style="@style/BridgeRow"
+                        android:text="@string/talk_title" app:icon="@drawable/bridge_mic" />
+                    <View style="@style/BridgeDivider" />
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/open_help" style="@style/BridgeRow"
                         android:text="@string/help_label" app:icon="@drawable/bridge_help" />
                 </LinearLayout>

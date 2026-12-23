@@ -12,7 +12,7 @@ Hermes Clients syncs calls and SMS to a persistent archive.
 
 - Calls include individual available provider rows, including unknown callers, with timestamp, address, available name, direction and duration.
 - SMS includes available provider history, including inbox, sent, draft, outbox, failed and queued records. Records include address, body, timestamp, state, direction, read state and the provider's delivery status. That status is not a guarantee of delivery.
-- Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. It does not collect MMS, RCS, recordings or voice.
+- Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. Archive sync excludes MMS, RCS and audio. [Talk to Hermes](../gateway/README.md) records voice notes separately.
 - Provider traversal and uploads use bounded batches. There is no 500-record total limit. Malformed records are skipped with a separate local reason; other valid records can continue.
 - Calls and SMS permissions are independent. A failure in one provider does not erase its receiver data or prevent the other category from completing. Partial outcomes remain visible.
 - Receiver reconciliation and transactional acknowledgements determine which records need uploading. Missing phone rows and empty reads do not delete the archive. Uncertain provider-ID changes remain separate observations, flagged as ambiguous rather than silently deduplicated.

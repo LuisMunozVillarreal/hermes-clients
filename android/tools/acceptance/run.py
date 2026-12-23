@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 from evidence import (assert_archive, assert_no_uploads, assert_emulator,
                       assert_cancelled_ui, SMS_ADDRESS, SMS_BODY, CANCEL_SMS_BODY)
+from voice_fixture import assert_delivery
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / 'build/acceptance-private'
@@ -79,6 +80,7 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
         with (folder / 'maestro.log').open('w') as log:
             process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
                 '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
+                '-e', f'VOICE_TOKEN=talk-{token}',
                 str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
                 stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
         print((folder / 'maestro.log').read_text(), flush=True)
@@ -203,7 +205,7 @@ def run_sync(record):
             'repeat_sync_no_duplicate_receipt': True}
 
 
-SETUP = ('01-configuration', '02-upgrade', '03-connection')
+SETUP = ('01-configuration', '02-upgrade', '03-connection', '08-talk-cancel', '09-talk-retry')
 SYNC = ('04-sync', '05-cancellation', '06-resume', '06-persistence')
 PROBE = '07-recording-failure'
 JOURNEYS = {None: SETUP + SYNC + (PROBE,), 'setup': SETUP,
@@ -273,6 +275,15 @@ def main():
                 for name in ('02-upgrade', '03-connection'):
                     no_upload_journey(name)
                 checks['configuration_and_connection_no_upload'] = True
+                start = len(events())
+                record('08-talk-cancel')
+                assert not any(e['path'].startswith('/voice-notes') for e in events()[start:]), 'Cancelled note uploaded'
+                assert not (STATE / 'talk-attempts.jsonl').exists(), 'Cancelled note forwarded'
+                checks['talk_cancel_no_upload'] = True
+                record('09-talk-retry')
+                talk = events()[start:]
+                assert not any(e['path'] == '/batches' for e in talk), 'Talk uploaded archive data'
+                checks.update(assert_delivery(STATE, talk))
             elif shard == 'sync':
                 no_upload_journey('01-bootstrap')
                 checks['bootstrap_no_upload'] = True

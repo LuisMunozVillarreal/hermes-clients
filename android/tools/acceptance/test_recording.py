@@ -90,6 +90,7 @@ class RecordingPipelineTests(unittest.TestCase):
         self.enterContext(patch.object(acceptance, 'STATE', self.root))
         self.enterContext(patch.object(acceptance, 'receiver', return_value=nullcontext()))
         self.enterContext(patch.object(acceptance, 'events', return_value=self.requests))
+        self.enterContext(patch.object(acceptance, 'assert_delivery', return_value={}))
         self.enterContext(patch.object(subprocess, 'run', side_effect=self.execute))
 
     def execute(self, args, **kwargs):
@@ -151,10 +152,11 @@ class RecordingPipelineTests(unittest.TestCase):
         self.bad_video = '01-configuration'
         with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
             acceptance.main()
-        first, second, third = self.summary()
+        first, *later = self.summary()
         self.assertFalse(first['passed'])
         self.assertIn('decoder failed with zero exit', first['video_error'])
-        self.assertTrue(second['passed'] and third['passed'])
+        self.assertEqual(len(later), len(acceptance.SETUP) - 1)
+        self.assertTrue(all(row['passed'] for row in later))
 
     def test_receiver_guard_failure_still_collects_video_and_maestro_errors(self):
         self.bad_video = '01-configuration'
@@ -202,10 +204,11 @@ class RecordingPipelineTests(unittest.TestCase):
         with patch.object(Path, 'write_text', write):
             with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
                 acceptance.main()
-        first, second, third = json.loads((self.root / 'summary.json').read_text())
+        first, *later = json.loads((self.root / 'summary.json').read_text())
         self.assertFalse(first['passed'])
         self.assertIn('cannot save result', first['result_error'])
-        self.assertTrue(second['passed'] and third['passed'])
+        self.assertEqual(len(later), len(acceptance.SETUP) - 1)
+        self.assertTrue(all(row['passed'] for row in later))
 
 
 if __name__ == '__main__':

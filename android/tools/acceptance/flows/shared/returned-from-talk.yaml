@@ -1,0 +1,9 @@
+appId: com.lm3labs.hermesbridge.ci
+---
+# The action buttons also disappear during upload. Wait for the panel to close.
+- extendedWaitUntil:
+    notVisible:
+      id: talk_elapsed
+    timeout: 30000
+- assertVisible:
+    id: ".*:id/(workspace|hotseat|apps_view|apps_list_view)"

@@ -19,7 +19,7 @@ class ShardTests(unittest.TestCase):
             adb.assert_not_called()
 
     def test_journeys_installs_and_evidence_by_shard(self):
-        setup = ['01-configuration', '02-upgrade', '03-connection']
+        setup = ['01-configuration', '02-upgrade', '03-connection', '08-talk-cancel', '09-talk-retry']
         sync = ['04-sync', '05-cancellation', '06-resume', '06-persistence']
         probe = ['07-recording-failure']
         for shard, expected in [(None, setup + sync + probe), ('setup', setup),
@@ -56,6 +56,7 @@ class ShardTests(unittest.TestCase):
                       patch.object(acceptance.ssl, 'create_default_context'),
                       patch.object(acceptance.urllib.request, 'urlopen') as urlopen,
                       patch.object(acceptance, 'events', return_value=requests),
+                      patch.object(acceptance, 'assert_delivery', return_value={}) as delivery,
                       patch.object(acceptance, 'journey', flow),
                       patch.object(acceptance, 'finish_cancellation', return_value={}) as cancel,
                       patch.object(acceptance, 'assert_archive', return_value={}) as archive):
@@ -68,6 +69,7 @@ class ShardTests(unittest.TestCase):
                 self.assertEqual([row['journey'] for row in summary], expected)
                 self.assertEqual(installs, (['baseline.apk'] if setup[0] in expected else []) + ['tested.apk'])
                 self.assertEqual(server.called, shard != 'probe')
+                self.assertEqual(delivery.call_count, int('09-talk-retry' in expected))
                 checks = json.loads((root / 'receiver-assertions.json').read_text())
                 self.assertTrue(checks['installed_apk_hash_matches'])
                 self.assertEqual('configuration_and_connection_no_upload' in checks, setup[0] in expected)

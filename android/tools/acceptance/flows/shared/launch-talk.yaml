@@ -1,0 +1,14 @@
+appId: com.lm3labs.hermesbridge.ci
+---
+# Maestro 2.12 cannot select an activity. Use the second launcher icon.
+- pressKey: Home
+- waitForAnimationToEnd
+- swipe:
+    start: 50%,80%
+    end: 50%,15%
+    duration: 400
+- scrollUntilVisible:
+    element:
+      text: "Talk to Hermes"
+    direction: DOWN
+- tapOn: "Talk to Hermes"

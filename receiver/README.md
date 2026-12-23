@@ -7,7 +7,7 @@ The receiver stores calls and SMS in a private SQLite archive over HTTPS. Use se
 ```bash
 cd receiver
 uv sync --frozen --extra dev
-uv run pytest -q
+uv run --frozen pytest -q
 ```
 
 Tests use temporary databases and require 100% coverage.
@@ -28,6 +28,52 @@ uv run call-log-receiver --port 8443
 Supply the database path with `--archive` or `BRIDGE_ARCHIVE_PATH`. The flags `--archive`, `--environment`, `--bind`, `--cert` and `--key` override their environment values. The environment defaults to `production`. The only other choice is `sandbox`. The receiver refuses to open an archive under a different environment.
 
 Bind to a literal RFC 1918 IPv4 or unique local IPv6 address on the intended private interface. The port must be between 1 and 65535. Both TLS files must be regular files. Restrict the key to its owner, for example with mode `0600`. Use a private database directory. The receiver creates the database with mode `0600`.
+
+## Optional voice notes
+
+Leave all three variables unset to keep the route disabled (404). To enable it,
+supply all three through the service environment, in addition to the usual
+receiver settings above:
+
+- `VOICE_NOTE_TOKEN` authenticates the phone to this receiver.
+- `VOICE_NOTE_PLUGIN_TOKEN` authenticates the receiver to the Hermes gateway
+  plugin. Share it only with that plugin, never with the phone.
+- `VOICE_NOTE_PLUGIN_PORT` is the plugin's loopback TCP port, an ASCII decimal
+  integer from 1 to 65535 without leading zeros. No host or URL is configurable.
+
+Generate each secret independently using at least 32 random bytes, for example
+with Python's `secrets.token_urlsafe(32)`. The receiver refuses to start if a
+setting is missing or empty, either token fails the existing 32 to 4096 character
+bearer format, either repeats `CALL_LOG_INGEST_TOKEN`, the two match each other,
+or the port is invalid. Voice credentials do not authorize archive calls.
+
+Send `POST /voice-notes/{uuid}` over the private HTTPS connection. Use a
+canonical lowercase hyphenated UUID, one `Authorization: Bearer <VOICE_NOTE_TOKEN>`
+header and `Content-Type: audio/mp4`. Send the raw AAC `.m4a` bytes, not JSON,
+base64, multipart or compressed HTTP content. The receiver checks the media
+header and counts bytes as they arrive, even without `Content-Length`. It
+rejects empty uploads and anything over 8 MiB. It does not decode or transcode
+the recording.
+
+The receiver buffers the bounded upload in memory, then posts the same bytes
+and media type to `http://127.0.0.1:PORT/voice-notes/{uuid}` using the plugin
+bearer. It does not follow redirects, use environment proxies, save recordings,
+or log credentials or payloads. The plugin owns transcription and idempotency.
+The receiver waits up to 180 seconds for the plugin, including transcription.
+Only a matching HTTP 200 JSON receipt of at most 4096 bytes confirms delivery:
+
+```json
+{"id":"c70a3cde-686b-46e2-839d-5c543dac5914","thread_id":"1234567890123456789"}
+```
+
+`thread_id` is a positive unsigned 64-bit decimal string. Bad credentials return
+401, invalid requests 400, oversize uploads 413 and unsupported media 415.
+The receiver preserves plugin statuses 400, 409, 413, 415, 422, 429 and 503
+without forwarding error bodies. Other failures and invalid receipts return
+502, and timeouts return 504. A timeout does not prove delivery failed. Retry
+with the **same UUID and recording** so the plugin can recognize the attempt.
+
+See [gateway setup](../gateway/README.md) for Discord permissions and retention.
 
 ## Archive API
 

@@ -1,0 +1,28 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 09-talk-retry
+onFlowComplete:
+  - stopRecording
+---
+- runFlow: shared/record-talk.yaml
+- tapOn:
+    id: talk_send
+    text: "Send now"
+- extendedWaitUntil:
+    visible:
+      id: talk_status
+      text: "Could not send[.].*Your note is saved on this phone[.]"
+    timeout: 30000
+- assertVisible:
+    id: talk_send
+    text: "Retry"
+# Force the next launch to load the note from disk, not the existing panel.
+- stopApp
+- runFlow: shared/launch-talk.yaml
+- assertVisible:
+    id: talk_status
+    text: "Note saved on this phone[.] Retry or discard it[.]"
+- tapOn:
+    id: talk_send
+    text: "Retry"
+- runFlow: shared/returned-from-talk.yaml
