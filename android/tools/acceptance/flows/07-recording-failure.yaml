@@ -1,0 +1,11 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 07-intentional-failure-recording-probe
+onFlowComplete:
+  - stopRecording
+---
+- launchApp
+- assertVisible: "Hermes Bridge Emulator"
+# Deliberate failure. The runner requires this exact assertion failure and a
+# decodable MP4, proving onFlowComplete finalizes recordings after a failed step.
+- assertVisible: "RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL"

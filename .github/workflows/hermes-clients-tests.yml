@@ -7,6 +7,8 @@ on:
       - 'receiver/**'
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
+      - '.github/workflows/hermes-clients-acceptance.yml'
+
   push:
     branches: [main]
     paths:
@@ -14,6 +16,8 @@ on:
       - 'receiver/**'
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
+      - '.github/workflows/hermes-clients-acceptance.yml'
+
 
 permissions:
   contents: read
@@ -27,6 +31,8 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -54,6 +60,16 @@ jobs:
           for flavor in production sandbox; do
             HERMES_CLIENTS_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
           done
+      - name: Publish Android test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-unit-reports-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            apps/hermes-bridge/app/build/reports/
+            apps/hermes-bridge/app/build/test-results/
+          retention-days: 7
+          if-no-files-found: error
 
   receiver:
     name: Hermes Clients (receiver, 100% coverage)
@@ -63,6 +79,8 @@ jobs:
         working-directory: receiver
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -74,4 +92,14 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --frozen --extra dev
       - name: Run receiver tests
-        run: uv run pytest -q
+        run: uv run pytest -q --junitxml=junit.xml
+      - name: Publish receiver test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-receiver-reports-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            apps/hermes-bridge/receiver/junit.xml
+            apps/hermes-bridge/receiver/coverage.xml
+          retention-days: 7
+          if-no-files-found: error

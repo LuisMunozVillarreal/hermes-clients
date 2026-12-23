@@ -1,0 +1,13 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 06-intentional-resume-pending-sms
+onFlowComplete:
+  - stopRecording
+---
+# The host has released the response and proved cancellation without stopping us.
+- assertVisible: ".*Sync was cancelled.*"
+- tapOn:
+    id: btn_sync
+- extendedWaitUntil:
+    visible: ".*Sync completed successfully.*"
+    timeout: 60000
