@@ -13,8 +13,8 @@ android {
         applicationId = "com.lm3labs.hermesbridge"
         minSdk = 28
         targetSdk = 36
-        versionCode = 22
-        versionName = "3.1"
+        versionCode = 25
+        versionName = "3.2"
     }
 
     flavorDimensions += "environment"

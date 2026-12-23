@@ -32,7 +32,7 @@
     <string name="settings_schedule">When sync runs</string>
     <string name="settings_schedule_info">Bridge tries about once an hour over Wi-Fi or cellular. Android may delay background work. Use Sync now to start an attempt yourself.</string>
     <string name="settings_archive">What gets archived</string>
-    <string name="settings_archive_info">Bridge sends available call history, including unknown callers, and SMS, including drafts, to your private receiver. It collects no MMS, RCS or voice recordings.</string>
+    <string name="settings_archive_info">Bridge sends available call history, including unknown callers, and SMS, including drafts, to your private receiver. Archive sync excludes MMS, RCS and audio. Talk to Hermes records voice notes separately.</string>
     <string name="settings_history">History and backups</string>
     <string name="settings_history_info">History keeps encrypted records of confirmed changes for 30 days. Clearing it never deletes the server archive. Once local history expires, you need a server backup to recover records deleted from your phone.</string>
     <string name="settings_duplicates">If Android changes a record ID or Bridge cannot match a sent message to a draft, Bridge keeps both records. Restores can include duplicates.</string>

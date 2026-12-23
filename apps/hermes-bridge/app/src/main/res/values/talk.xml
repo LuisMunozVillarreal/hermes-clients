@@ -1,0 +1,46 @@
+<resources>
+    <string name="talk_title">Talk to Hermes</string>
+    <string name="talk_privacy">Talk records only while the panel is open. After you speak, silence sends the note through your private receiver to a new Discord thread with the audio and transcript. Failed notes stay on this phone until you retry or discard them.</string>
+    <string name="talk_permission">Allow microphone</string>
+    <string name="talk_manage">Manage microphone in Android settings</string>
+    <string name="talk_denied">Microphone access is off. If Android no longer asks, open app permissions.</string>
+    <string name="talk_setup_receiver">Set up receiver</string>
+    <string name="talk_receiver">Receiver: %1$s</string>
+    <string name="talk_missing_receiver">Save a receiver in Hermes Bridge first.</string>
+    <string name="talk_token">Voice bearer token</string>
+    <string name="talk_token_hint">Use a separate voice token, not your archive token.</string>
+    <string name="talk_keep_token">Voice token saved. Leave blank to keep it.</string>
+    <string name="talk_delay">Silence before sending (seconds)</string>
+    <string name="talk_range">Enter a whole number from 1 to 60.</string>
+    <string name="talk_save">Save</string>
+    <string name="talk_forget">Forget voice token</string>
+    <string name="talk_saved">Saved. Open Talk to Hermes from your launcher to record.</string>
+    <string name="talk_forgotten">Voice token removed.</string>
+    <string name="talk_save_failed">Could not update Talk. Check the receiver and voice token, then try again when Bridge is idle.</string>
+    <item type="id" name="talk_permission" />
+    <item type="id" name="talk_save" />
+    <item type="id" name="talk_bearer" />
+    <item type="id" name="talk_seconds" />
+    <string name="talk_cancel">Cancel</string>
+    <string name="talk_send">Send now</string>
+    <string name="talk_retry">Retry</string>
+    <string name="talk_discard">Discard</string>
+    <string name="talk_starting">Opening microphone…</string>
+    <string name="talk_countdown">Sending in %1$d s. Keep talking to continue.</string>
+    <string name="talk_elapsed">%1$d:%2$02d</string>
+    <string name="talk_sending">Sending…</string>
+    <string name="talk_retry_message">Note saved on this phone. Retry or discard it.</string>
+    <string name="talk_send_failed">Could not send. Check your connection and Talk settings. Your note is saved on this phone.</string>
+    <string name="talk_capture_failed">Could not record. Close other microphone apps and try again.</string>
+    <string name="talk_storage_failed">Could not access the recording. Check available storage.</string>
+    <string name="talk_limit">Recording stopped at the size limit.</string>
+    <string name="talk_close">Close</string>
+    <style name="Theme.HermesBridge.Talk" parent="Theme.HermesBridge">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

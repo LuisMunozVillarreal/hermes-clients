@@ -13,7 +13,7 @@
     <string name="no_successful_sync">No recent attempts</string>
     <string name="btn_sync">Sync now</string>
     <string name="btn_cancel_sync">Cancel sync</string>
-    <string name="about_message">%1$s\n\nHermes Bridge archives individual calls and all available SMS, including drafts. Calls include available numbers, labels, time, direction and duration. SMS includes address, body, timestamp, message state, read and delivery status. Data goes to your configured private receiver. Phone deletions do not remove archived records. Local history is encrypted and retained for 30 days. No MMS, RCS, WhatsApp, recordings or Live Voice.</string>
+    <string name="about_message">%1$s\n\nHermes Bridge archives individual calls and all available SMS, including drafts. Calls include available numbers, labels, time, direction and duration. SMS includes address, body, timestamp, message state, read and delivery status. Data goes to your configured private receiver. Phone deletions do not remove archived records. Local history is encrypted and retained for 30 days. Archive sync excludes MMS, RCS, WhatsApp and audio. Talk to Hermes records voice notes separately.</string>
 
     <string name="permission_granted">Call log access granted. Private VPN fallback is configured.</string>
     <string name="permission_all_granted">Call log and SMS access granted. Private VPN fallback is configured.</string>

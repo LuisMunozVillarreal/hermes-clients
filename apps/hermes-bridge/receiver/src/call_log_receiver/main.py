@@ -383,9 +383,32 @@ def _write_if_newer(
         return True
 
 
+def _valid_bearer(token: str) -> bool:
+    return 32 <= len(token) <= 4096 and BEARER_TOKEN_PATTERN.fullmatch(token) is not None
+
+
+def _configure_voice_notes(app: FastAPI, archive_token: str) -> None:
+    token = os.getenv("VOICE_NOTE_TOKEN")
+    plugin_token = os.getenv("VOICE_NOTE_PLUGIN_TOKEN")
+    port = os.getenv("VOICE_NOTE_PLUGIN_PORT")
+    if token is None and plugin_token is None and port is None:
+        return
+    if not token or not plugin_token or not port:
+        raise ConfigError("incomplete voice note configuration")
+    if not _valid_bearer(token) or not _valid_bearer(plugin_token):
+        raise ConfigError("invalid voice note token")
+    if len({token, plugin_token, archive_token}) != 3:
+        raise ConfigError("voice note and archive tokens must be distinct")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise ConfigError("invalid VOICE_NOTE_PLUGIN_PORT")
+
+    from .voice_notes import install_voice_notes
+    install_voice_notes(app, token, plugin_token, int(port))
+
+
 def build_app(token: str, output_path: Path, *, archive_path: Path | None = None,
               environment: str = "production") -> FastAPI:
-    if len(token) not in range(32, 4097) or BEARER_TOKEN_PATTERN.fullmatch(token) is None:
+    if not _valid_bearer(token):
         raise ConfigError("CALL_LOG_INGEST_TOKEN required")
 
     if archive_path is not None and archive_path.resolve() == output_path.resolve():
@@ -400,6 +423,7 @@ def build_app(token: str, output_path: Path, *, archive_path: Path | None = None
     app.add_middleware(BodyLimitMiddleware, expected_token=token)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
 
+    _configure_voice_notes(app, token)
     authorize = create_secret_guard(token)
 
     @app.get("/v1/health")
