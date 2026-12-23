@@ -1,0 +1,42 @@
+<resources>
+    <string name="alerts_widget">Hermes tasks</string>
+    <string name="alerts_summary">%1$d running · %2$s · %3$s\n%4$s · %5$s</string>
+    <plurals name="alerts_agents">
+        <item quantity="one">%d agent</item>
+        <item quantity="other">%d agents</item>
+    </plurals>
+    <plurals name="alerts_processes">
+        <item quantity="one">%d process</item>
+        <item quantity="other">%d processes</item>
+    </plurals>
+    <plurals name="alerts_approvals">
+        <item quantity="one">%d approval</item>
+        <item quantity="other">%d approvals</item>
+    </plurals>
+    <plurals name="alerts_questions">
+        <item quantity="one">%d question</item>
+        <item quantity="other">%d questions</item>
+    </plurals>
+    <string name="alerts_off">Open the workspace to enable private alerts.</string>
+    <string name="alerts_permissions">Allow notifications to keep private alerts visible and stoppable. Bridge encrypts your Hermes Webapp token on this device and uses it to listen for alerts in the background. Stop alerts to remove this copy.</string>
+    <string name="alerts_disabled">Private alerts need notification permission and the connection channel enabled.</string>
+    <string name="alerts_error">Private alerts could not start. Check your connection settings.</string>
+    <string name="alerts_connection">Private alert connection</string>
+    <string name="alerts_replies">Completed replies</string>
+    <string name="alerts_requests">Approvals and questions</string>
+    <string name="alerts_connecting">Connecting to Hermes Webapp…</string>
+    <string name="alerts_online">Listening for replies and requests</string>
+    <string name="alerts_retry">Disconnected. Retrying…</string>
+    <string name="alerts_stop">Stop alerts</string>
+    <string name="alerts_done">A reply is ready</string>
+    <string name="alerts_approval">Approval requested</string>
+    <string name="alerts_question">Hermes has a question</string>
+    <string name="alerts_attention">Hermes needs your attention</string>
+    <string name="alerts_open">Open the conversation for details.</string>
+    <string name="alerts_reply">Reply</string>
+    <string name="alerts_review">Review approval</string>
+    <string name="alerts_allow">Allow once</string>
+    <string name="alerts_deny">Deny</string>
+    <string name="alerts_sent">Response accepted</string>
+    <string name="alerts_uncertain">Response not confirmed. Check the conversation before retrying.</string>
+</resources>

@@ -1,0 +1,42 @@
+# Hermes Bridge desktop
+
+Run `npm ci` and `npm start` in this directory with Node 22.12 or later. The app opens Conversations. Enter the Hermes Webapp origin and a Webapp bearer token. Desktop does not use browser cookies. The Webapp must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Use **Hermes > Open direct API window** for basic mode with a separate Hermes API key. Each window signs in separately. Starting at login does not sign you in.
+
+## Quick actions
+
+These global shortcuts work while Bridge runs. The Hermes and tray menus flag shortcuts already claimed by the desktop. Use the menu action instead if one conflicts. Capture actions target the last focused window and need a connected workspace. They stage drafts, never press Send.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Alt+Space | Show the window and start a new draft, including in basic mode. |
+| Ctrl+Alt+V (default) | Hold the letter to record a voice draft. Release it to stop. A hold stops after two minutes at most. |
+| Ctrl+Alt+T | Draft the clipboard text. On X11 the menu also offers the primary selection. |
+| Ctrl+Alt+I | Attach a clipboard image. |
+| Ctrl+Alt+O | Choose local files. |
+| Ctrl+Alt+S | Attach a screenshot of the display under the pointer. A desktop portal may ask you to select a source. |
+| Ctrl+Alt+R | Select a region on a still preview of that display. Drag in either direction and release to attach only the crop. Escape or Close cancels. |
+
+Choose **Settings > Voice hold shortcut** to use Ctrl+Alt with V, M, B or H, or select **Off**. Bridge saves the choice in its app profile. If another app already uses a new shortcut, Bridge keeps the current one. Changing the shortcut stops an active hold. Voice hold needs `/usr/bin/python3` and libX11 on Debian X11, or Windows PowerShell with Add-Type available on Windows. The release helper runs only during a hold and checks only the selected letter's bit. It never logs input or installs a keyboard hook.
+
+Use **New floating assistant** for a resizable window that stays on top. The menu can also pin any window or adjust its opacity. On Debian, opacity needs X11, `xprop` and a compositor. Wayland does not expose release state or X11 opacity. Use the composer microphone there. Other global shortcuts depend on the desktop portal.
+
+## Drag files out
+
+Save a download in the full workspace. Choose **Hermes > Drag downloaded files…** or the same tray command, then drag a filename into another app or file manager. The receiving app decides whether to copy or move the file.
+
+The list shows up to ten recent completed downloads from that connected window, newest first. Disconnecting or reloading clears the list, not the saved files. Bridge checks the saved file's identity and metadata again when you drag. Missing, changed, empty or linked files are unavailable. The isolated panel receives only filenames, never paths. The workspace cannot request a drag or access the full screen preview.
+
+## Tray and settings
+
+The tray reports activity for the active window. Open **Inbox and activity** for pending requests or **Windows** for individual window counts. Enable reply alerts in the workspace. Clicking a notification opens its conversation in the originating connected window. OS notification policies and tray support apply. Windows may require an installed Start menu shortcut with the matching application ID for toasts.
+
+**Keep running when the last window closes** hides that window until you reopen it. Choose **Quit** to end the session. Background and notification menu switches last for this run. **Start in tray at login** and **Add Send to Hermes to file manager** are separate, persistent opt-ins for your account. Disable them before moving or deleting the app. They do not change default file associations.
+
+- Windows: Startup and Explorer's Send To shortcuts under the roaming profile.
+- Debian: XDG autostart, a desktop entry for Open With, Thunar Send To and Nautilus Scripts. Availability depends on the file manager. You may need to reopen it.
+
+Send to Hermes asks before reading files into a connected draft. Review the destination and attachments before sending. Desktop file actions accept up to ten regular, nonempty local files totaling at most 16 MiB per operation. The Bridge plugin may impose additional limits.
+
+## Checks
+
+`npm test` uses temporary fixtures for file actions and desktop launchers. `npm run smoke` checks the local workspace and direct API page in a fresh Electron profile, using a fake microphone. On Debian, `npm run smoke -- --xvfb` also tests X11 shortcut changes, clipboard, file forwarding, full and cropped screenshots, download dragging and window opacity inside a private Xvfb display. It intercepts `startDrag` rather than dropping into another app. It needs Xvfb, xauth, libXtst, xprop and Python 3. No gateway, credentials or live messages are required.

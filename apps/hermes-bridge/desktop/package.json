@@ -1,0 +1,18 @@
+{
+  "name": "hermes-bridge-desktop",
+  "productName": "Hermes Bridge",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "smoke": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

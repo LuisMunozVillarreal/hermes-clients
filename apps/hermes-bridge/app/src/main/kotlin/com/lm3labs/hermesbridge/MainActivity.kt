@@ -1,6 +1,5 @@
 package com.lm3labs.hermesbridge
 
-import com.lm3labs.hermesbridge.archive.guidance
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -16,6 +15,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.lm3labs.hermesbridge.archive.guidance
+import com.lm3labs.hermesbridge.conversations.workspaceIntent
 import com.lm3labs.hermesbridge.ui.MainUiState
 import com.lm3labs.hermesbridge.ui.MainViewModel
 import kotlinx.coroutines.launch
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
             R.id.home_permissions, R.id.home_notifications, R.id.open_permissions)
         link(com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java, R.id.btn_vpn_fix, R.id.open_vpn)
         link(com.lm3labs.hermesbridge.ui.HelpActivity::class.java, R.id.open_help)
+        link(com.lm3labs.hermesbridge.conversations.ConversationsActivity::class.java, R.id.open_conversations)
+        findViewById<Button>(R.id.open_workspace).setOnClickListener { startActivity(workspaceIntent()) }
 
         val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)
         bottomNavigation.setOnItemSelectedListener { item ->

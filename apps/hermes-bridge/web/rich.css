@@ -1,0 +1,46 @@
+.bridge-rich {min-width:0; overflow-wrap:anywhere; line-height:1.55}
+.bridge-rich [hidden] {display:none!important}
+.bridge-rich > :first-child {margin-block-start:0}
+.bridge-rich > :last-child {margin-block-end:0}
+.bridge-rich :is(h1,h2,h3,h4,h5,h6) {margin:1em 0 .45em; line-height:1.25}
+.bridge-rich h1 {font-size:1.5em}
+.bridge-rich h2 {font-size:1.3em}
+.bridge-rich :is(p,ol,ul,details,table,.rich-panel) {margin-block:.7em}
+.bridge-rich :is(ol,ul) {padding-inline-start:1.55em}
+.bridge-rich li:has(> input[type=checkbox]:first-child) {list-style:none}
+.bridge-rich input[type=checkbox] {margin-inline-start:-1.4em; accent-color:var(--teal)}
+.bridge-rich blockquote {margin-inline:0; padding-inline-start:1em; border-inline-start:.2em solid var(--teal); color:var(--muted)}
+.bridge-rich hr {border:0; border-top:1px solid var(--line)}
+.bridge-rich table {display:block; overflow-x:auto; border-collapse:collapse; max-width:100%}
+.bridge-rich :is(th,td) {border:1px solid var(--line); padding:.4rem .7rem; min-width:4em; overflow-wrap:normal}
+.bridge-rich th {background:var(--soft)}
+.bridge-rich summary {cursor:pointer; color:var(--teal); padding-block:.35em}
+.bridge-rich .rich-citation {display:inline-block; background:var(--soft); border:1px solid var(--line); padding:0 .48em; border-radius:.55em; font-size:.84em}
+.bridge-rich .rich-notes {border-top:1px solid var(--line); margin-block-start:1em; font-size:.92em}
+.bridge-rich .rich-notes h2 {font-size:1em}
+.bridge-rich .rich-display {display:block; overflow:auto; padding:.45em 0; text-align:center}
+.bridge-rich .rich-inline {display:inline-block; vertical-align:middle; max-width:100%; overflow:auto}
+.bridge-rich math {font-family:'Cambria Math','STIX Two Math','Noto Sans Math',math; line-height:normal}
+.bridge-rich :is(code,kbd,pre,.rich-json) {font-family:ui-monospace,monospace}
+.bridge-rich :not(pre) > :is(code,kbd) {background:var(--soft); padding:.08em .3em; border-radius:.3em; font-size:.92em}
+.bridge-rich pre {margin:0; padding:1em; overflow:auto; max-height:55dvh; white-space:pre; font-size:.9em; line-height:1.52; tab-size:4}
+.bridge-rich .rich-plain {white-space:pre-wrap}
+.bridge-rich .rich-panel {border:1px solid var(--line); border-radius:.85rem; background:var(--paper); overflow:hidden}
+.bridge-rich .rich-bar {display:flex; flex-wrap:wrap; align-items:center; gap:.2em; padding:.28em .5em; background:var(--soft); color:var(--muted); font-size:.85rem}
+.bridge-rich .rich-bar span {margin-inline-end:auto; padding-inline:.35em; font-weight:600}
+.bridge-rich .rich-bar button {min-height:2.35rem; color:var(--teal); font-size:inherit; padding:.4em .55em}
+.bridge-rich .rich-bar button[aria-pressed=true] {background:var(--teal); color:var(--paper); border-radius:.5em; font-weight:600}
+.bridge-rich .rich-panel pre {background:#102c30; color:#e4f3f0}
+.bridge-rich .hljs-comment {color:#abc5c1; font-style:italic}
+.bridge-rich :is(.hljs-string,.hljs-addition,.hljs-attribute) {color:#9ce8bc}
+.bridge-rich :is(.hljs-keyword,.hljs-selector-tag,.hljs-name,.hljs-deletion) {color:#ffb6a5}
+.bridge-rich :is(.hljs-number,.hljs-literal,.hljs-title,.hljs-type) {color:#ffcf87}
+.bridge-rich :is(.hljs-attr,.hljs-built_in,.hljs-meta,.hljs-section) {color:#9bd9ff}
+.bridge-rich .rich-json {max-height:55dvh; overflow:auto; padding:.35rem 1rem; font-size:.9em}
+.bridge-rich .rich-json details {margin:0}
+.bridge-rich .rich-json :is(details,div) {margin-inline-start:1em; padding-inline-start:.7em; border-inline-start:1px solid var(--line)}
+.bridge-rich .rich-diagram {display:block; margin-inline:auto; max-width:100%; height:auto}
+.bridge-rich iframe {display:block; width:100%; height:50dvh; border:0; background:white; color-scheme:light}
+.bridge-rich dialog.rich-fullscreen {box-sizing:border-box; width:100%; height:100%; max-width:none; max-height:none; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); margin:0; border:0; background:var(--paper); color:var(--ink)}
+.bridge-rich .rich-fullscreen .rich-panel {height:100%; margin:0; border:0; border-radius:0; display:flex; flex-direction:column}
+.bridge-rich .rich-fullscreen :is(iframe,pre) {flex:1; min-height:0; max-height:none}

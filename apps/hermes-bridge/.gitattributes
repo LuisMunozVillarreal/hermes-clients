@@ -1,0 +1,3 @@
+# Preserve the generated bundles byte-for-byte, including literal spaces
+# and tabs before line breaks inside JavaScript template strings.
+web/vendor/*.js -text linguist-generated=true whitespace=-blank-at-eol

@@ -1,0 +1,339 @@
+// Run in a fresh profile. The test never needs a gateway or an API key.
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { quickEntry } = require('./quick-entry.cjs');
+
+// Clean up after Chromium releases its file locks, including on Windows.
+if (!process.versions.electron) {
+  const profile = mkdtempSync(join(tmpdir(), 'bridge-smoke-'));
+  try {
+    const xvfb = process.argv.includes('--xvfb');
+    const args = [require('electron'), `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream', __filename];
+    const env = { ...process.env };
+    if (xvfb) {
+      // Never test clipboard, global chords or display capture on a live desktop.
+      delete env.WAYLAND_DISPLAY;
+      Object.assign(env, { HOME: profile, XDG_CONFIG_HOME: join(profile, 'conf'), XDG_DATA_HOME: join(profile, 'data'),
+        XDG_CACHE_HOME: join(profile, 'cache'), XDG_RUNTIME_DIR: profile, XDG_SESSION_TYPE: 'x11',
+        DBUS_SESSION_BUS_ADDRESS: `unix:path=${profile}/no-session`, GIO_USE_VFS: 'local' });
+      args.unshift('xvfb-run', '-a');
+      args.push('--isolated-x11');
+    }
+    const child = spawnSync(args.shift(), args, { stdio: 'inherit', timeout: 30000, env });
+    if (child.error) throw child.error;
+    assert.equal(child.status, 0);
+  } finally {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+  }
+  return;
+}
+
+const { once } = require('node:events');
+const { app, globalShortcut, net, Menu, BrowserWindow } = require('electron');
+
+async function media(evaluate, constraints) {
+  return evaluate(`navigator.mediaDevices.getUserMedia(${JSON.stringify(constraints)}).then(stream => {
+    stream.getTracks().forEach(track => track.stop());
+    return true;
+  }, () => false)`);
+}
+
+function click(id, window) {
+  const item = Menu.getApplicationMenu().getMenuItemById(id);
+  assert.ok(item && item.enabled, id);
+  item.click({}, window);
+}
+
+async function checkX11(window, evaluate) {
+  const { clipboard, ClipboardItem, nativeImage } = require('electron');
+  function chord(key, down) {
+    const result = spawnSync('/usr/bin/python3', ['-I', '-S', '-c', `
+import ctypes as c
+x = c.CDLL('libX11.so.6')
+test = c.CDLL('libXtst.so.6')
+x.XOpenDisplay.restype = c.c_void_p
+d = c.c_void_p(x.XOpenDisplay(None))
+codes = [0xffe3, 0xffe9, ord('${key}')]
+for code in codes[::${down ? 1 : -1}]:
+    test.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, code), ${down ? 1 : 0}, 0)
+x.XSync(d, 0)
+`]);
+    assert.equal(result.status, 0);
+  }
+  const { dialog } = require('electron');
+  // A cold Send To launch must not read files until the user has a destination.
+  let prompts = 0;
+  const original = dialog.showMessageBox;
+  dialog.showMessageBox = async (_win, options) => {
+    assert.equal(options.title, 'Send to Hermes');
+    assert.equal(options.defaultId, 0);
+    prompts++;
+    return { response: 1 };
+  };
+  await evaluate(`window.received = []; bridgeHost.onAction(a => received.push(a)); void 0`);
+  app.emit('second-instance', {}, [], '', { files: [join(__dirname, 'icon.png')] });
+  assert.equal(prompts, 0);
+  await evaluate(`
+    bridgeHost.update({connected: true, unread: 3, running: 1});
+    void 0`);
+  async function next(type) {
+    const action = await evaluate(`new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000;
+      function check() {
+        if (received.length) resolve(received.shift());
+        else if (Date.now() > deadline) reject(new Error('No ${type} event'));
+        else setTimeout(check, 20);
+      }
+      check();
+    })`);
+    assert.equal(action.type, type);
+    return action;
+  }
+  assert.equal((await next('file')).name, 'icon.png');
+  assert.equal(prompts, 1);
+  dialog.showMessageBox = original;
+  window.hide();
+  assert.ok(globalShortcut.isRegistered('Control+Alt+V'));
+  chord('v', true);
+  await next('voiceStart');
+  assert.ok(window.isVisible());
+  chord('v', false);
+  await next('voiceStop');
+  click('voice-M', window);
+  assert.ok(!globalShortcut.isRegistered('Control+Alt+V'));
+  assert.ok(globalShortcut.isRegistered('Control+Alt+M'));
+  chord('m', true);
+  await next('voiceStart');
+  chord('m', false);
+  await next('voiceStop');
+  click('voice-Off', window);
+  assert.ok(!globalShortcut.isRegistered('Control+Alt+M'));
+  assert.equal(require('node:fs').readFileSync(join(app.getPath('userData'), 'voice-key'), 'utf8'), 'Off');
+  await clipboard.writeText('draft fixture');
+  assert.equal(await clipboard.readText(), 'draft fixture');
+  assert.ok(globalShortcut.isRegistered('Control+Alt+T'));
+  chord('t', true);
+  chord('t', false);
+  assert.equal((await next('text')).text, 'draft fixture');
+  const png = nativeImage.createFromPath(join(__dirname, 'icon.png')).toPNG();
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+  for (const [key, name] of [['i', 'clipboard.png'], ['s', 'screenshot.png']]) {
+    chord(key, true);
+    chord(key, false);
+    const action = await next('file');
+    assert.equal(action.name, name);
+    assert.ok(!nativeImage.createFromBuffer(Buffer.from(action.base64, 'base64')).isEmpty());
+  }
+  const created = once(app, 'browser-window-created');
+  assert.ok(globalShortcut.isRegistered('Control+Alt+R'));
+  chord('r', true);
+  chord('r', false);
+  const [, picker] = await created;
+  const page = picker.webContents;
+  await once(page, 'did-finish-load');
+  const [x, y] = await page.executeJavaScript(`new Promise(resolve => {
+    function loaded() {
+      const img = document.querySelector('img');
+      if (!img?.naturalWidth) return requestAnimationFrame(loaded);
+      const r = img.getBoundingClientRect();
+      resolve([Math.ceil(r.left), Math.ceil(r.top)]);
+    }
+    loaded();
+  })`);
+  assert.equal(await page.executeJavaScript('typeof bridgeHost + typeof require'), 'undefinedundefined');
+  page.sendInputEvent({ type: 'mouseDown', x: x + 10, y: y + 12, button: 'left', clickCount: 1 });
+  page.sendInputEvent({ type: 'mouseMove', x: x + 120, y: y + 100, modifiers: ['leftButtonDown'] });
+  page.sendInputEvent({ type: 'mouseUp', x: x + 120, y: y + 100, button: 'left', clickCount: 1 });
+  const region = await next('file');
+  assert.equal(region.name, 'region.png');
+  const { width, height } = nativeImage.createFromBuffer(Buffer.from(region.base64, 'base64')).getSize();
+  assert.ok(width > 0 && height > 0 && width < 600 && height < 600);
+  assert.ok(picker.isDestroyed());
+  const canceled = once(app, 'browser-window-created');
+  chord('r', true);
+  chord('r', false);
+  const [, cancelPanel] = await canceled;
+  const closed = once(cancelPanel, 'closed');
+  await once(cancelPanel, 'show');
+  cancelPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await closed;
+  assert.equal(await evaluate('received.length'), 0);
+  await checkDownload(window, evaluate);
+}
+
+async function checkDownload(window, evaluate) {
+  const file = join(app.getPath('userData'), 'saved-fixture.txt');
+  const session = window.webContents.session;
+  const saved = new Promise(resolve => session.once('will-download', (_, item) => {
+    item.setSavePath(file);
+    item.once('done', (_, result) => resolve(result));
+  }));
+  await evaluate(`{
+    const link = document.createElement('a');
+    link.download = 'fixture.txt';
+    link.href = URL.createObjectURL(new Blob(['smoke fixture']));
+    link.click();
+  }`);
+  assert.equal(await saved, 'completed');
+  const created = once(app, 'browser-window-created');
+  click('downloads', window);
+  const [, panel] = await created;
+  const page = panel.webContents;
+  await once(page, 'did-finish-load');
+  const drags = [];
+  const dragged = new Promise(resolve => {
+    page.startDrag = item => { drags.push(item.file); resolve(); };
+  });
+  const [x, y] = await page.executeJavaScript(`new Promise(resolve => {
+    function loaded() {
+      const row = document.querySelector('[draggable=true]');
+      if (!row) return requestAnimationFrame(loaded);
+      row.dispatchEvent(new DragEvent('dragstart'));
+      const r = row.getBoundingClientRect();
+      resolve([Math.ceil(r.left + 15), Math.ceil(r.top + 10)]);
+    }
+    loaded();
+  })`);
+  assert.deepEqual(drags, []);
+  assert.equal(await page.executeJavaScript('document.body.innerText.includes("saved-fixture.txt")'), true);
+  assert.equal(await page.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(file)})`), false);
+  page.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+  page.sendInputEvent({ type: 'mouseMove', x: x + 50, y, button: 'left', modifiers: ['leftButtonDown'] });
+  page.sendInputEvent({ type: 'mouseUp', x: x + 50, y, button: 'left', clickCount: 1 });
+  await dragged;
+  assert.deepEqual(drags, [file]);
+  const closed = once(panel, 'closed');
+  await evaluate('bridgeHost.update({connected:false})');
+  await closed;
+  const { dialog } = require('electron');
+  const original = dialog.showMessageBox;
+  const status = once(window.webContents.ipc, 'bridge:status');
+  await evaluate('bridgeHost.update({connected:true})');
+  await status;
+  try {
+    let message;
+    dialog.showMessageBox = async (_, options) => { message = options.message; };
+    click('downloads', window);
+    assert.match(message, /Download a file/);
+  } finally { dialog.showMessageBox = original; }
+}
+
+async function check(window) {
+  const page = window.webContents;
+  const evaluate = source => page.executeJavaScript(source);
+  assert.equal(await evaluate('location.origin'), 'bridge://app');
+  assert.equal(await evaluate('isSecureContext'), true);
+  assert.equal(await evaluate('typeof require'), 'undefined');
+  assert.equal(page.getURL(), 'bridge://app/workspace.html');
+  assert.equal(await evaluate(`document.querySelector('#login h1').innerText`), 'Conversations');
+  assert.equal(await evaluate(`document.querySelector('#join').innerText`), 'Open conversations');
+  assert.equal(await evaluate(`document.getElementById('basic').hidden`), true);
+  assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
+  assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['notify', 'onAction', 'openExternal', 'update']);
+  assert.equal(await evaluate('typeof ipcRenderer'), 'undefined');
+  assert.ok((await net.fetch('bridge://app/vendor/markdown.js')).ok);
+  assert.equal((await net.fetch('bridge://app/package.json')).status, 404);
+  await evaluate(`history.replaceState(null, '', '#session=smoke')`);
+  assert.ok(await media(evaluate, { audio: true }));
+  assert.ok(!await media(evaluate, { video: true }));
+  assert.ok(!await media(evaluate, { audio: true, video: true }));
+  await evaluate(`window.action = new Promise(resolve => {
+    window.unsubscribe = bridgeHost.onAction(resolve);
+  }); void 0`);
+  quickEntry(window);
+  assert.deepEqual(await evaluate('window.action'), { type: 'new' });
+  await evaluate('unsubscribe()');
+  if (process.argv.includes('--isolated-x11')) await checkX11(window, evaluate);
+
+  const created = once(app, 'browser-window-created');
+  click('float', window);
+  const [, assistant] = await created;
+  await once(assistant.webContents, 'did-finish-load');
+  assert.equal(BrowserWindow.getAllWindows().length, 2);
+  assert.ok(assistant.isAlwaysOnTop() && assistant.isResizable());
+  click('opacity-75', assistant);
+  if (process.platform === 'win32') assert.ok(Math.abs(assistant.getOpacity() - 0.75) < 0.01);
+  if (process.argv.includes('--isolated-x11')) {
+    const id = String(assistant.getNativeWindowHandle().readUInt32LE());
+    const { execFile } = require('node:child_process');
+    const xprop = require('node:util').promisify(execFile);
+    const deadline = Date.now() + 2000;
+    let value;
+    do {
+      value = (await xprop('/usr/bin/xprop', ['-id', id, '_NET_WM_WINDOW_OPACITY'])).stdout;
+    } while (!value.includes('CARDINAL') && Date.now() < deadline);
+    assert.ok(value.includes(String(Math.round(0xffffffff * 0.75))), value);
+  }
+  assistant.destroy();
+
+  const direct = once(app, 'browser-window-created');
+  click('basic', window);
+  const [, api] = await direct;
+  await once(api.webContents, 'did-finish-load');
+  assert.equal(api.webContents.getURL(), 'bridge://app/index.html');
+  api.destroy();
+
+  const navigated = once(page, 'did-finish-load');
+  await evaluate(`document.getElementById('basic').click()`);
+  await navigated;
+  assert.equal(page.getURL(), 'bridge://app/index.html');
+  assert.equal(await evaluate('typeof bridgeHost'), 'undefined');
+  assert.ok(!await media(evaluate, { audio: true }));
+  assert.equal(await evaluate('document.title'), 'Hermes Bridge');
+  assert.equal(await evaluate('document.styleSheets.length > 0'), true);
+  assert.ok(globalShortcut.isRegistered('Control+Alt+Space'));
+  assert.equal((await net.fetch('bridge://app/api.test.mjs')).status, 404);
+
+  // Stop the browser's preflight before it leaves Chromium. No HTTP listener needed.
+  let preflight;
+  page.session.webRequest.onBeforeSendHeaders((request, done) => {
+    preflight = [request.method, request.requestHeaders.Origin];
+    done({ cancel: true });
+  });
+  await evaluate(`fetch('http://127.0.0.1:8642/api/sessions', {
+    headers: { Authorization: 'test' },
+  }).catch(() => {})`);
+  assert.deepEqual(preflight, ['OPTIONS', 'bridge://app']);
+  page.session.webRequest.onBeforeSendHeaders(null);
+
+  assert.equal(await evaluate(`window.open('api.js') === null`), true);
+  const blocked = new Promise(resolve => {
+    page.once('will-frame-navigate', event => resolve(event.defaultPrevented));
+  });
+  await evaluate(`location.href = 'api.js'`);
+  assert.equal(await blocked, true);
+
+  // Exercise the real shared composer without logging in or sending anything.
+  await evaluate(`document.querySelector('#welcome').hidden = true;
+    document.querySelector('#workspace').hidden = false;
+    document.querySelector('#filter').focus()`);
+  assert.equal(await evaluate('document.activeElement.id'), 'filter');
+  window.hide();
+  await evaluate(`window.composed = new Promise(resolve => {
+    window.addEventListener('bridge:compose', () => resolve(document.activeElement.id), { once: true });
+  }); void 0`);
+  quickEntry(window);
+  assert.equal(await evaluate('window.composed'), 'message');
+  assert.ok(window.isVisible());
+  click('background', window);
+  window.close();
+  assert.ok(!window.isDestroyed() && !window.isVisible());
+  quickEntry(window);
+  assert.ok(window.isVisible());
+}
+
+function fail(error) {
+  console.error(error);
+  app.exit(1);
+}
+
+setTimeout(() => fail(new Error('Desktop smoke test timed out')), 15000);
+app.once('browser-window-created', (_, window) => {
+  window.webContents.once('did-finish-load', () => {
+    setImmediate(() => check(window).then(() => app.quit(), fail));
+  });
+});
+require('./main.cjs');

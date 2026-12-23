@@ -1,0 +1,177 @@
+package com.lm3labs.hermesbridge.conversations.alerts
+
+import android.app.Activity
+import android.app.Application
+import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.app.Notification
+import android.widget.TextView
+import com.lm3labs.hermesbridge.R
+import com.lm3labs.hermesbridge.conversations.PromptShadow
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowAlertDialog
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AlertSurfacesTest {
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+
+    @Test fun statusRequiresLiveConsentForThisWorkspaceAndPermission() {
+        val app = shadowOf(context)
+        val listener = org.robolectric.Robolectric.buildService(AlertService::class.java).create()
+        val service = listener.get()
+        app.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val config = Json.parseToJsonElement("""{"enabled":true,"identity":"one"}""").jsonObject
+        val settings = AlertService::class.java.getDeclaredField("settings").apply { isAccessible = true }
+        settings.set(service, config)
+        BridgeAlerts.service = service
+        val changes = mutableListOf<Boolean>()
+        val observe: () -> Unit = { changes.add(BridgeAlerts.enabled("one")) }
+        BridgeAlerts.observers.add(observe)
+        try {
+            assertTrue(BridgeAlerts.enabled("one"))
+            assertFalse(BridgeAlerts.enabled("two"))
+            app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+            assertFalse(BridgeAlerts.enabled("one"))
+            app.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+            assertTrue(BridgeAlerts.enabled("one"))
+            val stop = AlertNotices(context).status(service.stopToken, R.string.alerts_online).actions.single()
+            AlertReceiver().onReceive(context, shadowOf(stop.actionIntent).savedIntent)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(BridgeAlerts.enabled("one"))
+            assertEquals(listOf(false), changes)
+        } finally {
+            BridgeAlerts.observers.remove(observe)
+            listener.destroy()
+        }
+    }
+
+    @Test fun permissionCancellationCompletesThePendingRequestAsDisabled() {
+        val app = shadowOf(context)
+        app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val results = mutableListOf<Boolean>()
+        BridgeAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
+            "token":"fixture","identity":"one","device":"phone"}""") { results.add(it) }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(results.isEmpty())
+        val ticket = BridgeAlerts.epoch
+        BridgeAlerts.consent(context, ticket, false)
+        BridgeAlerts.consent(context, ticket, true)
+        assertEquals(listOf(false), results)
+        assertNull(app.nextStartedService)
+    }
+
+    @Test fun denialAndStaleConsentCannotStartBackgroundAlerts() {
+        val app = shadowOf(context)
+        app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        BridgeAlerts.configure(context, """{"enabled":false}""")
+        main.idle()
+        assertNull(app.nextStartedActivity)
+        assertNull(app.nextStartedService)
+        BridgeAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
+            "token":"test-secret","identity":"private","device":"phone"}""")
+        main.idle()
+        val prompt = app.nextStartedActivity
+        assertEquals(AlertDialogActivity::class.java.name, prompt.component?.className)
+        assertNull(prompt.extras)
+        val ticket = BridgeAlerts.epoch
+        BridgeAlerts.configure(context, """{"enabled":false}""")
+        main.idle()
+        assertNotEquals(ticket, BridgeAlerts.epoch)
+        BridgeAlerts.consent(context, ticket, true)
+        main.idle()
+        assertNull(app.nextStartedService)
+        assertFalse(context.alertPrefs().contains("box"))
+    }
+
+    @Test fun opensExactConversationWithoutSharingContentOrCredentials() {
+        val a = openWorkspace(context, "one")
+        val b = openWorkspace(context, "two")
+        assertNotEquals(a, b)
+        assertTrue(a.isImmutable)
+        val intent = shadowOf(a).savedIntent
+        assertEquals("com.lm3labs.hermesbridge.conversations.WorkspaceActivity", intent.component?.className)
+        assertEquals(setOf("bridge_action"), intent.extras!!.keySet())
+        assertEquals(Json.parseToJsonElement("""{"type":"open","session":"one"}"""),
+            Json.parseToJsonElement(intent.getStringExtra("bridge_action")!!))
+    }
+
+    @Config(shadows = [PromptShadow::class])
+    @Test fun approvalReviewRequiresFreshAuthenticationBeforeShowingRequestText() {
+        val listener = Robolectric.buildService(AlertService::class.java).create()
+        val service = listener.get()
+        BridgeAlerts.service = service
+        try {
+            shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+            val task = PendingTask("one", "a", true, "Private request")
+            AlertService::class.java.getDeclaredMethod("show", String::class.java, PendingTask::class.java,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(service, "one", task, false)
+            val notice = context.getSystemService(NotificationManager::class.java)!!.activeNotifications.single().notification
+            val intent = shadowOf(notice.actions.single().actionIntent).savedIntent
+            assertNull(intent.extras)
+            assertFalse(context.packageManager.getActivityInfo(intent.component!!, 0).exported)
+            val screen = Robolectric.buildActivity(Class.forName(intent.component!!.className).asSubclass(Activity::class.java), intent)
+            shadowOf(screen.get().getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+            screen.setup()
+            try {
+                assertNull(ShadowAlertDialog.getLatestAlertDialog())
+                val first = requireNotNull(PromptShadow.latest)
+                first.succeed()
+                val review = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+                assertEquals(task.text, shadowOf(review).message)
+                assertTrue(review.getButton(android.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured)
+                screen.pause()
+                assertFalse(review.isShowing)
+                screen.stop().restart().start().resume()
+                assertFalse(review.isShowing)
+                val second = requireNotNull(PromptShadow.latest)
+                assertNotSame(first, second)
+                service.shutdown()
+                second.succeed()
+                assertTrue(screen.get().isFinishing)
+                assertFalse(ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true)
+            } finally { screen.pause().stop().destroy() }
+        } finally { listener.destroy() }
+    }
+
+    @Test fun onlyReplyIsMutableAndRequiresUnlock() {
+        val notices = AlertNotices(context)
+        val token = java.util.UUID.randomUUID()
+        val reply = notices.notice("one", token, null, true)
+        assertEquals(Notification.VISIBILITY_SECRET, reply.visibility)
+        assertTrue(reply.flags and Notification.FLAG_LOCAL_ONLY != 0)
+        val action = reply.actions.single()
+        assertNotNull(action.remoteInputs)
+        assertTrue(action.isAuthenticationRequired)
+        assertFalse(action.actionIntent.isImmutable)
+        assertEquals(AlertReceiver::class.java.name, shadowOf(action.actionIntent).savedIntent.component?.className)
+        val approval = notices.notice("one", token, PendingTask("one", "a", true, "sensitive"), false)
+        assertNotEquals(approval.channelId, reply.channelId)
+        assertTrue(approval.actions.single().actionIntent.isImmutable)
+        assertFalse(approval.extras.toString().contains("sensitive"))
+        assertNotEquals(notices.status(token, R.string.alerts_online).channelId, reply.channelId)
+    }
+
+    @Test fun widgetShowsOnlyCountsAndDoesNotEnableTheService() {
+        val tasks = Tasks(Json.parseToJsonElement("""{"sessions":{"secret":{"running":true,
+            "requests":[{"id":"a","kind":"approval","text":"sensitive"}]}}}""").jsonObject)
+        val view = TaskWidget.views(context, tasks, R.string.alerts_online).apply(context, null)
+        val text = view.findViewById<TextView>(R.id.alerts_summary).text.toString()
+        assertTrue(text.contains("1 running"))
+        assertTrue(text.contains("1 approval"))
+        assertFalse(text.contains("1 approvals"))
+        assertFalse(text.contains("secret"))
+        assertFalse(text.contains("sensitive"))
+        assertNull(shadowOf(context).nextStartedService)
+    }
+}

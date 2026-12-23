@@ -1,0 +1,35 @@
+<resources>
+    <string name="chat_title">Basic chat</string>
+    <string name="chat_setup">Connect to Hermes</string>
+    <string name="chat_help">Use your Hermes API server, not the phone data receiver. Closing Basic chat clears the key and unsent drafts from this app.</string>
+    <string name="chat_url">API server base URL (HTTPS)</string>
+    <string name="chat_key">Bearer key</string>
+    <string name="chat_connect">Connect</string>
+    <string name="chat_refresh">Refresh</string>
+    <string name="chat_retry">Retry</string>
+    <string name="chat_filter">Filter by title</string>
+    <string name="chat_new">New conversation</string>
+    <string name="chat_untitled">Untitled conversation</string>
+    <string name="chat_read_only_title">%1$s · Read-only</string>
+    <string name="chat_read_only">Read-only. Go back to start a new conversation.</string>
+    <string name="chat_message">Message</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_you">You</string>
+    <string name="chat_assistant">Hermes</string>
+    <string name="chat_no_sessions">No conversations yet.</string>
+    <string name="chat_no_matches">No titles match this filter.</string>
+    <string name="chat_no_messages">No messages yet.</string>
+    <string name="chat_connecting">Connecting…</string>
+    <string name="chat_loading">Loading conversations…</string>
+    <string name="chat_creating">Creating conversation…</string>
+    <string name="chat_reading">Loading messages…</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_invalid_url">Enter the HTTPS server URL without a path, credentials, query or fragment.</string>
+    <string name="chat_invalid_key">Enter the bearer key without spaces or the Bearer prefix.</string>
+    <string name="chat_connect_failed">Could not connect. Check the server URL, key and network, then try again.</string>
+    <string name="chat_list_failed">Could not refresh conversations.</string>
+    <string name="chat_create_failed">Could not confirm creation. Refresh the list before trying again.</string>
+    <string name="chat_read_failed">Could not load messages.</string>
+    <string name="chat_send_failed">Could not confirm delivery. Your draft is still here. Refresh the conversation before sending again.</string>
+    <string name="chat_sent_not_loaded">Message sent. Retry to load the latest messages.</string>
+</resources>

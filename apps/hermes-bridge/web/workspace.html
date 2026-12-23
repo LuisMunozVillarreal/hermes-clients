@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src blob: https: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; img-src 'self' blob: data:; media-src blob:; frame-src blob: 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Hermes Bridge</title>
+  <link rel="stylesheet" href="./workspace.css">
+  <link rel="stylesheet" href="./navigation.css">
+  <link rel="stylesheet" href="./activity.css">
+  <link rel="stylesheet" href="./composer.css">
+  <link rel="stylesheet" href="./transcript.css">
+  <link rel="stylesheet" href="./rich.css">
+  <script type="module" src="./workspace.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="bridge" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="24" fill="#103c40"/>
+      <circle cx="59" cy="30" r="10" fill="#ffc580"/>
+      <g fill="none" stroke-linecap="round">
+        <path stroke="#8ae8cc" stroke-width="4" d="M8 54Q23 49 31 35Q49 68 72 26Q78 42 95 47M42 48V59M57 46V59"/>
+        <path stroke="#e1fff2" stroke-width="6" d="M31 31V67M72 23V67M14 59H86"/>
+        <path stroke="#6cd5be" stroke-width="3.4" d="M40 68H59M48 76H65"/>
+      </g>
+    </symbol>
+
+  </svg>
+
+  <main id="login">
+    <p id="opening" hidden role="status">Opening conversations…</p>
+    <form id="connect" autocomplete="off">
+      <div class="brand"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg>Hermes Bridge</div>
+      <h1>Conversations</h1>
+      <label for="origin">Hermes Webapp address</label>
+      <input id="origin" type="url" required placeholder="https://…" autocapitalize="none" spellcheck="false">
+      <label for="key">Hermes Webapp token</label>
+      <input id="key" type="password" required autocomplete="off" aria-describedby="key-help">
+      <small id="key-help">Enter a bearer token for this Webapp.</small>
+      <p id="problem" role="alert"></p>
+      <button id="join" class="primary">Open conversations</button>
+      <button id="cancel" hidden type="button">Cancel</button>
+      <button type="button" id="login-archive" hidden>Calls &amp; SMS</button>
+      <a id="basic" href="./index.html">Use the basic Hermes API instead</a>
+    </form>
+  </main>
+  <div id="desk" hidden>
+    <aside id="rail">
+      <div class="bar"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg><h1>Conversations</h1>
+        <button id="inbox" title="Activity and requests" aria-label="Activity and requests">Activity</button></div>
+      <button id="start" class="primary">＋ New conversation</button>
+      <nav id="navigation" aria-label="Conversations"></nav>
+      <div class="bar lower">
+        <span id="connection" role="status"></span>
+        <button id="archive" hidden>Calls &amp; SMS</button>
+        <button id="settings">Settings</button>
+      </div>
+    </aside>
+    <main id="thread">
+      <div class="bar top">
+        <button id="back" aria-label="Back to conversations">‹</button>
+        <h1 dir="auto" id="title">New conversation</h1>
+        <button id="global" aria-label="Open activity centre">Activity</button>
+        <button id="reload" title="Refresh" aria-label="Refresh">↻</button>
+        <button id="commands" title="Command palette (Ctrl+K)" aria-label="Command palette">/</button>
+      </div>
+      <section id="activity" aria-label="Activity"></section>
+      <section id="transcript" aria-label="Messages" tabindex="0"></section>
+      <section id="compose" aria-label="Compose a message"></section>
+    </main>
+  </div>
+  <dialog id="preferences">
+    <form method="dialog" class="bar"><h2>Conversation settings</h2><button aria-label="Close">×</button></form>
+    <p id="address"></p>
+    <label><input type="checkbox" id="alerts"> Notify me about replies and requests</label>
+    <p id="alert-detail"></p>
+    <p>Drafts and queued messages stay on this device. Disconnecting clears the token from this window. It does not sign you out of Hermes Webapp.</p>
+    <button id="disconnect">Disconnect</button>
+  </dialog>
+  <div id="notice" hidden role="status"></div>
+</body>
+</html>

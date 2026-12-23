@@ -1,0 +1,443 @@
+import { expired, openOutbox } from './outbox.js';
+
+// Require sustained sound before arming, and never count time while the
+// WebView or AudioContext was suspended as observed silence.
+export function speechGate(seconds = 3) {
+  let previous, onset, lastSound;
+  return (now, rms) => {
+    if (now - previous > 300) {
+      onset = undefined;
+      if (lastSound !== undefined) lastSound = now;
+    }
+    previous = now;
+    if (rms >= 0.025) {
+      onset ??= now;
+      if (lastSound !== undefined || now - onset >= 120) lastSound = now;
+    } else onset = undefined;
+    return lastSound !== undefined && now - lastSound >= seconds * 1000;
+  };
+}
+function button(text, action) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.textContent = text;
+  el.onclick = action;
+  return el;
+}
+
+function icon(name, path, cls = '') {
+  return `<button type="button" class="compose-icon ${cls}" title="${name}" aria-label="${name}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
+}
+
+const dock = `<div class="composer-dock">
+  <div class="compose-status" role="status"></div>
+  <details hidden><summary></summary><div class="compose-list"></div></details>
+  <div class="compose-row compose-list compose-chips"></div>
+  <div class="compose-row compose-options" hidden>
+    <input type="datetime-local" aria-label="Delivery time (local time)">
+    <button type="button">Clear time</button>
+  </div>
+  <div class="compose-row compose-tools">
+    <select aria-label="While Hermes is busy" hidden>
+      <option value="queue">Queue</option><option value="steer">Steer</option><option value="interrupt">Interrupt</option>
+    </select>
+    <button type="button" class="compose-quick" title="Send a voice note after speech and silence">Quick voice</button>
+    <label>Silence <input aria-label="Seconds of silence before auto-send" type="number" min="1" max="30" value="3"> s</label>
+  </div>
+  <div class="compose-row compose-recording" hidden>
+    <span role="status"></span><time></time><canvas width="240" height="48" aria-hidden="true"></canvas>
+    <button type="button" class="compose-now">Send now</button>
+    <button type="button" class="compose-cancel">Cancel</button>
+  </div>
+  <div class="compose-row compose-main">
+    <input type="file" multiple hidden>
+    ${icon('Attach files', 'M21 11l-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6', 'compose-add')}
+    ${icon('Schedule', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2', 'compose-clock')}
+    <textarea rows="1" placeholder="Message" aria-label="Message"></textarea>
+    ${icon('Hold to record', 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6', 'compose-mic')}
+    ${icon('Send', 'M12 20V4M5 11l7-7 7 7', 'compose-primary')}
+  </div>
+</div>`;
+
+const blank = () => ({ text: '', files: [] });
+
+export function mountComposer(root, ctx) {
+  root.innerHTML = dock;
+  const $ = selector => root.querySelector(selector);
+  const input = $('textarea'), mode = $('select'), clock = $('.compose-clock');
+  const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
+  const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
+  const silence = $('[type=number]'), quick = $('.compose-quick');
+  const storageError = () => {
+    if (disposed) return;
+    status.dataset.error = 'storage';
+    status.textContent = 'Local storage failed. Check the outbox before resending.';
+  };
+  let disposed = false, box, current, activeId, recording;
+  const ready = openOutbox(ctx.identity ?? ctx.state.identity).then(async store => {
+    if (disposed) return store.close();
+    box = store;
+    silence.value = await box.silence() ?? 3;
+  }).catch(storageError);
+  silence.onchange = () => {
+    if (!silence.value || !silence.checkValidity()) silence.value = '3';
+    box.setSilence(silence.valueAsNumber).catch(storageError);
+  };
+  const session = () => ctx.state.current?.id ?? null;
+  const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
+  function controls() {
+    const disabled = !current.draft || current.pending || locked();
+    input.disabled = clock.disabled = mode.disabled = when.disabled = !!disabled;
+    $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
+    send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
+    mode.hidden = !ctx.state.activity.sessions[current.id]?.running;
+    if (mode.hidden) mode.value = 'queue';
+    quick.disabled = silence.disabled = !!disabled || !!recording;
+    if (box && !status.dataset.error) status.textContent = locked() ? 'This chat is read-only.'
+      : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
+    send.title = mode.hidden ? 'Send' : mode.selectedOptions[0].textContent;
+  }
+
+  function renderDraft() {
+    const draft = current.draft ?? blank();
+    input.value = draft.text;
+    when.value = draft.when ?? '';
+    when.parentElement.hidden = !draft.when;
+    chips.replaceChildren();
+    function chip(text, remove) {
+      const row = document.createElement('div');
+      row.className = 'compose-chip';
+      const label = document.createElement('span');
+      label.textContent = text;
+      const clear = button('×', () => {
+        if (current.pending || locked()) return;
+        remove();
+        save();
+        renderDraft();
+      });
+      clear.setAttribute('aria-label', `Remove ${text}`);
+      row.append(label, clear);
+      chips.append(row);
+    }
+    if (draft.replyTo) chip(`Reply to ${draft.replyTo}`, () => delete draft.replyTo);
+    for (const attachment of draft.files) {
+      chip(attachment.file.name, () => { draft.files = draft.files.filter(item => item !== attachment); });
+    }
+    controls();
+  }
+  function save() {
+    const { draft, id } = current;
+    const empty = !draft.text && !draft.files.length && !draft.replyTo && !draft.when;
+    return box.save(id, empty ? null : draft).catch(storageError);
+  }
+  function switchChat() {
+    recording?.stop('cancel');
+    const target = current = { id: session() };
+    mode.value = 'queue';
+    renderDraft();
+    target.loaded = ready.then(async () => {
+      if (disposed || current !== target || !box) return;
+      const draft = await box.load(target.id);
+      if (disposed || current !== target) return;
+      target.draft = draft ?? blank();
+      renderDraft();
+    }).catch(storageError);
+  }
+  async function edit(change, focus = false) {
+    const target = current;
+    await target.loaded;
+    await target.pending?.catch(() => {});
+    if (disposed || target !== current || !target.draft || locked()) return;
+    change(target.draft);
+    renderDraft();
+    if (focus) input.focus();
+    await save();
+  }
+  ctx.compose = text => edit(draft => { draft.text = text; }, true);
+  ctx.reply = message => edit(draft => { draft.replyTo = message.id; }, true);
+  ctx.attach = (file, voice = false) => edit(draft => { draft.files.push({ file, voice }); });
+  input.oninput = () => {
+    current.draft.text = input.value;
+    controls();
+    save();
+  };
+  when.oninput = () => { current.draft.when = when.value; save(); };
+  clock.onclick = () => {
+    when.parentElement.hidden = !when.parentElement.hidden && !when.value;
+    if (!when.parentElement.hidden) when.focus();
+  };
+  $('.compose-options button').onclick = () => edit(draft => { delete draft.when; });
+  $('.compose-add').onclick = () => picker.click();
+  picker.onchange = () => {
+    for (const file of picker.files) ctx.attach(file);
+    picker.value = '';
+  };
+  const events = new AbortController();
+  function listen(name, handler) { root.addEventListener(name, handler, { signal: events.signal }); }
+  listen('dragover', event => {
+    if (event.dataTransfer.types.includes('Files')) {
+      event.preventDefault();
+      root.classList.add('dragging');
+    }
+  });
+  listen('dragleave', () => root.classList.remove('dragging'));
+  for (const type of ['paste', 'drop']) listen(type, event => {
+    root.classList.remove('dragging');
+    const files = (event.dataTransfer ?? event.clipboardData).files;
+    if (!files.length) return;
+    event.preventDefault();
+    for (const file of files) ctx.attach(file);
+  });
+
+  async function refreshOutbox(active = activeId) {
+    activeId = active;
+    const items = await box.list();
+    if (disposed) return;
+    const list = details.querySelector('.compose-list');
+    list.replaceChildren();
+    details.hidden = !items.length;
+    let review = false;
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'compose-row';
+      const label = document.createElement('span');
+      const busy = item.id === activeId && ['uploading', 'sending'].includes(item.status);
+      const uncertain = ['uncertain', 'sending'].includes(item.status) && !busy;
+      const chat = ctx.state.sessions.find(s => s.id === item.session)?.title ?? item.session ?? 'New chat';
+      const state = uncertain ? 'Delivery uncertain. Check chat first.' : item.status;
+      const preview = item.text.slice(0, 100) || item.files[0]?.file.name;
+      label.textContent = `${chat}: ${state} · ${preview}`;
+      row.append(label);
+      async function resolve(action) {
+        try {
+          await box.resolve(item, action);
+          await ctx.flush();
+        } catch { storageError(); }
+      }
+      if (!busy && item.status !== 'queued') {
+        review = true;
+        const retry = button(expired(item) ? 'Send now' : 'Retry', () => {
+          if (!uncertain) return resolve('retry');
+          retry.textContent = 'Send again anyway';
+          retry.onclick = () => resolve('retry');
+        });
+        row.append(retry);
+      }
+      if (!busy) row.append(button('Discard', () => resolve('discard')));
+      list.append(row);
+    }
+    $('summary').textContent = `Outbox (${items.length})${review ? ' · Review needed' : ''}`;
+  }
+  ctx.flush = async () => {
+    await ready;
+    if (disposed || !box) return;
+    // A previous drain can still be waiting for an upload or receipt.
+    if (activeId) await refreshOutbox().catch(storageError);
+    if (disposed) return;
+    await box.flush(ctx, refreshOutbox, (receipt, item) => {
+      if (disposed) return;
+      if (!receipt.warning) ctx.notify(({ queued: 'Queued', scheduled: 'Scheduled' })[receipt.status] ?? 'Sent');
+      if (item.files.some(file => file.voice)) {
+        Promise.resolve().then(() => ctx.onVoiceSent?.()).catch(() => {
+          if (!disposed) ctx.notify('Voice accepted. Device notification failed.', true);
+        });
+      }
+    }).catch(storageError);
+  };
+  async function submit() {
+    if (send.disabled) return;
+    const target = current;
+    const { draft, id } = target;
+    if (draft.files.length > 16) return ctx.notify('Attach at most 16 files per message.', true);
+    if (draft.text.length > 65536) return ctx.notify('Split the message into shorter parts.', true);
+    const at = draft.when ? new Date(draft.when).getTime() / 1000 : undefined;
+    if (draft.when && !(at > Date.now() / 1000)) return ctx.notify('Select a future time.', true);
+    const text = draft.text.trim();
+    const command = text.startsWith('/');
+    if (command && !ctx.state.online) return ctx.notify('Commands require a connection.', true);
+    if (command && (draft.files.length || draft.replyTo || at)) {
+      return ctx.notify('Remove attachments, replies and scheduling before running a command.', true);
+    }
+    target.pending = command ? ctx.action({ session: id, action: 'command', text })
+      : box.enqueue(id, draft, mode.value, at);
+    controls();
+    try {
+      const result = await target.pending;
+      if (disposed) return;
+      if (command) {
+        ctx.notify(result?.text || 'Command received.');
+        if (current === target) await box.save(id, null);
+      }
+      if (current === target && !disposed) {
+        delete status.dataset.error;
+        target.draft = blank();
+        mode.value = 'queue';
+        renderDraft();
+      }
+      ctx.flush();
+    } catch (error) {
+      if (command && !disposed) ctx.notify(error?.uncertain
+        ? 'Command delivery uncertain. Check before repeating.' : 'Command failed.', true);
+      else storageError();
+    } finally {
+      target.pending = null;
+      if (!disposed && current === target) controls();
+    }
+  }
+  send.onclick = submit;
+  mode.onchange = controls;
+  input.onkeydown = event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  };
+  const mic = $('.compose-mic'), meter = $('.compose-recording');
+  quick.onclick = () => ctx.quickVoice();
+  ctx.quickVoice = () => startRecording(true);
+  async function startRecording(auto = false) {
+    if (disposed || recording || locked() || current.pending) return;
+    const target = current;
+    if (auto) {
+      await ready;
+      if (disposed || current !== target || recording || !box) return;
+    }
+    const delay = auto ? (silence.checkValidity() && silence.valueAsNumber || 3) : 0;
+    const note = capture(meter, delay, async (outcome, file) => {
+      if (disposed || recording !== note) return;
+      recording = null;
+      mic.setAttribute('aria-pressed', 'false');
+      controls();
+      if (outcome === 'error') return ctx.notify('Could not record. Check microphone permission.', true);
+      if (!file || current !== target || locked()) return;
+      if (outcome === 'stage') return ctx.attach(file, true);
+      await ready;
+      if (disposed || !box || current !== target) return;
+      try {
+        // Voice shortcuts never implicitly submit another draft, reply or upload.
+        await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, mode.value, undefined, false);
+        if (!disposed) ctx.flush();
+      } catch { storageError(); }
+    });
+    recording = note;
+    mic.setAttribute('aria-pressed', 'true');
+    controls();
+    await note.start();
+  }
+  ctx.record = async start => start ? startRecording() : recording?.stop('stage');
+  $('.compose-now').onclick = () => recording?.stop('send');
+  const cancel = () => recording?.stop('cancel');
+  $('.compose-cancel').onclick = cancel;
+  mic.oncontextmenu = event => event.preventDefault();
+  mic.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0 || recording) return;
+    mic.setPointerCapture(event.pointerId);
+    ctx.record(true);
+  };
+  mic.onpointerup = event => { if (mic.hasPointerCapture(event.pointerId)) ctx.record(false); };
+  mic.onpointercancel = mic.onlostpointercapture = cancel;
+  mic.onkeydown = event => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) ctx.record(true);
+    }
+  };
+  mic.onkeyup = event => { if (event.key === ' ' || event.key === 'Enter') ctx.record(false); };
+  listen('keydown', event => { if (event.key === 'Escape') cancel(); });
+  const interrupted = () => recording?.stop('stage');
+  window.addEventListener('pagehide', interrupted, { signal: events.signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interrupted(); }, { signal: events.signal });
+
+  const unsubscribe = ctx.subscribe((_, reason) => {
+    if (session() !== current.id) switchChat();
+    else if (reason !== 'delta') controls();
+    if (reason === 'connection') ctx.flush();
+  });
+  switchChat();
+  ctx.flush();
+  return () => {
+    disposed = true;
+    cancel();
+    unsubscribe();
+    events.abort();
+    box?.close();
+    root.replaceChildren();
+  };
+}
+// The recording owns its resources, including a permission request that
+// may complete after the user releases the button or leaves this chat.
+function capture(meter, delay, complete) {
+  const label = meter.querySelector('span'), time = meter.querySelector('time');
+  const canvas = meter.querySelector('canvas'), pen = canvas.getContext('2d');
+  const sendNow = meter.querySelector('.compose-now');
+  const chunks = [];
+  let stream, recorder, context, timer, outcome;
+  function release() {
+    clearInterval(timer);
+    stream?.getTracks().forEach(track => track.stop());
+    context?.close().catch(() => {});
+    context = null;
+  }
+  function finish() {
+    release();
+    meter.hidden = true;
+    if (outcome === 'cancel') return complete('cancel');
+    if (!chunks.length) return complete('error');
+    if (!outcome || outcome === 'error') outcome = 'stage';
+    const type = recorder.mimeType || chunks[0].type;
+    const extension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    return complete(outcome, new File(chunks, `voice-${Date.now()}.${extension}`, { type }));
+  }
+  function stop(reason) {
+    if (outcome) return;
+    outcome = reason;
+    if (!recorder || recorder.state === 'inactive') return finish();
+    recorder.stop();
+    release();
+  }
+  async function start() {
+    meter.hidden = false;
+    sendNow.disabled = true;
+    label.textContent = 'Starting microphone…';
+    time.textContent = '';
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    try {
+      context = new AudioContext();
+      context.resume().catch(() => {});
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (outcome) return release();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = () => stop('error');
+      recorder.onstop = finish;
+      recorder.start(1000);
+      const startTime = performance.now();
+      const shouldSend = speechGate(delay);
+      label.textContent = delay ? `Auto-send after ${delay} s of silence` : 'Recording';
+      sendNow.disabled = false;
+      pen.fillStyle = getComputedStyle(canvas).color;
+      timer = setInterval(() => {
+        const elapsed = performance.now() - startTime;
+        const seconds = Math.floor(elapsed / 1000);
+        time.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+        if (context.state !== 'running') return;
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        const rms = Math.sqrt(energy / samples.length);
+        const height = Math.min(48, 2 + rms * 300);
+        pen.drawImage(canvas, -5, 0);
+        pen.clearRect(235, 0, 5, 48);
+        pen.fillRect(235, (48 - height) / 2, 3, height);
+        if (delay && shouldSend(elapsed, rms)) stop('send');
+      }, 50);
+      navigator.vibrate?.(35);
+    } catch { stop('error'); }
+  }
+  return { start, stop };
+}

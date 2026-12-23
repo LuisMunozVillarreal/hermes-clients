@@ -1,0 +1,355 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+// Run the module in a throwaway Chromium profile. No service, account or Node DOM shim.
+function browser(name, exercise) {
+  test(name, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'bridge-transcript-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+    const moduleURL = js => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
+    const rich = moduleURL(`export function renderRich(el, text) {
+      el.append(Object.assign(document.createElement('strong'), { textContent: text }));
+      return () => window.disposed.push(text);
+    }`);
+    const transcript = source('./transcript.js').replace('./rich.js', rich)
+      .replace('./client.js', moduleURL(source('./client.js')));
+    const page = join(dir, 'test.html');
+    writeFileSync(page, `<!doctype html><meta charset="utf-8"><style>
+      * {box-sizing:border-box} #transcript {height:290px;width:320px}
+      ${source('./transcript.css')}
+    </style><main id="transcript"></main><script type="module">
+      import { mountTranscript } from '${moduleURL(transcript)}';
+      window.disposed = [];
+      const root = document.querySelector('main');
+      const state = {current: {id:'s',writable:true}, messages: [], delta:''};
+      const calls = [];
+      let listener;
+      const ctx = { state, subscribe(fn) {listener = fn; return () => listener = null},
+        notify: (...args) => calls.push(args) };
+      const emit = reason => listener?.(state, reason);
+      const check = (ok, message) => { if (!ok) throw Error(message); };
+      const button = (label, parent = root) => {
+        const found = [...parent.querySelectorAll('button')].find(b => b.textContent === label);
+        check(found, 'Missing button: ' + label);
+        return found;
+      };
+      try {
+        await (${exercise})();
+        document.body.textContent = 'passed';
+      } catch (error) { document.body.textContent = 'Failed: ' + error.message; }
+    </script>`);
+    const html = execFileSync(process.env.CHROME_BIN || 'google-chrome', [
+      '--headless', '--disable-background-networking', `--user-data-dir=${join(dir,'profile')}`,
+      '--dump-dom', '--virtual-time-budget=2000', pathToFileURL(page).href + '?view=test',
+    ], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(html.match(/<body>([^<]*)/s)?.[1], 'passed');
+  });
+}
+
+browser('renders visible rich history once, updates the stream and cleans up on switch', () => {
+  state.messages = [
+    {id:'m', role:'assistant', text:'Hello', reasoning:'hidden'},
+    {id:'t', role:'tool', text:'hidden'},
+  ];
+  const unmount = mountTranscript(root, ctx);
+  const text = root.querySelector('strong');
+  check(text?.textContent === 'Hello' && !root.textContent.includes('hidden'), 'visible messages only');
+  state.delta = '<img src=x> live';
+  emit('delta');
+  check(!root.querySelector('img') && root.textContent.includes(state.delta), 'inert live update');
+  state.delta = '';
+  emit('history');
+  check(!root.textContent.includes('live') && text.isConnected, 'keep the rich DOM');
+  state.current = null;
+  state.messages = [];
+  emit('new');
+  check(!text.isConnected && disposed.join() === 'Hello', 'clean up on switch');
+  unmount();
+  check(!listener && !root.childElementCount, 'clean up on unmount');
+});
+
+browser('scrolls to first unread, keeps a reading anchor on prepend, and targets search results', async () => {
+  state.current.unread = true;
+  state.current.readId = '4';
+  state.before = '0';
+  state.messages = Array.from({length:20}, (_, i) => ({id:String(i), role:'user', text:'Line ' + i}));
+  ctx.loadOlder = async () => {
+    state.messages.unshift({id:'older', role:'assistant', text:'Earlier'});
+    state.before = null;
+    emit('history');
+  };
+  mountTranscript(root, ctx);
+  const turn = id => root.querySelector(`[data-id="${id}"]`);
+  const y = node => node.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  check(y(turn(5)) >= 0 && y(turn(5)) < 100 && turn(5).innerText.includes('First unread'), 'first unread');
+  state.current.unread = false;
+  state.current.readId = '19';
+  emit('sessions');
+  root.scrollTop = 0;
+  const top = y(turn(0));
+  button('Load older messages').click();
+  await Promise.resolve();
+  check(turn('older') && Math.abs(y(turn(0)) - top) < 2, 'retain anchor');
+  ctx.jumpId = '12';
+  emit('history');
+  ctx.jumpId = null;
+  check(y(turn(12)) >= 0 && y(turn(12)) < 180 && turn(12).matches('[aria-current]'), 'highlight search result');
+  const prev = root.scrollTop;
+  state.delta = 'stream '.repeat(100);
+  emit('delta');
+  check(root.scrollTop === prev, 'stream respects reading position');
+  root.scrollTop = root.scrollHeight;
+  state.delta += ' more'.repeat(200);
+  emit('delta');
+  check(root.scrollHeight - root.scrollTop <= root.clientHeight + 1, 'stream follows latest');
+});
+
+browser('routes explicit actions and copies or exports only selected visible content in order', async () => {
+  state.messages = [
+    {id:'1', role:'user', text:'Question', private:'hidden'},
+    {id:'2', role:'assistant', text:'Answer'},
+    {id:'3', role:'assistant', text:'omit'},
+  ];
+  Object.defineProperty(navigator, 'clipboard', {value:{writeText: value => calls.push(value)}});
+  ctx.meta = (session, patch) => calls.push({session,...patch});
+  ctx.reply = message => calls.push(message.id);
+  ctx.compose = text => calls.push(text);
+  ctx.newBranch = id => calls.push(id);
+  ctx.download = (blob, name) => calls.push({blob, name});
+  mountTranscript(root, ctx);
+  button('Reply').click();
+  button('Edit and resend').click();
+  button('Branch here').click();
+  button('Copy').click();
+  check(calls.slice(0,4).join() === '1,Question,1,Question', 'reply, draft, branch, copy');
+  button('Bookmark').click();
+  button('👍').click();
+  check(calls[4]?.session === 's' && calls[4].bookmark?.on && calls[4].bookmark.id === '1', 'bookmark');
+  check(calls[5]?.reaction?.emoji === '👍' && calls[5].reaction.on, 'reaction');
+  state.current.bookmarks = ['1'];
+  state.current.reactions = {'1':['👍']};
+  emit('sessions');
+  await Promise.resolve();
+  check(button('Bookmarked').getAttribute('aria-pressed') === 'true', 'bookmark state');
+  button('👍').click();
+  check(calls.at(-1).reaction?.on === false, 'toggle off');
+  const checks = root.querySelectorAll('input[type=checkbox]');
+  checks[1].click();
+  checks[0].click();
+  button('Copy selected').click();
+  const copied = calls.at(-1);
+  check(/Question.*Answer/s.test(copied) && !/hidden|omit/.test(copied), 'copy in order');
+  button('Export selected').click();
+  const {blob, name} = calls.at(-1);
+  check(await blob.text() === copied && name.endsWith('.txt'), 'export same text');
+  button('Clear selection').click();
+  check(!root.querySelector('input:checked') && root.querySelector('.turn-selection').hidden, 'selection cleared');
+});
+
+browser('hands only safe links to the host and stops on-demand speech on navigation', async () => {
+  state.messages = [{id:'1', role:'assistant', text:'Read this'}];
+  ctx.external = url => calls.push(url);
+  const speech = [];
+  Object.defineProperty(window, 'speechSynthesis', {value:{
+    speak: utterance => { speech.push(utterance); calls.push(utterance.text); }, cancel: () => calls.push('cancel'),
+  }});
+  mountTranscript(root, ctx);
+  check(calls.length === 0, 'no automatic speech');
+  const link = document.createElement('a');
+  root.querySelector('article').append(link);
+  let escaped = false;
+  window.addEventListener('click', event => {
+    if (event.target === link && !event.defaultPrevented) { escaped = true; event.preventDefault(); }
+  });
+  for (const href of ['https://example.org/page', 'file:///x', 'javascript:void(0)', '/relative', 'https://name@example.org']) {
+    link.href = href;
+    const event = new MouseEvent('click', {bubbles:true, cancelable:true});
+    link.dispatchEvent(event);
+    check(!escaped && event.defaultPrevented, 'no default navigation');
+  }
+  check(calls.join() === 'https://example.org/page', 'safe external only');
+  button('Read aloud').click();
+  await Promise.resolve();
+  check(calls.at(-1) === 'Read this', 'speech requested');
+  button('Stop reading').click();
+  await Promise.resolve();
+  check(calls.at(-1) === 'cancel', 'speech stopped');
+  button('Read aloud').click();
+  speech[0].onend();
+  check(button('Stop reading'), 'late callback ignored');
+  state.current = null;
+  state.messages = [];
+  emit('new');
+  check(calls.slice(-2).join() === 'Read this,cancel', 'leave cancels speech');
+});
+
+browser('previews attachments on request, controls audio, downloads the original and releases URLs', async () => {
+  const files = [
+    {id:'a', name:'note.ogg', type:'audio/ogg', transcript:'voice transcript'},
+    {id:'b', name:'memo.txt', type:'text/plain', size:12},
+    {id:'c', name:'chart.png', type:'image/png'},
+    {id:'d', name:'unsafe.html', type:'text/html'},
+  ];
+  state.messages = [{id:'1', role:'user', text:'', files}];
+  const data = new Blob(['<img src=x>']);
+  ctx.api = {download: async id => { calls.push(id); return data; }};
+  ctx.download = (blob, name) => calls.push({blob, name});
+  const revoked = [];
+  const revoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
+  const dispose = mountTranscript(root, ctx);
+  check(!calls.length && root.innerText.includes('voice transcript'), 'transcript without media fetch');
+  const cards = root.querySelectorAll('.turn-file');
+  check(cards.length === 4 && cards[3].querySelectorAll('button').length === 1, 'active file download only');
+  const preview = async i => {
+    const trigger = button('Preview', cards[i]);
+    trigger.click();
+    await new Promise(resolve => {
+      if (!trigger.disabled) return resolve();
+      const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+      observer.observe(trigger, {attributes:true, attributeFilter:['disabled']});
+    });
+  };
+  await preview(0);
+  const audio = root.querySelector('audio');
+  const speed = root.querySelector('.turn-preview select');
+  check(audio?.controls && audio.src.startsWith('blob:') && calls[0] === 'a', 'native audio via authenticated blob');
+  speed.value = '1.5';
+  speed.dispatchEvent(new Event('change'));
+  emit('history');
+  check(audio.isConnected && audio.playbackRate === 1.5, 'preserve playback rate');
+  await preview(1);
+  check(cards[1].innerText.includes('<img src=x>') && !cards[1].querySelector('img'), 'inert text document');
+  await preview(2);
+  const image = cards[2].querySelector('img');
+  check(image?.src.startsWith('blob:'), 'image blob');
+  const url = image.src;
+  button('Hide preview', cards[2]).click();
+  check(revoked.includes(url), 'release hidden preview');
+  button('Download', cards[3]).click();
+  await Promise.resolve();
+  check(calls.at(-1)?.blob === data && calls.at(-1).name === 'unsafe.html', 'original bytes and filename');
+  const playing = audio.src;
+  dispose();
+  check(revoked.includes(playing), 'release audio on disconnect');
+});
+
+browser('requests private PDF pages on demand, ignores late results and rejects active content', async () => {
+  state.messages = [{id:'m', role:'assistant', files:[{id:'paper', name:'read.pdf', type:'application/pdf'}]}];
+  const pages = [1, 2].map(width => Object.assign(document.createElement('canvas'), {width}).toDataURL());
+  let finish;
+  ctx.api = {get: async (path, {id, page}) => {
+    calls.push([path,id,page].join());
+    if (page === 3) return new Promise(resolve => { finish = resolve; });
+    return {image:pages[page - 1], page};
+  }};
+  mountTranscript(root, ctx);
+  check(!calls.length, 'no automatic render');
+  await button('Preview').onclick();
+  check(calls[0] === '/preview,paper,1' && button('Previous').disabled, 'one-based selection');
+  const image = () => root.querySelector('.turn-preview img');
+  check(image()?.src === pages[0], 'first raster page');
+  await button('Next').onclick();
+  emit('history');
+  check(calls[1] === '/preview,paper,2' && image()?.src === pages[1] && root.innerText.includes('Page 2'), 'next page');
+  check(root.scrollWidth === root.clientWidth, 'fits narrow screen');
+  await button('Previous').onclick();
+  check(image()?.src === pages[0], 'previous page');
+  await button('Next').onclick();
+  const request = button('Next').onclick();
+  check(button('Previous').disabled, 'serialize page changes');
+  await button('Hide preview').onclick();
+  finish({image:pages[0]});
+  await request;
+  check(!image() && button('Preview'), 'late page cannot reopen hidden preview');
+  for (const url of ['data:image/svg+xml,<svg/>', 'https://example.invalid/tracker']) {
+    ctx.api.get = async () => ({image:url});
+    await button('Preview').onclick();
+    check(!root.querySelector('img,iframe,object,embed') && calls.at(-1)[1] === true, 'only local rasters');
+  }
+});
+
+browser('Office previews are inert text and never fetch a document for embedding', async () => {
+  const types = ['wordprocessingml.document', 'spreadsheetml.sheet', 'presentationml.presentation'];
+  const files = types.map((suffix, i) => ({id:String(i), name:['a.docx','b.xlsx','c.pptx'][i],
+    type:'application/vnd.openxmlformats-officedocument.' + suffix}));
+  state.messages = [{id:'m', role:'user', files}];
+  const text = '<img src=x> [link](https://example.invalid)';
+  ctx.api = {get: async (path, {id,page}) => { calls.push([path,id,page].join()); return {text,truncated:true}; }};
+  mountTranscript(root, ctx);
+  for (const [i,card] of root.querySelectorAll('.turn-file').entries()) {
+    await button('Preview',card).onclick();
+    check(calls[i] === `/preview,${i},1`, 'request by id only');
+    check(card.querySelector('pre')?.textContent === text && !card.querySelector('img,a,iframe'), 'plain text');
+    check(card.innerText.includes('shortened'), 'truncation notice');
+    await button('Hide preview',card).onclick();
+    check(!card.querySelector('pre'), 'clear the text');
+  }
+});
+
+browser('locates the unread boundary by count when the read marker is unavailable', () => {
+  state.current.unread = 2;
+  state.messages = Array.from({length:6}, (_, i) => ({id:String(i), role:'user', text:'Item ' + i}));
+  mountTranscript(root, ctx);
+  const unread = () => root.querySelector('.turn-unread')?.parentNode.dataset.id;
+  check(unread() === '4', 'two unread messages');
+  state.current.unread = 1;
+  state.current.readId = '5';
+  const all = state.messages;
+  state.messages = [];
+  emit('open');
+  state.messages = all;
+  emit('history');
+  check(unread() === '5', 'mark unread then reopen same chat');
+});
+
+browser('copies message links without connection parameters and opens older bookmarks', async () => {
+  ctx.api = {origin: 'https://webapp.invalid'};
+  state.current.id = 'a b';
+  state.current.bookmarks = ['old/id', 'reply?'];
+  state.messages = [{id:'reply?', role:'assistant', text:'Latest'}];
+  Object.defineProperty(navigator, 'clipboard', {value:{writeText: value => calls.push(value)}});
+  ctx.open = (...args) => calls.push(args);
+  mountTranscript(root, ctx);
+  button('Copy link').click();
+  const url = new URL(calls[0]);
+  const params = new URLSearchParams(url.hash.slice(1));
+  check(url.origin === ctx.api.origin && url.pathname === '/api/plugins/hermes-bridge/ui/workspace.html', 'Webapp URL');
+  check(!url.search && params.get('session') === 'a b' && params.get('message') === 'reply?', 'deep link');
+  const bookmarks = root.querySelector('select[aria-label="Jump to bookmark"]');
+  check(bookmarks?.options.length === 3 && !bookmarks.hidden, 'all bookmarks');
+  bookmarks.value = 'old/id';
+  bookmarks.dispatchEvent(new Event('change'));
+  check(calls.at(-1).join() === 'a b,old/id', 'open exact bookmark');
+  state.current.bookmarks = [];
+  emit('sessions');
+  check(bookmarks.hidden, 'no stale options');
+});
+
+browser('leaves read-only history intact on file failure and ignores late downloads', async () => {
+  state.current.writable = false;
+  state.messages = [{id:'x', role:'user', text:'Item', files:[{id:'f', type:'text/plain', name:'doc.txt'}]}];
+  let finish;
+  ctx.api = {download: async () => { throw Error('private detail'); }};
+  ctx.download = () => calls.push('downloaded');
+  mountTranscript(root, ctx);
+  check(button('Reply').hidden && button('Edit and resend').hidden, 'read-only conversation');
+  button('Preview').click();
+  await Promise.resolve();
+  await Promise.resolve();
+  check(calls.length === 1 && calls[0][1] && !calls[0][0].includes('private detail'), 'generic preview failure');
+  ctx.api.download = () => new Promise(resolve => { finish = resolve; });
+  button('Download').click();
+  state.current = null;
+  state.messages = [];
+  emit('new');
+  finish(new Blob(['late']));
+  await Promise.resolve();
+  check(calls.length === 1, 'no stale download');
+});

@@ -12,7 +12,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
@@ -38,15 +43,56 @@
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
         </service>
         <receiver android:name=".archive.CancelBridgeOperation" android:exported="false" />
+        <service android:name=".conversations.alerts.AlertService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled, stoppable private Bridge event stream for timely conversation completions and approval requests without a cloud push provider" />
+        </service>
+        <receiver android:name=".conversations.alerts.AlertReceiver" android:exported="false" />
+        <activity android:name=".conversations.alerts.ApprovalReviewActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name=".conversations.alerts.AlertDialogActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver android:name=".conversations.alerts.TaskWidget" android:exported="false"
+            android:label="@string/alerts_widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/alerts_widget" />
+        </receiver>
         <activity android:name=".ui.ReceiverActivity" android:exported="false" />
         <activity android:name=".ui.PermissionsActivity" android:exported="false" />
         <activity android:name=".ui.HelpActivity" android:exported="false" />
+        <activity android:name=".conversations.WorkspaceActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:launchMode="singleTop" />
+        <!-- This trampoline cannot forward private actions, endpoint settings or arbitrary URIs. -->
+        <activity android:name=".conversations.WorkspaceIntake" android:exported="true"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${workspaceScheme}" android:host="session" android:pathPrefix="/" />
+            </intent-filter>
+        </activity>
+        <service android:name=".conversations.WorkspaceTile" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:label="@string/workspace_quick" android:icon="@drawable/bridge_note">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <activity android:name=".conversations.ConversationsActivity" android:exported="false"
+            android:label="@string/chat_title" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".vpn.EmbeddedVpnSettingsActivity" android:exported="false" />
         <activity android:name=".vpn.ManualVpnActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask">
+        <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTop" />
+        <activity android:name=".conversations.WorkspaceLauncher" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
