@@ -257,7 +257,13 @@ class MainActivityModernUiTest {
     fun `phone data copy describes archival calls and all SMS including drafts`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
-        assertEquals(if(BuildConfig.CLIENT_ENVIRONMENT == "sandbox") "Hermes Clients Testing" else "Hermes Clients", context.getString(R.string.app_name))
+        val expectedName = when (BuildConfig.FLAVOR) {
+            "emulator" -> "Hermes Clients Emulator"
+            "sandbox" -> "Hermes Clients Testing"
+            else -> "Hermes Clients"
+        }
+        assertEquals(expectedName, context.getString(R.string.app_name))
+
         assertEquals(
             "Archive individual calls and all available SMS, including drafts, to your private receiver.",
             context.getString(R.string.overview_subtitle),

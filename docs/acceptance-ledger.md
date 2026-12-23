@@ -2,6 +2,14 @@
 
 All 64 criteria remain required. This is a local implementation checkpoint, not release acceptance. Component tests do not establish device behaviour or end-to-end completion.
 
+## Recorded emulator acceptance
+
+The [emulator acceptance workflow](emulator-acceptance.md) adds installed-APK
+journeys, isolated receiver assertions and seven-day recordings/artifacts.
+Read the exact commit's completed Actions run for its result. The historical
+checkpoints below do not describe that run. Emulator evidence does not close
+physical-device, live VPN, historical user-upgrade or release-signing criteria.
+
 ## Source integration and merge boundary
 
 The owner has authorized integrating the approved calls/SMS/WireGuard work and screenshot-blocking removal into the existing PR, resolving conflicts, publishing and merging after verification. Earlier local-only restrictions below describe historical checkpoints and are superseded for this source integration only. Receiver deployment, live compatibility investigation, phone operations, secrets changes and new APK distribution remain outside this task.

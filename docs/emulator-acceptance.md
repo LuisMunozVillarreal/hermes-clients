@@ -1,0 +1,97 @@
+# Emulator acceptance and CI artifacts
+
+`hermes-bridge-acceptance` runs free Maestro CLI 2.12.0 on an API 35 Android
+emulator for Bridge pull requests, main pushes and manual runs. It installs real
+APKs and talks over authenticated HTTPS to the real receiver backed by a fresh
+SQLite archive. No Maestro Cloud account or organization secret is needed.
+The disposable emulator uses a 720x1280 display at 280 dpi to bound software
+rendering and recording load on the hosted runner.
+
+## Evidence
+
+| Journey | Assertions |
+| --- | --- |
+| 01 configuration | Save synthetic credentials, leave and reopen; encrypted saved state visible; receiver identity verified with no upload |
+| 02 upgrade | `adb install -r` of the higher-version APK, retained encrypted credentials, edit/discard, blank-token save, process restart |
+| 03 connection | Saved receiver authenticated without phone-data permissions; no upload |
+| 04 sync | Synthetic SMS injected through the emulator modem, read from Android's real provider and uploaded by WorkManager; exact body/address/state verified in the real receiver archive and one durable receipt |
+| 05 cancellation | Inject a second, unsynced SMS; hold receiver identity, cancel through the UI, release the response, then require inactive owner/WorkManager controls and no upload for at least five seconds in the same live process, before any restart; archive remains one record/receipt |
+| 06 resume | Separately recorded intentional sync uploads the pending SMS; phase-tagged receiver requests and exactly two records/two receipts |
+| 06 persistence | Only after cancellation and intentional resume: force-stop/relaunch, retained history/configuration, repeat sync with no third record or receipt |
+| 07 recording failure probe | Deliberately assert an absent sentinel control; require that exact failure, finalized MP4 and decoded video frames |
+
+Each flow starts recording and uses `onFlowComplete: stopRecording` to finalize
+on success or assertion failure. The runner verifies JUnit results and decodes
+each MP4 with ffprobe/ffmpeg. Strict decoding uses `-xerror` with passthrough
+frame timing and the input time base, so recoverable corrupt packets fail without
+introducing output timestamp errors on variable-frame-rate Android recordings.
+The expected-failure probe is labeled separately;
+it is not a passing product journey. Host/process loss can prevent finalization
+and correctly fails the evidence check. There is no claim of video survival if
+the runner itself is destroyed.
+
+The workflow uploads two artifacts with explicit seven-day retention, also on
+failure. `bridge-apk-<source SHA>-<attempt>` contains the exact tested APK,
+lower-version baseline and signature reports. `bridge-journeys-<source SHA>-<attempt>`
+contains per-journey named MP4s, JUnit reports, logs, receiver assertions and
+identity metadata. `identity.json` records source SHA, run, attempt, package,
+version codes, signer and APK SHA-256. The runner pulls the installed APK back
+from the device and compares its hash with `tested.apk`. It never rebuilds after
+acceptance. GitHub artifacts are the authoritative delivery for this workflow;
+a duplicate local build or Drive upload is not required.
+
+## Signing and isolation
+
+The production `com.lm3labs.hermesbridge` and established sandbox
+`com.lm3labs.hermesbridge.testing` identities are unchanged. CI has no configured
+signing secrets. PRs must not receive production/vault keys.
+
+The separate `emulator` flavor is `com.lm3labs.hermesbridge.ci`, visibly named
+Hermes Bridge Emulator. It uses the intentionally public Android AOSP test key
+from a pinned source revision. Its certificate SHA-256 is
+`a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`.
+That key is NOT secure for user distribution. CI APKs are emulator fixtures, not
+in-place upgrades for either installed user app. User-distributable signed APKs
+remain blocked on separately authorized trusted signing provisioning; this PR
+does not create secrets or change branch protection.
+
+Version codes use seconds since 2020 at build preparation, with baseline one
+code lower. A rerun gets a later code. Baseline and tested APKs deliberately use
+the same source. This proves Android package replacement preserves encrypted
+configuration, not migration from a historical release or its signer.
+
+A short-lived test certificate overlays only `src/emulator` and trusts the
+emulator host alias `10.0.2.2`. TLS verification and private-address policy remain
+real. Receiver control uses a host file, not an unauthenticated network endpoint.
+Only synthetic phone records and disposable bearer credentials may appear in
+reports or video. Generated TLS/private files are ignored and never uploaded.
+
+## Running locally
+
+Use a fresh, disposable API 35 x86_64 Google APIs AVD, JDK 17, Python 3.12,
+ffmpeg, Maestro CLI 2.12.0 and the SDK/NDK versions pinned in the workflow.
+Never run this against a personal phone or an existing receiver archive.
+From `apps/hermes-bridge`:
+
+```sh
+uv sync --project receiver --frozen --extra dev
+python3 -m unittest discover -s tools/acceptance -v
+bash tools/acceptance/build.sh
+receiver/.venv/bin/python tools/acceptance/run.py
+```
+
+Keep normal `./gradlew test`, `lintProductionDebug lintSandboxDebug`,
+`assembleProductionDebug assembleSandboxDebug`, APK scope checks and receiver
+`uv run pytest -q` gates. Emulator journeys add evidence; they do not replace
+unit/lint/receiver coverage. User-visible behavior changes must update relevant
+journeys. Load the reusable `android-app-delivery` skill when available.
+
+## Remaining acceptance boundaries
+
+This suite covers a real SMS provider, not calls/contacts, MMS/RCS or all SMS
+states. It does not validate real phones, physical hardware Keystore, historical
+production/testing upgrades, live deployment credentials, native VPN setup and
+teardown, screen-off/OEM scheduling, rotation or OS-killed process restoration.
+Force-stop/relaunch is not a simulation of every lifecycle transition. Those
+remain explicit device/deployment acceptance tasks. A green JVM suite is never
+substituted for an absent emulator run.
