@@ -2,6 +2,13 @@
 
 Hermes Bridge is an Android calls/SMS archive client with an authenticated private HTTPS receiver and optional embedded WireGuard routing. It contains no Live Voice integration.
 
+## Recorded emulator acceptance
+
+[Emulator acceptance](docs/emulator-acceptance.md) describes the installed-APK
+Maestro journeys, per-journey MP4s, receiver assertions and seven-day GitHub
+artifacts. CI publishes the exact tested emulator APK, not a later rebuild.
+The isolated `.ci` package uses a public test signer and is not a user-app upgrade.
+
 ## Data and history
 
 Bridge syncs calls and SMS to a persistent archive.

@@ -1,0 +1,25 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 05-cancel-in-flight-sync
+onFlowComplete:
+  - stopRecording
+---
+# Continue in the live process from 04; do not stop/relaunch or revoke permissions.
+- tapOn: "Home"
+- scrollUntilVisible:
+    timeout: 60000
+    element:
+      id: btn_sync
+    direction: UP
+- tapOn:
+    id: btn_sync
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: "Sync: queued"
+    timeout: 10000
+- tapOn:
+    id: btn_cancel_sync
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: ".*Sync was cancelled.*"
+    timeout: 30000

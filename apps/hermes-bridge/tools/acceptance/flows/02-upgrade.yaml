@@ -1,0 +1,49 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 02-upgrade-persistence-edit-cancel
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    permissions:
+      all: deny
+- tapOn: "Home"
+- scrollUntilVisible:
+    timeout: 60000
+    element: "Receiver settings"
+    direction: DOWN
+- tapOn: "Receiver settings"
+- assertVisible: ".*https://10.0.2.2:8443.*"
+- assertVisible: ".*Stored and encrypted.*"
+- tapOn:
+    id: receiver_edit
+- assertVisible:
+    id: edit_base_origin
+    text: "https://10.0.2.2:8443"
+- tapOn:
+    id: edit_base_origin
+- eraseText
+- inputText: "https://192.168.99.99:8443"
+- hideKeyboard
+- tapOn: "Cancel editing"
+- tapOn: "Discard"
+- assertVisible: ".*https://10.0.2.2:8443.*"
+- tapOn:
+    id: receiver_edit
+- tapOn:
+    id: btn_save
+- extendedWaitUntil:
+    visible: "Configuration saved.*"
+    timeout: 30000
+- assertVisible: ".*Stored and encrypted.*"
+- stopApp
+- launchApp:
+    permissions:
+      all: deny
+- tapOn: "Home"
+- scrollUntilVisible:
+    timeout: 60000
+    element: "Receiver settings"
+    direction: DOWN
+- tapOn: "Receiver settings"
+- assertVisible: ".*Stored and encrypted.*"
