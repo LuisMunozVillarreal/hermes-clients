@@ -7,12 +7,10 @@ onFlowComplete:
 - launchApp:
     permissions:
       all: deny
-- tapOn: "Home"
-- scrollUntilVisible:
-    timeout: 60000
-    element: "Receiver settings"
-    direction: DOWN
-- tapOn: "Receiver settings"
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
 - tapOn:
     id: btn_test
 - extendedWaitUntil:
