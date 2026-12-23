@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/SettingsContent"
+    android:importantForAutofill="noExcludeDescendants">
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView style="@style/BridgeLine" android:text="@string/talk_privacy" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/talk_permission" style="@style/SettingsOutline"
+            app:icon="@drawable/bridge_mic" android:text="@string/talk_permission" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/talk_manage" style="@style/SettingsTextAction"
+            android:text="@string/talk_manage" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/BridgeGroup">
+        <TextView style="@style/SettingsHeading" android:drawableStart="@drawable/bridge_receiver"
+            android:text="@string/settings_destination" />
+        <TextView android:id="@+id/talk_destination" style="@style/BridgeLine" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/talk_setup_receiver" style="@style/SettingsOutline"
+            android:text="@string/talk_setup_receiver" android:visibility="gone" />
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/talk_token_layout" style="@style/SettingsField"
+            android:hint="@string/talk_token" app:endIconMode="password_toggle">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@id/talk_bearer" style="@style/SettingsInput"
+                android:inputType="textPassword" android:importantForAutofill="no"
+                android:imeOptions="flagNoPersonalizedLearning|actionNext" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/SettingsField" android:hint="@string/talk_delay">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@id/talk_seconds" style="@style/SettingsInput"
+                android:inputType="number" android:imeOptions="actionDone" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@id/talk_save" style="@style/SettingsAction" android:text="@string/talk_save" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/talk_forget" style="@style/SettingsTextAction" android:text="@string/talk_forget" />
+        <TextView android:id="@+id/talk_feedback" style="@style/SettingsFeedback" />
+    </LinearLayout>
+</LinearLayout>

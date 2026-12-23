@@ -96,6 +96,8 @@ class SettingsDestinationsTest {
             assertNotNull(button)
             button!!.performClick()
             assertEquals("com.lm3labs.hermesbridge.ui.ReceiverActivity", org.robolectric.Shadows.shadowOf(activity).nextStartedActivity?.component?.className)
+            views.single { it is android.widget.Button && it.text.toString() == "Talk to Hermes" }.performClick()
+            assertEquals("com.lm3labs.hermesbridge.talk.TalkSettingsActivity", org.robolectric.Shadows.shadowOf(activity).nextStartedActivity?.component?.className)
         } finally { controller.pause().stop().destroy(); WorkManagerTestInitHelper.closeWorkDatabase() }
     }
 }

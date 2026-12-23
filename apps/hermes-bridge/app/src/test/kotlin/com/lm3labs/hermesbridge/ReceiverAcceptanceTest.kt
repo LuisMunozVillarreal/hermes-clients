@@ -11,6 +11,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.lm3labs.hermesbridge.archive.*
 import com.lm3labs.hermesbridge.data.*
 import com.lm3labs.hermesbridge.ui.*
+import com.lm3labs.hermesbridge.talk.*
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
 import okhttp3.tls.*
@@ -108,6 +110,110 @@ class ReceiverAcceptanceTest {
         waitFor { model.uiState.value.configLoaded }
         return controller
     }
+    @Test @Config(shadows = [TestKeyStore::class, TestRecorder::class])
+    fun `voice launcher waits for one acknowledged upload through rotation before closing`() {
+        val receiver = SyncConfigStore(app)
+        assertTrue(receiver.save("", origin, "a".repeat(32)).saved)
+        assertTrue(TalkSettings(app).save(receiver.loadForSync()!!, "v".repeat(32), 3))
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                if (request.path == "/v2/archive") return MockResponse().setBody(
+                    """{"protocol":2,"environment":"${BuildConfig.BRIDGE_ENVIRONMENT}","archive_id":"archive","max_batch":128}"""
+                )
+                arrived.countDown()
+                if (!release.await(25, TimeUnit.SECONDS)) return MockResponse().setResponseCode(503)
+                val id = request.path!!.substringAfterLast('/')
+                return MockResponse().setBody("""{"id":"$id","thread_id":"1234567890123456789"}""")
+            }
+        }
+        val controller = Robolectric.buildActivity(TalkActivity::class.java).setup()
+        try {
+            fun send() = controller.get().findViewById<Button>(R.id.talk_send)
+            waitFor { send().isEnabled }
+            send().performClick()
+            send().performClick()
+            waitFor { arrived.count == 0L }
+            val box = VoiceOutbox(app.noBackupFilesDir)
+            val note = box.pending()!!
+            assertEquals("talk:${note.id}", BridgeOperation.shared.state.value)
+            assertFalse(controller.get().isFinishing)
+            controller.recreate()
+            assertFalse(send().isEnabled)
+            assertEquals(note, box.pending())
+            release.countDown()
+            waitFor { controller.get().isFinishing }
+            assertNull(box.pending())
+            assertEquals(listOf("/v2/archive", "/v1/voice-notes/${note.id}"), requests.map { it.path })
+        } finally { release.countDown(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun `voice retries reuse private route, distinct credentials and bytes until exact thread acknowledgement`() = runBlocking {
+        val voice = "v".repeat(32)
+        assertTrue(store.save("", origin, "a".repeat(32)).saved)
+        val settings = TalkSettings(app, protector)
+        assertTrue(settings.save(store.loadForSync()!!, voice, 3))
+        val box = VoiceOutbox(app.noBackupFilesDir)
+        val audio = byteArrayOf(0, 1, -1, 100)
+        box.draft.writeBytes(audio)
+        val note = box.finalizeNote(origin)
+        val delivery = VoiceDelivery(app, store, settings)
+        val response = java.util.concurrent.atomic.AtomicReference<MockResponse>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                return if (request.path == "/v2/archive") {
+                    MockResponse().setBody("""{"protocol":2,"environment":"${BuildConfig.BRIDGE_ENVIRONMENT}","archive_id":"archive","max_batch":128}""")
+                } else response.get()
+            }
+        }
+        val ack = """{"id":"${note.id}","thread_id":"1234567890123456789"}"""
+        val rejected = listOf(
+            MockResponse().setResponseCode(201).setBody(ack),
+            MockResponse().setResponseCode(401),
+            MockResponse().setResponseCode(307).setHeader("Location", "$origin/untrusted"),
+            MockResponse().setBody("not JSON"),
+            MockResponse().setBody(ack + " trailing"),
+            MockResponse().setBody(ack.replace(note.id.toString(), java.util.UUID.randomUUID().toString())),
+            MockResponse().setBody(ack.replace("1234567890123456789", "18446744073709551616")),
+            MockResponse().setBody(ack.replace("1234567890123456789", "not-a-thread")),
+            MockResponse().setBody(ack.replace("\"1234567890123456789\"", "1234567890123456789")),
+            MockResponse().setBody("""{"id":"${note.id}"}"""),
+        )
+        BridgeOperation.shared.run("sync:other") {
+            assertTrue(runCatching { delivery.send(note) }.isFailure)
+        }
+        assertTrue(store.save("", "https://other.example", "a".repeat(32)).saved)
+        assertTrue(settings.save(store.loadForSync()!!, voice, 3))
+        assertTrue(runCatching { delivery.send(note) }.isFailure)
+        assertTrue(store.save("", origin, "a".repeat(32)).saved)
+        assertTrue(runCatching { delivery.send(note) }.isFailure)
+        assertTrue(requests.isEmpty())
+        assertTrue(settings.save(store.loadForSync()!!, voice, 3))
+        for (bad in rejected) {
+            response.set(bad)
+            assertTrue(runCatching { delivery.send(note) }.isFailure)
+            assertEquals(note, VoiceOutbox(app.noBackupFilesDir).pending())
+        }
+        response.set(MockResponse().setBody(ack))
+        delivery.send(note)
+        assertNull(box.pending())
+        assertNull(BridgeOperation.shared.state.value)
+        assertEquals((rejected.size + 1) * 2, requests.size)
+        for ((probe, post) in requests.chunked(2)) {
+            assertEquals("/v2/archive", probe.path)
+            assertEquals("Bearer " + "a".repeat(32), probe.getHeader("Authorization"))
+            assertEquals("POST", post.method)
+            assertEquals("/v1/voice-notes/${note.id}", post.path)
+            assertEquals("Bearer $voice", post.getHeader("Authorization"))
+            assertEquals("audio/mp4", post.getHeader("Content-Type"))
+            assertArrayEquals(audio, post.body.readByteArray())
+        }
+    }
+
     @Test fun `successful Save authenticates reconciles before commit and blank token survives reopen without upload`() {
         val known = ArchiveRecord.sms("phone:sms:known", 1, null, null, "private-known", 3, false, -1)
         val pending = ArchiveRecord.call("phone:calls:pending", 1, null, null, "incoming", 1)

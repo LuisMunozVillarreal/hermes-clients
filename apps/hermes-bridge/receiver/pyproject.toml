@@ -5,6 +5,7 @@ description = "Private FastAPI receiver for call and SMS summaries"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.116.0",
+  "httpcore[asyncio]>=1.0.9,<2",
   "uvicorn>=0.34.0",
   "pydantic>=2.11.0",
   "orjson>=3.10.0",
