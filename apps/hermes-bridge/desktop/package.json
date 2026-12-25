@@ -9,10 +9,14 @@
   },
   "scripts": {
     "start": "electron .",
+    "dev": "node dev.mjs",
+    "smoke:dev": "node dev-smoke.mjs",
     "test": "node --test",
     "smoke": "node smoke.cjs"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-vite": "6.0.0",
+    "vite": "8.4.6"
   }
 }

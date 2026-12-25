@@ -138,6 +138,7 @@ function mount(ctx, hello, token) {
   const disposers = [];
   Object.assign(ctx, {root:$('desk'), external, download, onVoiceSent:() => host?.voiceSent?.()});
   shutdown = () => {
+    host?.remember?.(null);
     stopped = true;
     clearInterval(pulse);
     clearTimeout(pendingRefresh);
@@ -363,6 +364,7 @@ async function connect(origin, token) {
     const identity = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
     const ctx = createSession(connecting, identity, notify);
     await ctx.refresh();
+    const {session,message} = deepLink();
     active = ctx;
     mount(ctx, hello, token);
     if (desktop) {
@@ -373,7 +375,7 @@ async function connect(origin, token) {
         $('forget').hidden = false;
       } catch { notify('Could not save the server address.', true); }
     }
-    const {session,message} = deepLink();
+    host?.remember?.({origin:ctx.api.origin, token});
     if (session) await ctx.open(session,message).catch(report);
     for (const action of pending.splice(0)) await dispatch(action).catch(report);
   } catch (error) {
@@ -391,6 +393,11 @@ async function connect(origin, token) {
   }
 }
 
+// Development reloads reuse only a validated connection from the same window.
+if (desktop && host?.resume) {
+  const saved = await host.resume();
+  if (saved) await connect(saved.origin, saved.token);
+}
 // Only the hosted plugin can reuse a Webapp session. Never auto-submit form values.
 if (browser && location.pathname === '/api/plugins/hermes-bridge/ui/workspace.html') {
   $('connect').hidden = true;

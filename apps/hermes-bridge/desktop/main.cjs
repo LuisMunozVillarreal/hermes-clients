@@ -18,6 +18,8 @@ const x11 = linux && !wayland && Boolean(process.env.DISPLAY);
 const icon = join(__dirname, 'icon.png');
 const panelURL = 'bridge://tools/panel.html';
 const windows = new Map();
+const dev = !app.isPackaged && process.env.BRIDGE_DEV === '1' && process.send
+  ? require('./dev-host.cjs') : null;
 const voice = holdVoice();
 const binding = (x11 || process.platform === 'win32') && voiceShortcut(globalShortcut, startVoice, voice.stop);
 const initial = launch(process.argv);
@@ -307,19 +309,21 @@ function bind(win, state) {
   });
 }
 
-function createWindow(floating = false, hidden = false, entry = workspace) {
+function createWindow(floating = false, hidden = false, entry = workspace, resume = null) {
   const win = new BrowserWindow({
     title: 'Hermes Bridge', icon, width: floating ? 430 : 1080, height: floating ? 610 : 760,
     minWidth: 340, minHeight: 360, alwaysOnTop: floating, resizable: true, show: !hidden,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       spellcheck: false, preload: join(__dirname, 'preload.cjs'),
+      additionalArguments: dev ? ['--bridge-dev'] : [],
     },
   });
   const state = { ready: null, pending: [], downloads: [], status: report() };
   windows.set(win, state);
   active = win;
   bind(win, state);
+  dev?.bind(win.webContents, resume);
   win.on('focus', () => { active = win; refreshTray(); });
   win.on('close', event => {
     state.panel?.destroy();
@@ -439,8 +443,12 @@ if (wayland) app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPor
 if (process.platform === 'win32') app.setAppUserModelId('Hermes.Bridge');
 
 function start() {
-  const files = assets(join(__dirname, '../web'));
-  files.set(panelURL, pathToFileURL(join(__dirname, 'panel.html')).href);
+  let files;
+  function refreshAssets() {
+    files = assets(join(__dirname, '../web'));
+    files.set(panelURL, pathToFileURL(join(__dirname, 'panel.html')).href);
+  }
+  refreshAssets();
   protocol.handle('bridge', request => {
     const url = new URL(request.url);
     url.search = url.hash = '';
@@ -470,7 +478,8 @@ function start() {
     tray.on('click', () => show(target()));
   } catch { background = false; }
   rebuildMenus();
-  createWindow(false, background && !initial.files.length);
+  if (dev) dev.start(windows, createWindow, refreshAssets);
+  else createWindow(false, background && !initial.files.length);
   if (initial.files.length) receive(initial.files);
 }
 

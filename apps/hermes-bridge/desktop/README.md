@@ -1,6 +1,16 @@
 # Hermes Bridge desktop
 
-Run `npm ci` and `npm start` in this directory with Node 22.12 or later. The app opens Conversations. Enter the Hermes Webapp origin and a Webapp bearer token. Desktop does not use browser cookies. The Webapp must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Use **Hermes > Open direct API window** for basic mode with a separate Hermes API key. Each window signs in separately. Starting at login does not sign you in.
+From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Conversations opens once connected. Desktop does not use browser cookies. The gateway must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Use **Hermes Bridge > Open direct API window** for basic mode with a separate Hermes API key. Each window signs in separately. Starting at login does not sign you in.
+
+## Live development
+
+Quit Bridge fully, including the tray, then run `npm run dev` instead of `npm start`. Edit the checkout or pull changes into it. The watcher does not run Git. No global development tools or separate server are needed.
+
+- Saving an existing stylesheet in `web/` updates styles in place. Other renderer changes reload the window. Changes to Electron code in `desktop/` restart Electron.
+- The development process keeps each connected Hermes window's credentials in memory and restores its conversation across automatic reloads and restarts. Disconnect or quit to clear them. Direct API windows require a new sign-in. Finish recordings before updating.
+- Restart the command after changing the watcher itself. Run `npm ci` again when the lockfile changes. Gateway plugin changes are separate.
+
+Electron Vite runs in middleware mode. The app still loads local files through `bridge://app`, not an HTTP port. Run `npm run smoke:dev` on an isolated display to exercise the update cycle with a test server fixture. On Linux use `xvfb-run -a npm run smoke:dev`.
 
 ## Quick actions
 
