@@ -35,9 +35,26 @@ class WorkspaceActivityTest {
             assertFalse("The chat surface must not embed a WebView", content.descendants.any { it is WebView })
             val fields = content.descendants.filterIsInstance<android.widget.EditText>().toList()
             assertEquals(2, fields.size)
+            val labels = activity.controls().map { it.text.toString() }.toList()
+            assertTrue(labels.containsAll(listOf(activity.getString(R.string.app_name), "Connections", "Hermes server", "Not connected", "Connect")))
+            assertFalse(labels.contains("Conversations"))
+            assertEquals(listOf("Server address", "Access token"), fields.map { it.hint.toString() })
+            activity.checkArchiveLinks()
             assertFalse(fields.last().isSaveEnabled)
             assertTrue(fields.last().transformationMethod is android.text.method.PasswordTransformationMethod)
         } finally { screen.pause().stop().destroy() }
+    }
+
+    private fun WorkspaceActivity.checkArchiveLinks() {
+        for ((label, destination) in listOf(
+            "Receiver" to com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java,
+            "VPN" to com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java,
+        )) {
+            tap(label)
+            val launched = requireNotNull(shadowOf(this).nextStartedActivity)
+            assertEquals(destination.name, launched.component?.className)
+            assertNull(launched.extras)
+        }
     }
 
     private fun launch(secure: Boolean): Intent {
@@ -136,7 +153,7 @@ class WorkspaceActivityTest {
         val inputs = controls().filterIsInstance<android.widget.EditText>().toList()
         inputs.first().setText(fixture.origin)
         inputs.last().setText(" disposable ")
-        tap("Open conversations")
+        tap("Connect")
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals("", inputs.last().text.toString())
         return fixture
@@ -173,6 +190,65 @@ class WorkspaceActivityTest {
             screen.pause().stop().destroy()
             assertTrue(fixture.closed)
         } finally { if (!activity.isDestroyed) screen.pause().stop().destroy() }
+    }
+
+    @Test fun `Connections manages one Hermes session without changing archive access`() {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            val fixture = activity.connectFixture()
+            fun fields() = activity.controls().filterIsInstance<android.widget.EditText>().toList()
+            assertTrue(activity.controls().any { it.text.toString() == "Conversations" })
+            assertTrue(activity.controls().any { it.text.toString() == "Connections" })
+            activity.tap("Connections")
+            activity.checkArchiveLinks()
+            assertTrue(activity.controls().any { it.text.toString() == "Connected" })
+            assertTrue(activity.controls().any { it.text.toString() == fixture.origin })
+            activity.tap("Edit")
+            assertEquals(listOf(fixture.origin, ""), fields().map { it.text.toString() })
+            fields().first().setText("https://other.example.org")
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertFalse(fixture.closed)
+            activity.tap("Disconnect")
+            assertTrue(fixture.closed)
+            assertEquals(listOf(fixture.origin, ""), fields().map { it.text.toString() })
+            val preferences = activity.getSharedPreferences("hermes_server", 0)
+            assertEquals(listOf(fixture.origin), preferences.all.values.toList())
+            activity.tap("Forget")
+            assertTrue(preferences.all.isEmpty())
+            assertEquals(listOf("", ""), fields().map { it.text.toString() })
+            activity.checkArchiveLinks()
+        } finally { screen.pause().stop().destroy() }
+    }
+
+    @Test fun `editing the address drops a typed token and failed replacement preserves the old connection`() {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            val fixture = activity.connectFixture()
+            activity.tap("Connections")
+            activity.tap("Edit")
+            val (address, token) = activity.controls().filterIsInstance<android.widget.EditText>().toList()
+            token.setText("old-token")
+            address.setText("https://example.com/?secret=invalid")
+            assertEquals("", token.text.toString())
+            activity.clientFactory = { url, key -> NativeClient(url, key) }
+            token.setText("replacement")
+            activity.tap("Connect")
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("", token.text.toString())
+            assertFalse(fixture.closed)
+            assertEquals(listOf(fixture.origin), activity.getSharedPreferences("hermes_server", 0).all.values.toList())
+            activity.tap("Cancel")
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue(activity.controls().any { it.text.toString() == "Conversations" })
+        } finally { screen.pause().stop().destroy() }
     }
 
     private fun awaitUi(predicate: () -> Boolean) {
@@ -303,13 +379,13 @@ class WorkspaceActivityTest {
         } finally { screen.pause().stop().destroy() }
     }
 
-    @Test fun `workspace identifies Webapp access separately from the local device lock`() {
+    @Test fun `workspace identifies Hermes server access separately from the local device lock`() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
         assertTrue(android.Manifest.permission.USE_BIOMETRIC in info.requestedPermissions.orEmpty())
-        assertTrue(app.getString(com.lm3labs.hermesbridge.R.string.workspace_title).contains("Hermes Webapp"))
-        assertTrue(app.getString(com.lm3labs.hermesbridge.R.string.workspace_voice_rationale).contains("Hermes Webapp"))
-        assertTrue(app.getString(com.lm3labs.hermesbridge.R.string.alerts_permissions).contains("Hermes Webapp"))
+        assertEquals("Unlock Hermes Bridge", app.getString(R.string.workspace_unlock))
+        assertTrue(app.getString(R.string.workspace_voice_rationale).contains("Hermes server"))
+        assertTrue(app.getString(R.string.alerts_permissions).contains("Hermes server"))
     }
 
     @Test fun `no sign in form loads before device authentication`() {

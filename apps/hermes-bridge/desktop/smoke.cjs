@@ -221,6 +221,62 @@ async function checkDownload(window, evaluate) {
   } finally { dialog.showMessageBox = original; }
 }
 
+async function checkConnections(window, evaluate) {
+  const page = window.webContents;
+  const reload = async () => {
+    const loaded = once(page, 'did-finish-load');
+    page.reload();
+    await loaded;
+  };
+  // Exercise the renderer and real storage without contacting a server.
+  await evaluate(`
+    window.field = id => document.getElementById(id);
+    window.fetch = async (url, options) => {
+      if (url.host !== 'example.invalid') return new Response(null, {status:503});
+      switch (url.pathname.split('/').pop()) {
+        case 'hello': return Response.json({version:1, identity:'smoke', seq:0});
+        case 'sessions': return Response.json({sessions:[]});
+        case 'activity': return Response.json({sessions:{}, commands:[]});
+        case 'events': return new Response(new ReadableStream({
+          start(controller) { options.signal.onabort = () => controller.close(); }
+        }));
+        default: return Response.json({});
+      }
+    };
+    window.joinServer = address => {
+      field('origin').value = address;
+      field('key').value = 'smoke-access-secret';
+      return field('connect').onsubmit(new Event('submit'));
+    };
+    joinServer('https://EXAMPLE.invalid/')`);
+  assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Conversations');
+  assert.equal(await evaluate(`field('desk').hidden`), false);
+  assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
+  click('connections', window);
+  await evaluate(`new Promise(resolve => {
+    const dialog = field('preferences');
+    if (dialog.open) return resolve();
+    const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+    observer.observe(dialog, {attributes:true, attributeFilter:['open']});
+  })`);
+  assert.match(await evaluate(`field('preferences').innerText`), /Connected/);
+  assert.doesNotMatch(await evaluate(`field('preferences').innerText`), /browser|Webapp/i);
+  assert.equal(await evaluate(`field('edit-server').click(); document.activeElement.id`), 'origin');
+  assert.equal(await evaluate(`field('key').value`), '');
+  await evaluate(`joinServer('https://down.invalid')`);
+  assert.match(await evaluate(`field('problem').innerText`), /503.*plugin/i);
+  await evaluate(`joinServer('https://example.invalid');`);
+  await evaluate(`field('settings').click(); field('disconnect').click()`);
+  assert.equal(await evaluate(`field('server-status').innerText`), 'Disconnected');
+  await evaluate(`joinServer('https://down.invalid')`);
+  await reload();
+  assert.equal(await evaluate(`document.querySelector('#origin').value`), 'https://example.invalid');
+  assert.equal(await evaluate(`document.querySelector('#key').value`), '');
+  await evaluate(`document.querySelector('#forget').click()`);
+  await reload();
+  assert.equal(await evaluate(`document.querySelector('#origin').value`), '');
+}
+
 async function check(window) {
   const page = window.webContents;
   const evaluate = source => page.executeJavaScript(source);
@@ -228,14 +284,18 @@ async function check(window) {
   assert.equal(await evaluate('isSecureContext'), true);
   assert.equal(await evaluate('typeof require'), 'undefined');
   assert.equal(page.getURL(), 'bridge://app/workspace.html');
-  assert.equal(await evaluate(`document.querySelector('#login h1').innerText`), 'Conversations');
-  assert.equal(await evaluate(`document.querySelector('#join').innerText`), 'Open conversations');
-  assert.equal(await evaluate(`document.getElementById('basic').hidden`), true);
+  assert.equal(await evaluate(`document.querySelector('#login h1').innerText`), 'Connections');
+  assert.equal(await evaluate(`document.querySelector('#join').innerText`), 'Connect');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#connect label'), l => l.innerText)`),
+    ['Server address', 'Access token']);
+  assert.match(await evaluate(`document.querySelector('#connect').innerText`), /Hermes server/);
+  assert.equal(await evaluate(`document.getElementById('basic').hidden`), false);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
   assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['notify', 'onAction', 'openExternal', 'update']);
   assert.equal(await evaluate('typeof ipcRenderer'), 'undefined');
   assert.ok((await net.fetch('bridge://app/vendor/markdown.js')).ok);
   assert.equal((await net.fetch('bridge://app/package.json')).status, 404);
+  await checkConnections(window, evaluate);
   await evaluate(`history.replaceState(null, '', '#session=smoke')`);
   assert.ok(await media(evaluate, { audio: true }));
   assert.ok(!await media(evaluate, { video: true }));
@@ -274,6 +334,7 @@ async function check(window) {
   const [, api] = await direct;
   await once(api.webContents, 'did-finish-load');
   assert.equal(api.webContents.getURL(), 'bridge://app/index.html');
+  assert.match(await api.webContents.executeJavaScript(`document.querySelector('#connection').innerText`), /Direct API key/);
   api.destroy();
 
   const navigated = once(page, 'did-finish-load');

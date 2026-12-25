@@ -12,18 +12,33 @@ const narrow = matchMedia('(max-width:740px)');
 const pending = [];
 let active, connecting, shutdown, timeout;
 const browser = browserOrigin();
+const desktop = location.protocol === 'bridge:';
+const serverKey = 'bridge:hermes-server';
+if (desktop) {
+  $('settings').textContent = 'Connections';
+  $('edit-server').hidden = false;
+  $('disconnect-detail').textContent = 'Editing disconnects this window. You can forget the address after disconnecting.';
+  $('origin').value = localStorage.getItem(serverKey) || '';
+  $('forget').hidden = !$('origin').value;
+  $('forget').onclick = () => {
+    localStorage.removeItem(serverKey);
+    $('origin').value = $('key').value = $('problem').textContent = '';
+    $('forget').hidden = true;
+    $('origin').focus();
+  };
+}
 if (browser) {
   const address = $('origin');
   address.value = browser;
   function updateLogin() {
     const sameOrigin = URL.parse(address.value)?.origin === browser;
     $('key').required = !sameOrigin;
-    $('key-help').textContent = sameOrigin ? 'Leave blank to use your Hermes Webapp sign-in.' :
-      'Enter a bearer token for this Webapp. Your browser sign-in stays on this site.';
+    $('key-help').textContent = sameOrigin ? 'Leave blank to use your browser sign-in.' :
+      'Enter the access token for this server. Your browser sign-in stays on this site.';
   }
   address.addEventListener('input', updateLogin);
   updateLogin();
-} else $('basic').hidden = true;
+} else $('basic').hidden = !desktop;
 
 // Phone sync has its own pairing and remains available without a chat session.
 if (host?.openArchive) {
@@ -67,6 +82,11 @@ document.addEventListener('click', event => {
 
 async function dispatch(action) {
   const ctx = active;
+  if (action.type === 'connections') {
+    if (ctx) $('settings').click();
+    else $('origin').focus();
+    return;
+  }
   if (action.type === 'alertsChanged') return ctx?.syncAlerts?.();
   if (!ctx) {
     if (pending.length < 16 && action.type !== 'voiceStart' && action.type !== 'voiceStop') pending.push(action);
@@ -97,7 +117,7 @@ function showCounts({online, sessions, activity}) {
   const unread = sessions.filter(r => r.unread && !r.closed).length;
   const label = requests.length ? `Activity (${requests.length})` : 'Activity';
   $('inbox').textContent = $('global').textContent = label;
-  $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
+  $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
   $('connection').classList.toggle('off', !online);
   document.title = (unread ? `(${unread}) ` : '') + 'Hermes Bridge';
   host?.update?.({connected:online, unread, running:rows.filter(r => r.running).length,
@@ -249,8 +269,8 @@ function mount(ctx, hello, token) {
   on(window,'focus',ctx.syncAlerts);
   on(document,'visibilitychange',() => { if (!document.hidden) ctx.syncAlerts(); });
   $('alert-detail').textContent = host?.configureAlerts ?
-    'Android keeps an encrypted Hermes Webapp token for background alerts until you turn them off. Alerts continue after disconnecting.' :
-    'Receive alerts while this workspace is open.';
+    'Android keeps an encrypted Hermes server access token for background alerts until you turn them off. Alerts continue after disconnecting.' :
+    'Receive alerts while this window is open.';
   on(alerts, 'change', async () => {
     const enabled = alerts.checked;
     savingAlerts = alerts.disabled = true;
@@ -286,7 +306,17 @@ function mount(ctx, hello, token) {
     presence();
   });
   on($('reload'),'click', () => ctx.refresh().catch(report));
-  on($('disconnect'),'click', () => { history.replaceState(null,'','#'); shutdown(); });
+  function disconnect() {
+    history.replaceState(null,'','#');
+    shutdown();
+    $('key').focus();
+  }
+  on($('disconnect'),'click', disconnect);
+  on($('edit-server'),'click', () => {
+    disconnect();
+    $('origin').focus();
+    $('origin').select();
+  });
   on($('commands'),'click', () => ctx.palette());
   on($('settings'),'click', () => { ctx.syncAlerts(); $('preferences').showModal(); });
   for (const id of ['inbox','global']) on($(id),'click', () => ctx.showActivity());
@@ -321,7 +351,8 @@ $('connect').onsubmit = event => {
 async function connect(origin, token) {
   if (connecting || active) return;
   $('problem').textContent = '';
-  $('join').disabled = true;
+  $('server-status').textContent = 'Connecting…';
+  $('origin').readOnly = $('key').readOnly = $('forget').disabled = $('join').disabled = true;
   $('cancel').hidden = false;
   try {
     $('key').value = '';
@@ -334,17 +365,26 @@ async function connect(origin, token) {
     await ctx.refresh();
     active = ctx;
     mount(ctx, hello, token);
+    if (desktop) {
+      // Remember only the validated origin, never credentials or failed edits.
+      $('origin').value = ctx.api.origin;
+      try {
+        localStorage.setItem(serverKey, ctx.api.origin);
+        $('forget').hidden = false;
+      } catch { notify('Could not save the server address.', true); }
+    }
     const {session,message} = deepLink();
     if (session) await ctx.open(session,message).catch(report);
     for (const action of pending.splice(0)) await dispatch(action).catch(report);
   } catch (error) {
     shutdown?.();
     connecting?.close();
-    $('problem').textContent = [401, 403, 404].includes(error.status) ? error.message :
-      'Unable to connect. Check the Hermes Webapp address, token and plugin permissions.';
+    $('problem').textContent = [401, 403, 404, 503].includes(error.status) ? error.message :
+      'Unable to connect. Check the server address, access token and Bridge plugin permissions.';
   } finally {
     connecting = null;
-    $('join').disabled = false;
+    $('server-status').textContent = 'Disconnected';
+    $('origin').readOnly = $('key').readOnly = $('forget').disabled = $('join').disabled = false;
     $('cancel').hidden = true;
     $('opening').hidden = true;
     $('connect').hidden = false;

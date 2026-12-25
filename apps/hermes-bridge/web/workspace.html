@@ -32,17 +32,19 @@
     <p id="opening" hidden role="status">Opening conversations…</p>
     <form id="connect" autocomplete="off">
       <div class="brand"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg>Hermes Bridge</div>
-      <h1>Conversations</h1>
-      <label for="origin">Hermes Webapp address</label>
+      <h1>Connections</h1>
+      <div class="service"><strong>Hermes server</strong><span id="server-status" role="status">Disconnected</span></div>
+      <label for="origin">Server address</label>
       <input id="origin" type="url" required placeholder="https://…" autocapitalize="none" spellcheck="false">
-      <label for="key">Hermes Webapp token</label>
+      <label for="key">Access token</label>
       <input id="key" type="password" required autocomplete="off" aria-describedby="key-help">
-      <small id="key-help">Enter a bearer token for this Webapp.</small>
+      <small id="key-help">Use your Hermes server token, not a direct API key. Bridge remembers the address, not the token.</small>
       <p id="problem" role="alert"></p>
-      <button id="join" class="primary">Open conversations</button>
+      <button id="join" class="primary">Connect</button>
       <button id="cancel" hidden type="button">Cancel</button>
+      <button type="button" id="forget" hidden>Forget server address</button>
       <button type="button" id="login-archive" hidden>Calls &amp; SMS</button>
-      <a id="basic" href="./index.html">Use the basic Hermes API instead</a>
+      <a id="basic" href="./index.html">Connect to the direct API instead</a>
     </form>
   </main>
   <div id="desk" hidden>
@@ -71,11 +73,13 @@
     </main>
   </div>
   <dialog id="preferences">
-    <form method="dialog" class="bar"><h2>Conversation settings</h2><button aria-label="Close">×</button></form>
+    <form method="dialog" class="bar"><h2>Connections</h2><button aria-label="Close">×</button></form>
+    <div class="service"><strong>Hermes server</strong><span id="current-status" role="status"></span></div>
     <p id="address"></p>
     <label><input type="checkbox" id="alerts"> Notify me about replies and requests</label>
     <p id="alert-detail"></p>
-    <p>Drafts and queued messages stay on this device. Disconnecting clears the token from this window. It does not sign you out of Hermes Webapp.</p>
+    <p>Drafts and queued messages stay on this device. Disconnecting clears the token from this window. <span id="disconnect-detail">Your browser stays signed in.</span></p>
+    <button id="edit-server" hidden>Edit connection</button>
     <button id="disconnect">Disconnect</button>
   </dialog>
   <div id="notice" hidden role="status"></div>

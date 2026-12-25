@@ -85,7 +85,7 @@ byId('connection').addEventListener('submit', async event => {
     if (client !== api) return;
     api = null;
     connecting(false);
-    byId('connection-error').textContent = `${error.message} Check the server URL and API key.`;
+    byId('connection-error').textContent = `${error.message} Check the direct API address and key.`;
     token.focus();
   }
 });

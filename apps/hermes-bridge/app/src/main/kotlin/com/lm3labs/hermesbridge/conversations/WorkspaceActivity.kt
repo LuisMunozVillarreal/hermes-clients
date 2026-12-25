@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
+import com.lm3labs.hermesbridge.conversations.alerts.BridgeAlerts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -27,7 +28,8 @@ class WorkspaceActivity : ChatActivity() {
     private val documents = NativeDocuments(this)
     private val pending = ArrayDeque<Intent>()
     private var home: NativeWorkspace? = null
-    private var login: NativeLogin? = null
+    private val server by lazy { getSharedPreferences("hermes_server", MODE_PRIVATE) }
+    private var setup: NativeConnections? = null
     private var connecting: Job? = null
     internal var clientFactory: (String, String) -> NativeApi = { url, token -> NativeClient(url, token) }
     private var asking = false
@@ -50,8 +52,12 @@ class WorkspaceActivity : ChatActivity() {
         }
         setContentView(container)
         onBackPressedDispatcher.addCallback(this) {
-            if (active && connecting?.isActive == true) cancelLogin()
-            else if (!active || home?.back() != true) moveTaskToBack(true)
+            when {
+                !active -> moveTaskToBack(true)
+                connecting?.isActive == true || setup?.editing == true -> cancelConnect()
+                setup != null && home != null -> returnToWorkspace()
+                home?.back() != true -> moveTaskToBack(true)
+            }
         }
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val pad = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or
@@ -70,26 +76,46 @@ class WorkspaceActivity : ChatActivity() {
     }
 
     override fun onUnlocked() {
-        if (home == null && login == null) signIn()
+        if (home == null && setup == null) connections()
         home?.resume()
         documents.resume()
         grantAudio()
         deliver()
     }
 
-    private fun signIn() {
+    internal fun connections(editing: Boolean = false) {
+        if (!active || connecting?.isActive == true) return
+        val workspace = home
         container.removeAllViews()
-        login = NativeLogin(this, ::connect, ::cancelLogin, ::archive).also { container.addView(it.view) }
+        setup = NativeConnections(
+            this, workspace?.api?.origin ?: server.getString("address", null),
+            workspace?.connectionStatus, editing, ::connect, ::cancelConnect,
+        ).also { container.addView(it.view) }
     }
 
-    private fun cancelLogin() {
-        connecting?.cancel()
-        login?.idle()
+    internal fun updateConnectionStatus(status: CharSequence) {
+        setup?.connectionStatus?.text = status
+    }
+
+    internal fun returnToWorkspace() {
+        val workspace = home ?: return
+        if (!active) return
+        setup = null
+        container.removeAllViews()
+        container.addView(workspace.view)
+        deliver()
+    }
+
+    private fun cancelConnect() {
+        if (connecting?.isActive == true) {
+            connecting?.cancel()
+            setup?.idle()
+        } else if (setup?.editing == true) connections()
     }
 
     private fun connect(origin: String, token: String) {
         if (!active || connecting?.isActive == true) return
-        val form = login ?: return
+        val form = setup ?: return
         form.busy()
         connecting = lifecycleScope.launch {
             var client: NativeApi? = null
@@ -106,8 +132,16 @@ class WorkspaceActivity : ChatActivity() {
                 form.idle((error as? NativeFailure)?.message ?: getString(R.string.chat_connect_failed))
                 return@launch
             }
+            val previous = home
+            if (previous != null) clearSession()
+            if (server.getString("address", null)?.let { it != workspace.api.origin } == true ||
+                (previous != null && previous.account != workspace.account)) {
+                stopAlerts()
+            }
+            // Only remember the client's validated, canonical origin after a successful handshake.
+            server.edit().putString("address", workspace.api.origin).apply()
             home = workspace
-            login = null
+            setup = null
             container.removeAllViews()
             container.addView(workspace.view)
             workspace.list()
@@ -118,13 +152,39 @@ class WorkspaceActivity : ChatActivity() {
         }
     }
 
+    internal fun forgetServer() {
+        if (!active) return
+        server.edit().remove("address").apply()
+        stopAlerts()
+        disconnect()
+    }
+
+    private fun stopAlerts() {
+        BridgeAlerts.configure(this, JSONObject().put("enabled", false).toString())
+    }
+
     internal fun disconnect() {
+        connecting?.cancel()
+        clearSession()
+        setup = null
+        container.removeAllViews()
+        connections()
+    }
+
+    private fun clearSession() {
         pending.clear()
         denyAudio()
         documents.clear()
         home?.close()
         home = null
-        signIn()
+    }
+
+    internal fun receiver() {
+        if (active) startActivity(Intent(this, com.lm3labs.hermesbridge.ui.ReceiverActivity::class.java))
+    }
+
+    internal fun vpn() {
+        if (active) startActivity(Intent(this, com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java))
     }
 
     internal fun archive() {
@@ -134,7 +194,7 @@ class WorkspaceActivity : ChatActivity() {
     // Only the private activity consumes shortcut and notification actions.
     private fun deliver() {
         val workspace = home ?: return
-        if (!active) return
+        if (!active || setup != null) return
         while (pending.isNotEmpty()) {
             val input = pending.removeFirst()
             input.getStringExtra(PRIVATE_ACTION)?.let { raw ->

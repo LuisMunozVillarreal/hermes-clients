@@ -29,16 +29,16 @@
   <main id="welcome">
     <form id="connection" autocomplete="off">
       <h1 class="brand"><svg aria-hidden="true"><use href="#bridge"/></svg>Hermes Bridge</h1>
-      <p>Connect to your Hermes server to open your conversations.</p>
-      <label for="server">Server URL</label>
+      <p>Direct API connection</p>
+      <label for="server">Direct API address</label>
       <input id="server" type="url" value="http://127.0.0.1:8642" required spellcheck="false" autocapitalize="none" autocomplete="off">
-      <label for="token">API key</label>
+      <label for="token">Direct API key</label>
       <input id="token" type="password" autocomplete="off" required placeholder="Enter your API key" aria-describedby="privacy">
-      <small id="privacy">Bridge keeps your key in memory until you disconnect or close this window.</small>
+      <small id="privacy">Use a direct API key, not your Hermes server access token. Bridge keeps the key in memory only.</small>
       <p class="error" id="connection-error" role="alert"></p>
       <button id="connect" type="submit" class="primary">Connect</button>
       <button id="cancel" type="button" hidden>Cancel</button>
-      <a href="./workspace.html">Open the full Bridge workspace</a>
+      <a href="./workspace.html">Back to Connections</a>
       <noscript>Enable JavaScript to connect.</noscript>
     </form>
   </main>

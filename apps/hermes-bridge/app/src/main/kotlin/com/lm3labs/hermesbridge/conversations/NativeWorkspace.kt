@@ -61,6 +61,7 @@ internal class NativeWorkspace(
         setText(R.string.workspace_connected)
         textSize = 13f
     }
+    val connectionStatus get() = status.text
     private val tasks = activity.textAction(R.string.workspace_tasks, ::activityCentre)
 
     private fun bar() = LinearLayout(activity).apply {
@@ -127,7 +128,7 @@ internal class NativeWorkspace(
                 setBackgroundColor(context.getColor(R.color.surface_container))
                 addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 addView(context.textAction(R.string.workspace_archive, ::archive))
-                addView(context.textAction(R.string.nav_settings, ::settings))
+                addView(context.textAction(R.string.connections_title) { activity.connections() })
             }, MATCH_PARENT, WRAP_CONTENT)
         }
         refresh()
@@ -180,6 +181,7 @@ internal class NativeWorkspace(
     fun online(value: Boolean) {
         WorkspaceTile.connected = value
         status.setText(if (value) R.string.workspace_connected else R.string.workspace_retrying)
+        activity.updateConnectionStatus(status.text)
     }
     override fun settings() {
         val box = LinearLayout(activity).apply {
@@ -202,7 +204,7 @@ internal class NativeWorkspace(
             addView(TextView(context).apply { setText(R.string.workspace_alert_details) })
         }
         AlertDialog.Builder(activity).setTitle(R.string.nav_settings).setView(box)
-            .setNeutralButton(R.string.workspace_disconnect) { _, _ -> if (activity.active) activity.disconnect() }
+            .setNeutralButton(R.string.connections_title) { _, _ -> activity.connections() }
             .setPositiveButton(android.R.string.ok, null).setOnDismissListener { alerts = null }.show()
     }
     override fun commands() = showNativeCommands(this)

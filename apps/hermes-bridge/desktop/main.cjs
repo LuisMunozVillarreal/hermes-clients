@@ -55,7 +55,7 @@ async function draft(capture, win = target()) {
   if (windows.get(win)?.panel) return;
   if (!ready(win)) {
     show(win);
-    message(win, 'Connect in the full workspace first, then try again.');
+    message(win, 'Connect to a Hermes server first, then try again.');
     return;
   }
   const subscription = windows.get(win).ready;
@@ -137,7 +137,7 @@ function trackDownload(_event, item, page, frame) {
 
 async function showDownloads() {
   const win = target();
-  if (!ready(win)) return message(win, 'Connect in the full workspace first.');
+  if (!ready(win)) return message(win, 'Connect to a Hermes server first.');
   const entries = windows.get(win).downloads.filter(entry => entry.resolve());
   if (!entries.length) return message(win, 'Download a file in this workspace first.');
   try { await openPanel(win, { names: entries.map(entry => entry.name) }, entries); }
@@ -334,7 +334,7 @@ function createWindow(floating = false, hidden = false, entry = workspace) {
     if (active === win) active = windows.keys().next().value;
     refreshTray();
   });
-  win.loadURL(entry).catch(() => message(win, 'The local workspace could not load.'));
+  win.loadURL(entry).catch(() => message(win, 'Hermes Bridge could not load.'));
   refreshTray();
   return win;
 }
@@ -357,6 +357,13 @@ function commands() {
   }
   return [
     { label: 'Show Hermes Bridge', click: () => show(target()) },
+    { label: 'Connections', id: 'connections', click: () => {
+      const win = target();
+      if (!isWorkspace(win.webContents.getURL())) return createWindow();
+      show(win);
+      // Connection settings must remain reachable when the stream is offline.
+      win.webContents.send('bridge:action', { type: 'connections' });
+    } },
     shortcut('New draft', 'Space'),
     { label: 'Inbox and activity', click: () => draft(() => [{ type: 'activity' }]) },
     { label: 'New window', click: () => createWindow() },
@@ -418,7 +425,7 @@ function refreshTray() {
 
 function rebuildMenus() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Hermes', submenu: [...commands(), { type: 'separator' }, { role: 'close' }, { role: 'quit' }] },
+    { label: 'Hermes Bridge', submenu: [...commands(), { type: 'separator' }, { role: 'close' }, { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'Settings', submenu: options() },
   ]));
@@ -436,7 +443,7 @@ function start() {
   files.set(panelURL, pathToFileURL(join(__dirname, 'panel.html')).href);
   protocol.handle('bridge', request => {
     const url = new URL(request.url);
-    url.search = '';
+    url.search = url.hash = '';
     const file = files.get(url.href);
     return file && request.method === 'GET' ? net.fetch(file) : new Response(null, { status: 404 });
   });

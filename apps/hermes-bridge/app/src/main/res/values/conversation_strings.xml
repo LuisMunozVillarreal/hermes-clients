@@ -26,7 +26,7 @@
     <string name="chat_sending">Sending…</string>
     <string name="chat_invalid_url">Enter the HTTPS server URL without a path, credentials, query or fragment.</string>
     <string name="chat_invalid_key">Enter the bearer key without spaces or the Bearer prefix.</string>
-    <string name="chat_connect_failed">Could not connect. Check the server URL, key and network, then try again.</string>
+    <string name="chat_connect_failed">Could not connect. Check the server address, access token and network, then try again.</string>
     <string name="chat_list_failed">Could not refresh conversations.</string>
     <string name="chat_create_failed">Could not confirm creation. Refresh the list before trying again.</string>
     <string name="chat_read_failed">Could not load messages.</string>

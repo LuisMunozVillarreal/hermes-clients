@@ -46,12 +46,12 @@ test('only an exact browser origin can omit the Webapp token', async t => {
   t.after(() => { delete globalThis.location; });
   globalThis.location = new URL(origin);
   for (const url of [origin + ':8443', 'https://other.gateway.invalid']) {
-    assert.throws(() => new BridgeClient(url, ''), /Webapp token/);
+    assert.throws(() => new BridgeClient(url, ''), /access token/);
   }
   for (const bad of [null, ' ', 'a b', 'a\nb']) assert.throws(() => new BridgeClient(origin, bad));
   for (const page of [origin, 'bridge://app/workspace.html', 'https://appassets.androidplatform.net/workspace.html']) {
     globalThis.location = new URL(page);
-    if (page !== origin) assert.throws(() => new BridgeClient(origin, ''), /Webapp token/);
+    if (page !== origin) assert.throws(() => new BridgeClient(origin, ''), /access token/);
     const c = new BridgeClient(origin, token, async (_, opts) => {
       assert.equal(opts.credentials, 'omit');
       assert.equal(opts.headers.Authorization, 'Bearer ' + token);
@@ -59,7 +59,7 @@ test('only an exact browser origin can omit the Webapp token', async t => {
     });
     await c.get('/hello');
   }
-  assert.throws(() => new BridgeClient(location.origin, ''), /Webapp token/);
+  assert.throws(() => new BridgeClient(location.origin, ''), /access token/);
 });
 
 test('no auto replay on ambiguous POST, no leaking diagnostics', async () => {
@@ -76,6 +76,17 @@ test('no auto replay on ambiguous POST, no leaking diagnostics', async () => {
       return true;
     });
     assert.equal(calls, 1);
+  }
+});
+
+test('connection failures give service-specific advice without exposing the response', async () => {
+  for (const [status, advice] of [[401, /access token/], [404, /server address/], [503, /503.*plugin.*restart/i]]) {
+    const c = new BridgeClient(origin, token, async () => new Response(token, {status}));
+    await assert.rejects(c.get('/hello'), error => {
+      assert.match(error.message, advice);
+      assert.doesNotMatch(error.message, /Webapp|test-key/i);
+      return error.status === status;
+    });
   }
 });
 

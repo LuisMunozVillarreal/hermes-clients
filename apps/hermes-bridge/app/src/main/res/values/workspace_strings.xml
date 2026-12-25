@@ -1,13 +1,21 @@
 <resources>
     <string name="workspace_conversations">Conversations</string>
-    <string name="workspace_title">Hermes Webapp chat</string>
+    <string name="workspace_title">Conversations</string>
+    <string name="connections_title">Connections</string>
+    <string name="connections_server">Hermes server</string>
+    <string name="connections_edit">Edit</string>
+    <string name="connections_forget">Forget</string>
+    <string name="connections_remember">Bridge remembers the address. Enter your access token each time you connect.</string>
+    <string name="connections_forget_details">Forget removes the address and stops background alerts. Disconnect keeps both.</string>
+    <string name="connections_offline">Not connected</string>
+    <string name="connections_archive_details">Calls &amp; SMS uses a separate receiver. You can set it up without connecting to Hermes.</string>
     <string name="workspace_quick">Quick voice note</string>
     <string name="workspace_activity">Chat activity</string>
     <string name="workspace_connected">Connected</string>
-    <string name="workspace_unlock">Unlock to open your conversations</string>
+    <string name="workspace_unlock">Unlock Hermes Bridge</string>
     <string name="workspace_unlock_failed">Could not verify your device lock. Try again.</string>
-    <string name="workspace_setup_lock">Set a device screen lock before opening the chat workspace.</string>
-    <string name="workspace_voice_rationale">Bridge uses your microphone for voice notes while this workspace is open. Quick voice sends after you stop speaking. Hermes Webapp receives the recording and may store and transcribe it. Revoke microphone access in Android settings.</string>
+    <string name="workspace_setup_lock">Set a device screen lock before connecting to the Hermes server.</string>
+    <string name="workspace_voice_rationale">Bridge uses your microphone for voice notes while this workspace is open. Quick voice sends after you stop speaking. The Hermes server receives the recording and may store and transcribe it. Revoke microphone access in Android settings.</string>
     <string name="workspace_continue">Continue</string>
     <string name="workspace_browser_error">No browser is available.</string>
     <string name="workspace_file_error">Cannot open this file. Choose a readable document up to 25 MB.</string>
@@ -17,9 +25,9 @@
     <string name="workspace_stage">Add the shared content to your draft? Review it before sending.</string>
     <string name="workspace_share_error">Could not open this link or share.</string>
     <string name="workspace_archive">Calls &amp; SMS</string>
-    <string name="workspace_address">Hermes Webapp address</string>
-    <string name="workspace_key">Hermes Webapp token</string>
-    <string name="workspace_join">Open conversations</string>
+    <string name="workspace_address">Server address</string>
+    <string name="workspace_key">Access token</string>
+    <string name="workspace_join">Connect</string>
     <string name="workspace_joining">Connecting…</string>
     <string name="workspace_retrying">Reconnecting…</string>
     <string name="workspace_disconnect">Disconnect</string>
@@ -30,6 +38,6 @@
     <string name="workspace_tasks_count">Activity (%1$d)</string>
     <string name="workspace_commands">Commands</string>
     <string name="workspace_more">More options</string>
-    <string name="workspace_expired">Sign in again to reconnect.</string>
-    <string name="workspace_incompatible">Check the Webapp address and token.</string>
+    <string name="workspace_expired">Enter your access token to reconnect.</string>
+    <string name="workspace_incompatible">Check the server address and access token.</string>
 </resources>

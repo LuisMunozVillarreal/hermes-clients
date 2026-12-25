@@ -40,7 +40,7 @@ internal class NativeClient(url: String, token: String, client: OkHttpClient = O
             throw NativeFailure("Use a trusted HTTPS connection.")
         }
         if (token.isEmpty() || token.any { it !in '!'..'~' }) {
-            throw NativeFailure("Enter a valid Hermes Webapp token.")
+            throw NativeFailure("Enter a valid access token.")
         }
     }
 
@@ -170,9 +170,9 @@ internal class NativeClient(url: String, token: String, client: OkHttpClient = O
         fun failure(status: Int, write: Boolean): NativeFailure {
             val uncertain = write && (status < 300 || status >= 500 || status == 408 || status == 409)
             val message = if (uncertain) "Delivery is uncertain. Check the conversation before resending." else when (status) {
-                401 -> "Check your Hermes Webapp token."
+                401 -> "Check your access token."
                 403 -> "This action or origin is not permitted."
-                404 -> "Check the Webapp address and that the Bridge plugin is enabled."
+                404 -> "Check the server address and that the Bridge plugin is enabled."
                 400 -> "Bridge could not accept that request."
                 413 -> "The file is too large."
                 else -> "Could not reach the Bridge workspace."

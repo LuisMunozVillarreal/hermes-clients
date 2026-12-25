@@ -27,6 +27,8 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
 #connect .brand {display:flex;align-items:center;gap:.6rem;font-weight:600;color:var(--teal)}
 #connect .sunset {width:2rem;height:2rem}
 #connect h1 {margin:.35rem 0;font-size:clamp(1.5rem,7vw,1.9rem);letter-spacing:-.025em}
+.service {display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.service [role=status] {font-size:.85rem;color:var(--muted)}
 #login-archive {color:var(--teal);min-height:2.75rem}
 #connect input {padding:.75rem}
 #connect label {margin-top:.6rem;font-size:.9rem;font-weight:550}
