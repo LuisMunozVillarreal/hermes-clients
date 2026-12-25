@@ -169,6 +169,23 @@ class ReceiverAcceptanceTest {
         })
     }
 
+    @Test fun `sync uses the authenticated VPN session even if another identity probe would fail`() {
+        externalVpn()
+        holdReconcile.countDown()
+        probeFailure = true
+        kotlinx.coroutines.runBlocking {
+            ArchiveSession(app).use(SyncConfig("", origin, "a".repeat(32))) { client ->
+                val archive = client.identity()
+                val record = ArchiveRecord.call("phone:calls:1", 1, null, null, "incoming", 5)
+                val result = ArchiveEngine(client, { _, consume -> consume(ArchivePage(listOf(record), 0)) },
+                    { _, _ -> }, { _, _ -> fail("already archived") }).sync("sync", setOf("calls"))
+                assertEquals("archive", archive)
+                assertEquals("up_to_date", result.outcome)
+            }
+        }
+        assertEquals(listOf("/archive", "/reconcile"), requests.map { it.path })
+    }
+
     @Test fun `Test accepts one authenticated check on an external VPN`() {
         externalVpn()
         holdReconcile.countDown()

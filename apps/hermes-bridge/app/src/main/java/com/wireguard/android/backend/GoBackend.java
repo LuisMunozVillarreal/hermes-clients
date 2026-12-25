@@ -247,6 +247,19 @@ public final class GoBackend implements Backend {
         return getState(tunnel);
     }
 
+    static void addAllowedIp(final VpnService.Builder builder, final InetNetwork addr)
+            throws java.net.UnknownHostException {
+        // WireGuard accepts host bits in AllowedIPs, but Android requires the network address.
+        // IpPrefix(InetAddress, int) is unavailable before API 33.
+        final byte[] network = addr.getAddress().getAddress();
+        final int prefix = addr.getMask();
+        for (int i = prefix / 8; i < network.length; i++) {
+            final int keep = Math.max(0, prefix - i * 8);
+            network[i] &= 0xff << (8 - keep);
+        }
+        builder.addRoute(InetAddress.getByAddress(network), prefix);
+    }
+
     private void setStateInternal(final Tunnel tunnel, @Nullable final Config config, final State state)
             throws Exception {
 
@@ -320,7 +333,7 @@ public final class GoBackend implements Backend {
                 for (final InetNetwork addr : peer.getAllowedIps()) {
                     if (addr.getMask() == 0)
                         sawDefaultRoute = true;
-                    builder.addRoute(addr.getAddress(), addr.getMask());
+                    addAllowedIp(builder, addr);
                 }
             }
 

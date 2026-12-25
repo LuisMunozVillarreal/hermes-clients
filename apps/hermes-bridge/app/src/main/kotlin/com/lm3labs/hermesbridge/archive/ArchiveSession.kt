@@ -8,16 +8,27 @@ import kotlinx.coroutines.*
 
 /** Caller holds BridgeOperation for the entire lease, including teardown. */
 class ArchiveSession(private val context: Context) {
-    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, diagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit = { _, _ -> }, block: suspend (ArchiveClient) -> T): T {
+    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, diagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit = { _, _ -> }, block: suspend (ArchiveRemote) -> T): T {
         BridgeLiveStatus.shared.observeNetwork(context)
         val tls = buildReceiverTlsConfig(context)
         fun client(network: Network) = ArchiveClient(SyncClient(config.baseOrigin, config.token,
             network.socketFactory, dns = NetworkPrivateDns(network), sslSocketFactory = tls.socketFactory,
             trustManager = tls.trustManager), BuildConfig.BRIDGE_ENVIRONMENT)
         var failure: ArchiveFailure? = null
+        var authenticated: ArchiveRemote? = null
         val route = WireGuardNetworkResolver(context).resolve(config.tunnelName, { network ->
             val check = if(observeService) BridgeLiveStatus.shared.checking() else -1L
-            try { client(network).identity(); BridgeLiveStatus.shared.checked(check, null); true }
+            try {
+                val candidate = client(network)
+                val archive = candidate.identity()
+                // Keep the identity and transport together for this route only. A handoff
+                // probes a new client; every reconcile and upload still checks the ID.
+                authenticated = object : ArchiveRemote by candidate {
+                    override suspend fun identity() = archive
+                }
+                BridgeLiveStatus.shared.checked(check, null)
+                true
+            }
             catch (e: ArchiveFailure) {
                 BridgeLiveStatus.shared.checked(check, e.reason)
                 if (!e.retryable) throw e
@@ -32,7 +43,7 @@ class ArchiveSession(private val context: Context) {
             WireGuardNetworkResult.ActivationFailed, WireGuardNetworkResult.PersistenceFailed -> ArchiveFailure(ArchiveError.VPN_START)
             else -> failure ?: ArchiveFailure(ArchiveError.NETWORK, true)
         }
-        try { return block(client(route.network)) }
+        try { return block(checkNotNull(authenticated)) }
         finally {
             if(route.usedWireGuard) withContext(NonCancellable) {
                 BridgeLiveStatus.shared.stage("STOPPING")
