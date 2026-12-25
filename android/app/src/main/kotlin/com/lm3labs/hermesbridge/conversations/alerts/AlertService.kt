@@ -6,6 +6,8 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.widget.Toast
 import com.lm3labs.hermesbridge.R
+import com.lm3labs.hermesbridge.conversations.BridgeTrust
+import com.lm3labs.hermesbridge.conversations.CertificateChanged
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlinx.serialization.json.JsonObject
@@ -48,7 +50,7 @@ class AlertService : Service() {
         TaskWidget.update(this, null, currentState)
         BridgeAlerts.load(applicationContext) { value ->
             if (BridgeAlerts.service !== this || epoch != BridgeAlerts.epoch) return@load
-            val api = runCatching { AlertApi(AlertConfig(requireNotNull(value))) }.getOrNull()
+            val api = runCatching { AlertApi(AlertConfig(requireNotNull(value)), BridgeTrust(this)) }.getOrNull()
             if (api == null || !notices.permitted()) {
                 unavailable()
             } else {
@@ -125,6 +127,9 @@ class AlertService : Service() {
                     }
                     cursor = event.seq
                 }
+            } catch (_: CertificateChanged) {
+                publish { status(R.string.trust_changed) }
+                return
             } catch (_: AlertRejected) {
                 publish { unavailable() }
                 return
@@ -166,7 +171,7 @@ class AlertService : Service() {
                 api.hello()
                 if (target.reply) api.reply(target.session, requireNotNull(text), token)
                 else api.decide(requireNotNull(target.task), requireNotNull(allow))
-            }.isSuccess
+            }.onFailure { if (it is CertificateChanged) publish { status(R.string.trust_changed) } }.isSuccess
             publish { notices.post(target.tag, notices.result(target.session, success)) }
         }
     }

@@ -251,6 +251,85 @@ class WorkspaceActivityTest {
         } finally { screen.pause().stop().destroy() }
     }
 
+    @Test fun `changed certificate during foreground events blocks the workspace until reviewed`() {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            val fixture = Fixture()
+            activity.trust.accept(TrustOffer("https://example.org:443", "00"))
+            activity.clientFactory = { _, _ -> object : NativeApi by fixture {
+                override suspend fun events(after: Long, device: String, receive: suspend (org.json.JSONObject) -> Unit) {
+                    throw CertificateChanged()
+                }
+            } }
+            val fields = activity.controls().filterIsInstance<android.widget.EditText>().toList()
+            fields.first().setText(fixture.origin)
+            fields.last().setText("disposable")
+            activity.tap("Connect")
+            awaitUi { activity.controls().any { it.text.contains("certificate changed") } }
+            assertTrue(fixture.closed)
+            assertEquals(1, activity.trust.saved.size)
+            activity.tap("Forget")
+            assertTrue(activity.trust.saved.isEmpty())
+        } finally { screen.pause().stop().destroy() }
+    }
+
+    @Test fun `unknown server needs explicit trust before hello and can be revoked`() {
+        val cert = okhttp3.tls.HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val keys = okhttp3.tls.HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.useHttps(keys.sslSocketFactory(), false)
+        val origin = server.url("/").toString().trimEnd('/')
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            fun submit() {
+                val fields = activity.controls().filterIsInstance<android.widget.EditText>().toList()
+                fields.first().setText(origin)
+                fields.last().setText("disposable")
+                activity.tap("Connect")
+            }
+            fun prompt(): android.app.AlertDialog {
+                awaitUi { org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true }
+                return org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            }
+            submit()
+            val dialog = prompt()
+            val message = dialog.findViewById<android.widget.TextView>(android.R.id.message).text.toString()
+            val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(cert.certificate.encoded)
+                .joinToString(":") { "%02X".format(it) }
+            assertTrue(message.contains(origin) && message.contains(fingerprint) && message.contains("independent"))
+            assertFalse(message.contains("disposable"))
+            assertEquals("Trust and connect", dialog.getButton(-1).text.toString())
+            assertEquals(0, server.requestCount)
+            dialog.cancel()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            submit()
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(401))
+            prompt().getButton(-1).performClick()
+            awaitUi { activity.controls().any { it.text.toString() == "Check your access token." } }
+            assertEquals("Bearer disposable", server.takeRequest().getHeader("Authorization"))
+            assertTrue(activity.getSharedPreferences("hermes_server", 0).all.isEmpty())
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(401))
+            submit()
+            awaitUi { server.requestCount == 2 && activity.controls().any { it.text.toString() == "Check your access token." } }
+            assertTrue(activity.controls().any { it.text.toString() == "Forget" })
+            activity.tap("Revoke trust")
+            submit()
+            prompt().cancel()
+            assertEquals(2, server.requestCount)
+        } finally {
+            screen.pause().stop().destroy()
+            server.shutdown()
+        }
+    }
+
     private fun awaitUi(predicate: () -> Boolean) {
         val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
         do {

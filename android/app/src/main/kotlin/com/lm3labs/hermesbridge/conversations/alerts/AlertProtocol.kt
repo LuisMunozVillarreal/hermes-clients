@@ -1,5 +1,6 @@
 package com.lm3labs.hermesbridge.conversations.alerts
 
+import com.lm3labs.hermesbridge.conversations.BridgeTrust
 import com.lm3labs.hermesbridge.conversations.WorkspacePolicy.API_PATH
 import java.io.IOException
 import java.net.URI
@@ -47,7 +48,7 @@ internal class AlertConfig(settings: JsonObject) {
     private val token = requireNotNull(settings.string("token"))
     private val device = requireNotNull(settings.string("device"))
     private val identity = requireNotNull(settings.string("identity"))
-    private val base: HttpUrl
+    val base: HttpUrl
 
     init {
         require(settings["enabled"] == JsonPrimitive(true))
@@ -103,7 +104,9 @@ internal class Tasks(body: JsonObject) {
 }
 internal class AlertRejected : IOException()
 
-internal class AlertApi(private val config: AlertConfig, client: OkHttpClient = OkHttpClient()) {
+internal class AlertApi(private val config: AlertConfig, client: OkHttpClient) {
+    constructor(config: AlertConfig, trust: BridgeTrust) : this(config, trust.client(config.base))
+
     @Volatile private var stopped = false
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .addInterceptor { chain ->

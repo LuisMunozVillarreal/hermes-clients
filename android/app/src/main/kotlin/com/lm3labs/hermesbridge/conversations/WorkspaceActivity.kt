@@ -29,9 +29,14 @@ class WorkspaceActivity : ChatActivity() {
     private val pending = ArrayDeque<Intent>()
     private var home: NativeWorkspace? = null
     private val server by lazy { getSharedPreferences("hermes_server", MODE_PRIVATE) }
+    internal val trust by lazy { BridgeTrust(applicationContext) }
+    private var trustDialog: AlertDialog? = null
     private var setup: NativeConnections? = null
     private var connecting: Job? = null
-    internal var clientFactory: (String, String) -> NativeApi = { url, token -> NativeClient(url, token) }
+    internal var clientFactory: (String, String) -> NativeApi = { url, token ->
+        NativeClient(url, token, trust = trust) { api -> lifecycleScope.launch { certificateChanged(api) } }
+    }
+    private var blocked = false
     private var asking = false
     private var rationale: AlertDialog? = null
     private var consent: (() -> Unit)? = null
@@ -77,6 +82,10 @@ class WorkspaceActivity : ChatActivity() {
 
     override fun onUnlocked() {
         if (home == null && setup == null) connections()
+        if (blocked) {
+            setup?.idle(getString(R.string.trust_changed))
+            blocked = false
+        }
         home?.resume()
         documents.resume()
         grantAudio()
@@ -129,7 +138,12 @@ class WorkspaceActivity : ChatActivity() {
             } catch (error: Exception) {
                 client?.close()
                 if (error is CancellationException) throw error
-                form.idle((error as? NativeFailure)?.message ?: getString(R.string.chat_connect_failed))
+                ensureActive()
+                when (error) {
+                    is TrustOffer -> if (active) verify(form, origin, token, error) else form.idle()
+                    is CertificateChanged -> form.idle(getString(R.string.trust_changed))
+                    else -> form.idle((error as? NativeFailure)?.message ?: getString(R.string.chat_connect_failed))
+                }
                 return@launch
             }
             val previous = home
@@ -152,8 +166,39 @@ class WorkspaceActivity : ChatActivity() {
         }
     }
 
+    private fun verify(form: NativeConnections, origin: String, token: String, offer: TrustOffer) {
+        trustDialog = AlertDialog.Builder(this).setTitle(R.string.trust_title)
+            .setMessage(getString(R.string.trust_offer, offer.server, offer.fingerprint))
+            .setNegativeButton(android.R.string.cancel) { _, _ -> form.idle() }
+            .setOnCancelListener { form.idle() }
+            .setOnDismissListener { if (trustDialog === it) trustDialog = null }
+            .setPositiveButton(R.string.trust_connect) { dialog, _ ->
+                if (active && trustDialog === dialog && setup === form && trust.saved.none { it.server == offer.server }) {
+                    trust.accept(offer)
+                    form.showTrust()
+                    connect(origin, token)
+                } else form.idle()
+            }.show()
+    }
+
+    internal fun certificateChanged(api: NativeApi) {
+        if (home?.api !== api) return
+        trustDialog?.cancel()
+        trustDialog = null
+        disconnect()
+        if (active) setup?.idle(getString(R.string.trust_changed)) else blocked = true
+    }
+
+    internal fun revoke(server: String) {
+        if (!active || connecting?.isActive == true) return
+        trust.revoke(server)
+        stopAlerts()
+        disconnect()
+    }
+
     internal fun forgetServer() {
         if (!active) return
+        trust.clear()
         server.edit().remove("address").apply()
         stopAlerts()
         disconnect()
@@ -254,6 +299,8 @@ class WorkspaceActivity : ChatActivity() {
     }
 
     override fun onPause() {
+        trustDialog?.cancel()
+        trustDialog = null
         if (!asking) denyAudio()
         home?.pause(awaitingMicrophone = asking)
         super.onPause()

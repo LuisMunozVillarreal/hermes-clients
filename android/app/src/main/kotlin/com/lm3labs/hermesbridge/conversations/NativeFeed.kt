@@ -75,6 +75,10 @@ internal class NativeFeed(private val host: NativeWorkspace) {
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
+                    if (e is CertificateChanged) {
+                        host.activity.certificateChanged(host.api)
+                        return@launch
+                    }
                     if (e is NativeFailure && e.status in setOf(401, 403)) {
                         host.notify(host.activity.getString(R.string.workspace_expired))
                         host.activity.disconnect()

@@ -24,7 +24,10 @@ import okio.BufferedSink
 import okio.BufferedSource
 import org.json.JSONObject
 
-internal class NativeClient(url: String, token: String, client: OkHttpClient = OkHttpClient()) : NativeApi {
+internal class NativeClient(
+    url: String, token: String, client: OkHttpClient = OkHttpClient(), trust: BridgeTrust? = null,
+    private val changed: (NativeApi) -> Unit = {},
+) : NativeApi {
     private val base = url.toHttpUrlOrNull() ?: throw NativeFailure("Enter a bare HTTPS origin.")
     override val origin = base.toString().removeSuffix("/")
     private var credential: String? = token
@@ -44,7 +47,7 @@ internal class NativeClient(url: String, token: String, client: OkHttpClient = O
         }
     }
 
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
+    private val http = (trust?.client(base, client, discover = true) ?: client).newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES).cache(null)
         .callTimeout(60, SECONDS).readTimeout(60, SECONDS).writeTimeout(60, SECONDS).build()
     private val files = http.newBuilder().callTimeout(180, SECONDS)
@@ -124,7 +127,8 @@ internal class NativeClient(url: String, token: String, client: OkHttpClient = O
         }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                channel.close(failure(0, body?.started == true))
+                if (e is CertificateChanged) changed(this@NativeClient)
+                channel.close(if (e is TrustOffer || e is CertificateChanged) e else failure(0, body?.started == true))
             }
 
             override fun onResponse(call: Call, response: Response) {

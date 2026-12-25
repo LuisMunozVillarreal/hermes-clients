@@ -30,7 +30,7 @@ internal fun Context.textAction(label: Int, click: () -> Unit) =
 
 internal class NativeConnections(
     private val activity: WorkspaceActivity,
-    savedAddress: String?,
+    private val savedAddress: String?,
     status: CharSequence?,
     val editing: Boolean,
     connect: (String, String) -> Unit,
@@ -63,6 +63,22 @@ internal class NativeConnections(
     }
     private val stop = context.textAction(android.R.string.cancel, cancel).apply { visibility = View.GONE }
     private val forget = context.textAction(R.string.connections_forget, activity::forgetServer)
+    private val trusted = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+    fun showTrust() {
+        trusted.removeAllViews()
+        for (pin in activity.trust.saved) {
+            trusted.addView(TextView(context).apply {
+                text = context.getString(R.string.trust_saved, pin.server, pin.fingerprint)
+            })
+            trusted.addView(context.textAction(R.string.trust_revoke) { activity.revoke(pin.server) })
+        }
+        if (!editing && (savedAddress != null || trusted.childCount > 0)) {
+            trusted.addView(TextView(context).apply { setText(R.string.connections_forget_details) })
+            trusted.addView(forget)
+        }
+    }
+
     val view = ScrollView(context).apply {
         isFillViewport = true
         addView(LinearLayout(context).apply {
@@ -106,10 +122,8 @@ internal class NativeConnections(
                 addView(context.textAction(R.string.workspace_disconnect) { if (activity.active) activity.disconnect() })
                 addView(context.textAction(R.string.workspace_back, activity::returnToWorkspace))
             }
-            if (savedAddress != null && !editing) {
-                addView(TextView(context).apply { setText(R.string.connections_forget_details) })
-                addView(forget)
-            }
+            showTrust()
+            addView(trusted)
             addView(TextView(context).apply {
                 setPadding(0, context.space(20), 0, 0)
                 setText(R.string.connections_archive_details)
@@ -140,6 +154,7 @@ internal class NativeConnections(
         token.isEnabled = false
         submit.setText(R.string.workspace_joining)
         stop.visibility = View.VISIBLE
+        error.text = ""
         error.visibility = View.GONE
     }
 
