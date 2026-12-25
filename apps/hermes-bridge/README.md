@@ -22,7 +22,7 @@ Universal duplicate-free reinstall or provider reconstruction is not guaranteed.
 - **History** shows attempts, outcomes, acknowledged Calls/SMS changes, skipped-record reasons and retry actions. Filters and detail lists are paginated.
 - **Settings** opens dedicated Receiver, VPN, Permissions and Help / About screens.
 
-Receiver Save authenticates and reconciles the candidate before committing it. It uploads no phone records. A failed Save preserves the previously committed receiver. Test uses the saved receiver and is independent of phone-data permissions. Changes that interrupt active work require confirmation and wait for owned cleanup before committing.
+Receiver Save authenticates the candidate and reconciles known and pending archive entries before committing it. Only sync scans the phone for calls and SMS or uploads records. A failed Save preserves the previously committed receiver. Test uses the saved receiver and is independent of phone-data permissions. Changes that interrupt active work require confirmation and wait for owned cleanup before committing.
 
 Receiver and VPN editors separate saved values from drafts, mask secrets and provide explicit reveal controls. Draft secrets survive rotation in memory but are not serialized into saved-state bundles. Process loss discards drafts. Saving returns to the saved view; leaving changed drafts asks whether to discard them.
 

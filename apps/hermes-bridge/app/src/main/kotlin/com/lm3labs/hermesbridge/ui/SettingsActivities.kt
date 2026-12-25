@@ -62,6 +62,7 @@ class ReceiverActivity : SettingsPage() {
     private lateinit var routeHint: TextView
     private lateinit var feedback: TextView
     private lateinit var save: MaterialButton
+    private var checkingSave = false
     private lateinit var edit: MaterialButton
     private lateinit var discard: MaterialButton
     private lateinit var cancel: MaterialButton
@@ -98,6 +99,7 @@ class ReceiverActivity : SettingsPage() {
         token.doAfterTextChanged { draft.token = it.toString() }
         save = findViewById(R.id.btn_save)
         save.setOnClickListener saveClick@{
+            if (checkingSave || model.uiState.value.savingReceiver) return@saveClick
             if (!com.lm3labs.hermesbridge.data.normalizeHttpsOrigin(draft.origin).isValid) {
                 model.saveConfig("", draft.origin, draft.token)
                 feedback.setText(R.string.status_invalid_origin)
@@ -105,15 +107,29 @@ class ReceiverActivity : SettingsPage() {
             }
             val action = { model.saveConfig("", draft.origin, draft.token, cancelActive = true) }
             val destinationChange = model.uiState.value.baseOrigin.isNotBlank() && draft.origin.trim().trimEnd('/') != model.uiState.value.baseOrigin
+            checkingSave = true
+            renderSave()
+            fun finishCheck() {
+                checkingSave = false
+                renderSave()
+            }
             lifecycleScope.launch {
                 val active = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.lm3labs.hermesbridge.data.SyncScheduler(applicationContext).hasActiveWork()
-                } } catch (_: Exception) { feedback.setText(R.string.status_sync_state_unavailable); return@launch }
+                } } catch (_: Exception) {
+                    finishCheck()
+                    feedback.setText(R.string.status_sync_state_unavailable)
+                    return@launch
+                }
                 if(destinationChange || active) {
                     MaterialAlertDialogBuilder(this@ReceiverActivity).setTitle("Save receiver changes?")
                         .setMessage("Cancel active Bridge work and validate this destination. History keeps its original destination. No phone records are uploaded during Save.")
-                        .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }.show()
-                } else model.saveConfig("", draft.origin, draft.token)
+                        .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }
+                        .setOnDismissListener { finishCheck() }.show()
+                } else {
+                    model.saveConfig("", draft.origin, draft.token)
+                    finishCheck()
+                }
             }
         }
         discard = findViewById(R.id.settings_cancel_edit)
@@ -143,6 +159,12 @@ class ReceiverActivity : SettingsPage() {
             }
         }
     }
+    private fun renderSave() {
+        val s = model.uiState.value
+        val pending = checkingSave || s.savingReceiver
+        save.isEnabled = !pending
+        save.setText(if (pending) R.string.status_saving_configuration else R.string.settings_save)
+    }
     private fun render() {
         val state = model.uiState.value
         val firstSetup = state.configLoaded && state.baseOrigin.isBlank()
@@ -155,6 +177,7 @@ class ReceiverActivity : SettingsPage() {
         originLayout.isVisible = draft.editing
         tokenLayout.isVisible = draft.editing
         save.isVisible = draft.editing
+        renderSave()
         discard.isVisible = draft.editing
         edit.isVisible = !draft.editing
     }

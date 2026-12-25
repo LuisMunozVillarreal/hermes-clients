@@ -7,11 +7,10 @@ import kotlinx.coroutines.ensureActive
 suspend fun validateReceiverProgress(
     remote: ArchiveRemote,
     journal: ArchiveJournal,
-    categories: Set<String>,
-    source: suspend (String, suspend (ArchivePage) -> Unit) -> Unit,
 ) {
     val archive = remote.identity()
-    // Validate the protocol even on a fresh install with no permitted provider.
+    // Check the protocol even on a fresh install. Reconcile existing progress here;
+    // reading the phone belongs to sync, not to saving credentials.
     remote.reconcile(archive, emptyList())
     val batch = mutableListOf<JsonObject>()
     suspend fun flush() {
@@ -26,12 +25,4 @@ suspend fun validateReceiverProgress(
         batch.add(identity)
     }
     flush()
-    for (category in categories) {
-        source(category) { page ->
-            for (records in page.records.chunked(64)) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                remote.reconcile(archive, records)
-            }
-        }
-    }
 }

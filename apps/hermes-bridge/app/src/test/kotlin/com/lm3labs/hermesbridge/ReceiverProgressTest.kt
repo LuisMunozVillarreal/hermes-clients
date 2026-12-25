@@ -7,9 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReceiverProgressTest {
-    @Test fun `candidate compares known pending and current fingerprints without uploading or mutating journal`() = runBlocking {
+    @Test fun `candidate compares known and pending fingerprints without uploading or mutating journal`() = runBlocking {
         val known = (1..130).map { ArchiveRecord.sms("phone:sms:$it", 1, null, null, "private", 3, false, -1) }
-        val current = ArchiveRecord.sms("phone:sms:current", 2, "private-number", null, "private-body", 1, false, -1)
         val requests = mutableListOf<List<JsonObject>>()
         val remote = object : ArchiveRemote {
             override suspend fun identity() = "authenticated-archive"
@@ -28,11 +27,8 @@ class ReceiverProgressTest {
             override fun observed(archive: String, records: List<ArchiveRecord>) = error("no candidate commit")
             override fun recovered(archive: String, identities: List<JsonObject>) = error("no history rewrite")
         }
-        val categories = mutableListOf<String>()
-        validateReceiverProgress(remote, journal, setOf("sms")) { category, consume ->
-            categories += category; consume(ArchivePage(listOf(current), 0))
-        }
-        assertEquals(listOf("sms"), categories)
-        assertEquals((known + current).map { it.identity() }.toSet(), requests.flatten().toSet())
+        validateReceiverProgress(remote, journal)
+        assertEquals(listOf(0, 64, 64, 2), requests.map { it.size })
+        assertEquals(known.map { it.identity() }, requests.flatten())
     }
 }

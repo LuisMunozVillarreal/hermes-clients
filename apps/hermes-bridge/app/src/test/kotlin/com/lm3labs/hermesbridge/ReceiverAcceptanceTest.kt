@@ -159,7 +159,9 @@ class ReceiverAcceptanceTest {
             assertEquals(listOf(pending.identity()["source_id"]), history.journal("old").pending("archive").map { it["source_id"] })
             assertTrue(requests.all { it.path in setOf("/archive", "/reconcile") })
             val sent = requests.filter { it.path == "/reconcile" }.flatMap { Json.parseToJsonElement(it.body.clone().readUtf8()).jsonObject.getValue("records").jsonArray }
-            assertEquals(setOf(known.identity(), pending.identity(), ArchiveRecord.sms("phone:sms:1", 1, null, null, "current-body", 3, false, -1).identity()), sent.toSet())
+            // One read-only handshake per save, then reconcile only the local archive journal.
+            // A granted SMS provider must not cause a full phone scan during setup.
+            assertEquals(listOf(known.identity(), pending.identity(), known.identity(), pending.identity()), sent)
         } finally { controller.pause().stop().destroy() }
     }
     private fun externalVpn() {
@@ -167,6 +169,23 @@ class ReceiverAcceptanceTest {
         Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork!!, NetworkCapabilities().also {
             Shadows.shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
         })
+    }
+
+    @Test fun `sync uses the authenticated VPN session even if another identity probe would fail`() {
+        externalVpn()
+        holdReconcile.countDown()
+        probeFailure = true
+        kotlinx.coroutines.runBlocking {
+            ArchiveSession(app).use(SyncConfig("", origin, "a".repeat(32))) { client ->
+                val archive = client.identity()
+                val record = ArchiveRecord.call("phone:calls:1", 1, null, null, "incoming", 5)
+                val result = ArchiveEngine(client, { _, consume -> consume(ArchivePage(listOf(record), 0)) },
+                    { _, _ -> }, { _, _ -> fail("already archived") }).sync("sync", setOf("calls"))
+                assertEquals("archive", archive)
+                assertEquals("up_to_date", result.outcome)
+            }
+        }
+        assertEquals(listOf("/archive", "/reconcile"), requests.map { it.path })
     }
 
     @Test fun `Test accepts one authenticated check on an external VPN`() {

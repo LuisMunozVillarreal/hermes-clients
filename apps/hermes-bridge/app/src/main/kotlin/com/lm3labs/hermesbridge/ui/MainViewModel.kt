@@ -70,6 +70,7 @@ data class MainUiState(
     val configLoaded: Boolean = false,
     val manualSyncActive: Boolean = false,
     val settingsFeedback: String = "",
+    val savingReceiver: Boolean = false,
 )
 
 fun defaultPrivateOrigin(): String = ""
@@ -172,17 +173,18 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
     }
 
     fun saveConfig(tunnelName: String, baseOrigin: String, token: String, cancelActive: Boolean = false) {
+        if (uiState.value.savingReceiver) return
         operationRevision.incrementAndGet()
         connectionTestJob?.cancel()
         connectionDiagnostics.cancelActive()
         val revision = saveRevision.incrementAndGet()
         val mutation = store.beginMutation()
         update {
-            it.copy(settingsFeedback = appContext.getString(R.string.status_saving_configuration))
+            it.copy(savingReceiver = true, settingsFeedback = appContext.getString(R.string.status_saving_configuration))
         }
         val normalizedOrigin = normalizeHttpsOrigin(baseOrigin)
         if (!normalizedOrigin.isValid || normalizedOrigin.normalized == null) {
-            update { it.copy(settingsFeedback = appContext.getString(R.string.status_invalid_origin)) }
+            update { it.copy(savingReceiver = false, settingsFeedback = appContext.getString(R.string.status_invalid_origin)) }
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -195,10 +197,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                     connectionTestJob?.join()
                     scheduler.mutateConfiguration("validate_receiver", cancelActive) {
                         ArchiveSession(appContext).use(candidate) { client ->
-                            validateReceiverProgress(client, history.journal("candidate"), buildSet {
-                                if (permissionReadGranted()) add("calls")
-                                if (permissionSmsGranted()) add("sms")
-                            }) { category, consume -> ArchiveProvider(appContext).read(category, consume) }
+                            validateReceiverProgress(client, history.journal("candidate"))
                         }
                         currentCoroutineContext().ensureActive()
                         store.save(candidate.tunnelName, candidate.baseOrigin, candidate.token, mutation).also {
@@ -222,6 +221,17 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 incrementSaveRevision = true,
                 expectedSaveRevision = revision,
             )
+        }.invokeOnCompletion { cause ->
+            update { state ->
+                if (revision != saveRevision.get()) state else state.copy(
+                    savingReceiver = false,
+                    settingsFeedback = when (cause) {
+                        null -> state.settingsFeedback
+                        is CancellationException -> "Save cancelled."
+                        else -> appContext.getString(R.string.status_saving_failed)
+                    },
+                )
+            }
         }
     }
 
