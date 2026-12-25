@@ -1,0 +1,63 @@
+# Conversations in Hermes Bridge
+
+On desktop and Android, open **Hermes Bridge → Connections**. Under **Hermes server**, enter the **Server address** (the root HTTPS URL) and **Access token**. Bridge remembers the address, not the foreground token. Return to **Connections** to edit the address, disconnect or forget it. On Android, **Calls & SMS** connects to its own receiver with separate credentials, even when disconnected from Hermes.
+
+After connecting, Bridge opens **Conversations**. Select a conversation to continue it or choose **New conversation**. Android uses Kotlin and native Android views. Web and desktop share a separate browser interface that keeps the list beside the chat on wide screens. The `hermes-bridge` plugin runs in the gateway's Webapp. It reads the active profile's history and uses Hermes's session authority for new turns, live controls and events. There is no second conversation service, listening port or upstream API key. It doesn't sign in to Discord, mirror your input into Discord or fork a conversation to get around a refusal. Hermes decides which sessions can resume. Only an explicit new conversation or branch asks for a new ID.
+
+Conversations does not use the calls/SMS receiver or its credentials. Recording a voice note does not enable live calls or background microphone capture.
+
+## Install the Webapp plugin
+
+Use a trusted single-owner gateway Webapp with session authority and durable admission, not a standalone dashboard. Use the launch profile only. This plugin needs `plugins.isolation: in_process` (the default on the tested build); an isolated plugin host has neither the authority nor a streaming response path. Do not change isolation for unrelated plugins just to enable Bridge. No core patch is required.
+
+From the repository root, with the intended Hermes installation on PATH and `HERMES_HOME` pointing at the installation's plugin root (default `~/.hermes`):
+
+```sh
+python3 tools/package_plugin.py "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge"
+hermes plugins enable hermes-bridge
+hermes plugins info hermes-bridge
+```
+
+The packager creates a new directory and refuses to overwrite one. For upgrades stage a fresh copy outside the plugins directory, then replace the installed code while stopped. Restart the gateway after installing, upgrading or disabling the plugin: streaming and scheduled delivery use the Webapp lifespan. To remove it, disable `hermes-bridge`, restart and remove only its code directory. Keep the data directory separate.
+
+- **Connection:** use the existing [Hermes Webapp sign-in](https://hermesagent.com/docs/user-guide/features/webapp-auth) over trusted private HTTPS, e.g. over WireGuard. Use the root of a dedicated origin. If already using a reverse proxy, pass through the Webapp routes, allow 32 MiB uploads and disable buffering for `/api/plugins/hermes-bridge/v1/events`. No other port or API server is needed for Workspace. The archive receiver's private tunnel is not a general-purpose proxy.
+- **Browser:** sign in to the Webapp with an interactive provider, then select **Conversations** or bookmark `/api/plugins/hermes-bridge/ui/workspace.html` on the same origin. Bridge uses the current Webapp session automatically. A token-only deployment has no browser login page that can authorize the initial HTML request.
+- **Private certificates:** Desktop and Android can remember an unknown issuer’s server certificate for a specific HTTPS host and port. Verify the displayed SHA-256 fingerprint independently before accepting. A replacement blocks reconnection until you remove the old trust in Connections. Approval is local to Bridge on that device, not the browser or system.
+- **Desktop and Android:** use a bearer accepted by the Hermes server, such as a provisioned deployment session token. Do not paste a browser cookie here. The Webapp checks owner access, not a restricted Bridge role. Use only trusted devices; revoking or rotating a shared token affects every device using it. No automatic bearer refresh. Android sends authenticated HTTPS requests directly with OkHttp. The plugin still accepts `bridge://app` for desktop and `https://appassets.androidplatform.net` for older Android builds.
+- **Storage:** `BRIDGE_DATA` defaults to `hermes-bridge` inside the active profile home. Use an absolute private directory (0700) outside the web root for one profile only. To keep earlier Bridge data, point it at the existing data directory **after stopping the old service**. Never run two writers. It holds titles, read markers, reactions, bookmarks, folders, delivery receipts, scheduled messages, attachments and recorded-note transcriptions, not a second copy of chat history. Saved files have no automatic expiry.
+- **Optional files:** `BRIDGE_ARTIFACT_ROOTS` is a colon-separated list of dedicated absolute output directories. By default generated files on the host are not shared. Eligible files linked in assistant messages are copied to private storage for download. Never allow the entire home or profile. PDF page previews use Poppler's `pdftoppm`. Voice notes use the configured Hermes transcription backend.
+
+Disconnect clears the window's in-memory token, not the Webapp login. Sign out of Hermes separately. Clearing site data removes local drafts, queued files and preferences; do not do that while a message is waiting to send.
+
+- **Desktop:** use Node 22.12+ and run `npm ci` then `npm start` in `desktop`. See [desktop controls](../desktop/README.md) for the tray, floating windows, shortcuts, clipboard, screenshots and opt-in file-manager and login integration. Wayland limits global key release and opacity.
+- **Android:** build `android/gradlew -p android assembleSandboxDebug` using the [Bridge toolchain](../README.md). Launch Bridge and unlock Conversations with biometrics or your device PIN, pattern or password. **Calls & SMS** is available on both the connection screen and the conversation list. Without a device lock, Bridge opens the phone archive instead. The share sheet stages content for review. Launcher shortcuts and the Quick Settings tile provide quick access. Voice notes require microphone consent and an active signed-in workspace.
+- **Alerts:** enable them in **Settings** on the conversation list. Web and desktop need an open workspace. Android can keep a separate Keystore-encrypted Webapp credential for its opt-in foreground listener. It uses authenticated server-sent events over HTTPS, not Firebase. It supports inline replies, unlocked approval review and a task widget. Turning off alerts stops background access. Disconnecting the chat alone does not. No automatic restart after a reboot. Network restrictions and Android power management can delay alerts.
+
+## Use and limits
+
+- Open, close, pin, rename, group, snooze or mark conversations unread without changing whether Hermes is working. Use search for titles, all messages or one conversation. History follows compression and rotation. Full-text search scans paged history rather than building another private index, so a large archive can take time. Unread tracking starts with the workspace, not the entire historical inbox.
+- Reply, react, bookmark, edit and resend, copy or export selected messages, and open message links. These actions affect Bridge, not Discord. Markdown includes tables, tasks, code, math, footnotes and supported Mermaid diagrams. Android shows source for unsupported math and diagrams, and displays HTML as inert text. Web and desktop default to static HTML previews. Their interactive mode allows CSS-driven controls, not arbitrary scripts or network access. PDF previews show one rendered page at a time. Word, Excel and PowerPoint previews extract text from DOCX, XLSX and PPTX files rather than reproducing the layout.
+- Hold the microphone to stage a recording. Quick voice can send after speech followed by silence, initially three seconds. Use Send now or Cancel to decide manually. Backgrounding attempts to save the interrupted clip as an unsent draft. Abrupt process death can lose an unfinished recording. Speech recognition uses the configured Hermes provider. Attach up to 16 files, 32 MiB each or 25 MiB for images. Platform share limits may be lower. Unsupported previews remain downloads.
+- Web and desktop store drafts and pending sends in IndexedDB. Android uses private app storage scoped to the signed-in workspace. Before upgrading from a WebView build, finish pending sends and copy unsent drafts. Android cannot import that browser storage. Reconnect to drain offline messages. An upload needs the client process to remain available. A scheduled message accepted by the plugin can run with the client closed. If a send is uncertain, inspect the thread before retrying. Bridge does not replay an ambiguous write. A queued receipt is not a completed answer.
+- Use Activity to see work and requests across conversations. Available details include tools, agents, processes, model, context and compression counts. Unknown values stay unknown. Process output is a tail, not a complete log. Only observed turns have reliable start times. The gateway may not report cost or past tool activity. An active reader suppresses duplicate reply alerts for that conversation.
+- Use Ctrl+K or slash commands for gateway-supported actions, including model and reasoning settings. The gateway controls permissions. An attached viewer can list cron jobs but cannot change them on the tested gateway. A command that requires a different client action is not silently converted into a chat prompt. Bridge's own one-off scheduling is separate. While busy, queue a message or use steer or interrupt for text or transcribed voice. Queue other attachments separately.
+
+## Verification
+
+From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
+
+```sh
+(cd rich-build && npm ci --ignore-scripts)
+(cd desktop && npm ci)
+node --test --test-concurrency=2 desktop/*.test.cjs web/*.test.mjs rich-build/*.test.mjs tools/composer.browser.mjs
+(cd desktop && npm run smoke -- --xvfb)
+export HERMES_DISABLE_LAZY_INSTALLS=1 BRIDGE_TEST_HERMES="$HERMES_REPO"
+"$HERMES_REPO/venv/bin/python" -B -m unittest discover -s companion -t .
+"$HERMES_REPO/venv/bin/python" -B tools/workspace_smoke.py
+android/gradlew -p android --max-workers=2 test assembleDebug lintSandboxDebug lintProductionDebug
+for flavor in production sandbox; do
+  BRIDGE_APK="android/app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
+done
+```
+
+The browser smoke test uses two isolated contexts and disposable credentials, the packaged plugin, the real gateway Webapp mount, a test sign-in provider, the real history store and session authority, and a replacement for model inference. It checks the original Discord session identity, exactly one admission and a separate new conversation. It does not contact Discord, run a live model, verify Windows shell registration or qualify a physical Android device. Before moving ongoing work, check a noncritical conversation across real devices, including microphone, transcription, permissions, background notifications, reconnect and history after compression. Keep the existing interface available until those checks pass.

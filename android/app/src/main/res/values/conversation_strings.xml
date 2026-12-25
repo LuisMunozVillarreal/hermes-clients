@@ -1,0 +1,6 @@
+<resources>
+    <string name="chat_refresh">Refresh</string>
+    <string name="chat_new">New conversation</string>
+    <string name="chat_connect_failed">Could not connect. Check the server address, access token and network, then try again.</string>
+    <string name="chat_send_failed">Could not confirm delivery. Your draft is still here. Refresh the conversation before sending again.</string>
+</resources>

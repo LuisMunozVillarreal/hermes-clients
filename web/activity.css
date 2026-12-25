@@ -1,0 +1,133 @@
+#activity { min-width: 0; }
+:is(#activity, #activity-panel) .act-row {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+#activity > .act-row {
+  flex-wrap: nowrap;
+  padding: .2rem .7rem;
+  border-bottom: 1px solid var(--line);
+  font-size: .82rem;
+}
+:is(#activity, #activity-panel) button {
+  border-radius: .6rem;
+  padding: .42rem .6rem;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--teal);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  min-width: 0;
+  min-height: 2.2rem;
+}
+:is(#activity, #activity-panel) button:disabled { opacity: .6; cursor: default; }
+:is(#activity, #activity-panel) button:enabled:hover { background: var(--soft); }
+#activity .act-summary {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding-right: 1.8rem;
+  position: relative;
+}
+#activity .act-summary:enabled::after {
+  content: '';
+  position: absolute;
+  right: .7rem;
+  top: 37%;
+  width: .44rem;
+  height: .44rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+#activity-panel {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  width: min(36rem, 95vw);
+  max-height: 90dvh;
+  box-sizing: border-box;
+  padding: 0 1rem 1rem;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  box-shadow: 0 1.5rem 6rem #0b352d38;
+}
+#activity-panel::backdrop { background: #0b292c66; }
+#activity-panel > .act-row {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding-block: .7rem;
+  z-index: 1;
+}
+#activity-panel h2 {
+  font-size: 1.1rem;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#activity-panel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .25rem 1rem;
+  font-size: .9rem;
+  font-variant-numeric: tabular-nums;
+  padding: .75rem;
+  background: var(--soft);
+  border-radius: .7rem;
+}
+#activity-panel dt { color: var(--muted); }
+#activity-panel dd { margin: 0; }
+#activity .act-attention, #activity-panel section { border: 1px solid var(--accent); background: var(--soft); }
+#activity-panel section { margin-block: .6rem; padding: .75rem; border-radius: .65rem; }
+#activity-panel h3 { font-size: .95rem; margin: 1rem 0 .45rem; }
+#activity-panel section h3 { margin-top: 0; }
+#activity-panel p { margin: .4rem 0; white-space: pre-wrap; }
+#activity-panel pre { white-space: pre-wrap; max-height: 36dvh; overflow: auto; }
+#activity-panel pre:empty { display: none; }
+#activity-panel > div:last-child > button {
+  width: 100%;
+  display: block;
+  text-align: start;
+  margin-bottom: .3rem;
+}
+#activity-panel small { display: block; font-weight: normal; color: var(--muted); }
+#activity-panel fieldset { margin: 0 0 .5rem; border: 0; min-width: 0; padding: 0; }
+#activity-panel label { display: flex; align-items: center; gap: .3rem; padding-block: .3rem; }
+#activity-panel input:not([type=checkbox],[type=radio]), #activity-panel select, #activity-panel textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  padding: .5rem;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+#activity-panel .act-row > :is(input, select) { flex: 1 1 8rem; }
+#activity-panel .act-row + .act-row, #activity-panel small + .act-row { margin-top: .45rem; }
+#activity-panel .act-commands { overflow: auto; max-height: 44dvh; margin-top: .5rem; }
+#activity-panel .act-commands button:first-child { flex: 1; display: block; text-align: left; }
+#activity-panel .act-commands button:last-child { font-size: 1.3rem; border: 0; }
+#activity-panel .act-selected button:first-child, #activity-panel button[aria-pressed=true] {
+  border-color: var(--teal);
+  background: var(--soft);
+}
+#activity-panel section > :is(input, select), #activity-panel textarea { margin-block: .25rem; }
+#activity .act-suggestions { max-height: 24dvh; overflow: auto; }
+#activity .act-suggestions button { display: block; text-align: left; width: 100%; font-size: .9rem; }
+#activity .act-suggestions small { margin-left: .5rem; color: var(--muted); font-weight: normal; }
+#activity .act-suggestions .act-selected { border-color: var(--teal); background: var(--soft); }

@@ -3,13 +3,35 @@ name: hermes-bridge-tests
 on:
   pull_request:
     paths:
-      - 'apps/hermes-bridge/**'
+      - 'android/**'
+      - 'companion/**'
+      - 'desktop/**'
+      - 'docs/**'
+      - 'plugin/**'
+      - 'receiver/**'
+      - 'rich-build/**'
+      - 'tools/**'
+      - 'web/**'
+      - 'README.md'
+      - '.gitignore'
+      - '.gitattributes'
       - 'Makefile'
       - '.github/workflows/hermes-bridge-tests.yml'
   push:
     branches: [main]
     paths:
-      - 'apps/hermes-bridge/**'
+      - 'android/**'
+      - 'companion/**'
+      - 'desktop/**'
+      - 'docs/**'
+      - 'plugin/**'
+      - 'receiver/**'
+      - 'rich-build/**'
+      - 'tools/**'
+      - 'web/**'
+      - 'README.md'
+      - '.gitignore'
+      - '.gitattributes'
       - 'Makefile'
       - '.github/workflows/hermes-bridge-tests.yml'
 
@@ -22,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/hermes-bridge
+        working-directory: android
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -50,7 +72,7 @@ jobs:
       - name: Verify calls/SMS/VPN APK scope
         run: |
           for flavor in production sandbox; do
-            BRIDGE_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
+            BRIDGE_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 ../tools/test_apk_scope.py || exit 1
           done
 
   receiver:
@@ -58,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/hermes-bridge/receiver
+        working-directory: receiver
     steps:
       - uses: actions/checkout@v4
       - name: Install uv

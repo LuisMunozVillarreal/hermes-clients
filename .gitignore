@@ -17,7 +17,7 @@ coverage.xml
 build/
 .DS_Store
 
-# Android (apps/hermes-bridge)
+# Android
 .gradle/
 local.properties
 *.iml
@@ -26,4 +26,4 @@ captures/
 .externalNativeBuild/
 .cxx/
 .kotlin/
-app/build/
+android/app/build/

@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
+
+test('selecting Conversations goes straight to the full client in the current tab', () => {
+  const asset = name => readFileSync(new URL('../plugin/dashboard/' + name, import.meta.url), 'utf8');
+  const manifest = JSON.parse(asset('manifest.json'));
+  const opened = [];
+  const window = {
+    location: {replace: path => opened.push(path)},
+    __HERMES_PLUGIN_SDK__: {React:{createElement: () => null, useEffect: effect => effect()}},
+    __HERMES_PLUGINS__: {register(name, render) { assert.equal(name, manifest.name); render(); }},
+  };
+  runInNewContext(asset(manifest.entry), {window});
+  assert.deepEqual(opened, ['/api/plugins/hermes-bridge/ui/workspace.html']);
+  assert.equal(manifest.label, 'Conversations');
+});
+
+test('plugin workspace loads nested assets and the browser sends its Webapp cookie and Origin', async t => {
+  const plugin = '/api/plugins/hermes-bridge';
+  const ui = plugin + '/ui/';
+  const profile = mkdtempSync(join(tmpdir(), 'bridge-login-'));
+  t.after(() => rmSync(profile, {recursive:true, force:true}));
+  const requests = [];
+  const server = createServer((req, res) => {
+    if (req.url.startsWith(plugin + '/v1/')) {
+      requests.push([req.url, req.headers]);
+      res.writeHead(401).end();
+      return;
+    }
+    const name = req.url.startsWith(ui) && req.url.slice(ui.length);
+    if (name === 'workspace.html') {
+      res.setHeader('Set-Cookie', 'test=browser; Path=/; HttpOnly; SameSite=Lax');
+      res.setHeader('Content-Type', 'text/html');
+      res.end(readFileSync(new URL(name, import.meta.url), 'utf8') + '<script type="module" src="./probe.js"></script>');
+    } else if (name === 'probe.js') {
+      res.setHeader('Content-Type', 'text/javascript');
+      res.end(`import {BridgeClient} from './client.js';
+        const field = id => document.getElementById(id);
+        const origin = field('origin');
+        const key = field('key');
+        const check = (ok, message) => { if (!ok) throw Error(message); };
+        try {
+          check(origin.value === location.origin && !key.required, 'same-origin session');
+          check(!field('connect').querySelector('a[href]'), 'Connections must only offer the plugin');
+          origin.value = 'https://other.invalid';
+          origin.dispatchEvent(new Event('input'));
+          check(key.required, 'cross-origin token');
+          origin.value = location.origin;
+          origin.dispatchEvent(new Event('input'));
+          check(field('connect').checkValidity(), 'token optional again');
+          check(field('join').disabled || field('problem').textContent, 'automatic Webapp sign-in');
+          if (field('join').disabled) await new Promise(resolve => {
+            const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+            observer.observe(field('join'), {attributes:true, attributeFilter:['disabled']});
+          });
+          check(!field('login').hidden && !field('join').disabled, 'manual plugin sign-in');
+          check(field('problem').textContent.includes('Sign in'), 'Webapp sign-in prompt');
+          await new BridgeClient(location.origin).post('/presence', {}).catch(() => {});
+          document.body.textContent = 'passed';
+        } catch (error) { document.body.textContent = error.message; }`);
+    } else if (/^(?:[a-z]+|vendor\/markdown)\.(?:js|css)$/.test(name)) {
+      res.setHeader('Content-Type', name.endsWith('.js') ? 'text/javascript' : 'text/css');
+      res.end(readFileSync(new URL(name, import.meta.url)));
+    } else res.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const {stdout} = await promisify(execFile)(process.env.CHROME_BIN || 'google-chrome', [
+    '--headless', '--disable-background-networking', '--user-data-dir=' + profile,
+    '--dump-dom', '--virtual-time-budget=5000', origin + ui + 'workspace.html',
+  ], {timeout:20000});
+  assert.equal(stdout.match(/<body>([^<]*)/)?.[1], 'passed');
+  assert.deepEqual(requests.map(([path]) => path), [plugin + '/v1/hello', plugin + '/v1/presence']);
+  for (const [, headers] of requests) {
+    assert.equal(headers.cookie, 'test=browser');
+    assert.equal(headers.authorization, undefined);
+  }
+  assert.equal(requests[1][1].origin, origin);
+  assert.equal(requests[1][1]['sec-fetch-site'], 'same-origin');
+});

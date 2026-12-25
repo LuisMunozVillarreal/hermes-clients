@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hermes Bridge</title>
+<style>
+  body { margin: 0; background: #17222b; color: #f4f7f9; font: 15px system-ui; user-select: none; }
+  header { display: flex; gap: 16px; align-items: center; justify-content: space-between; height: 56px; padding: 0 16px; }
+  button { color: inherit; font: inherit; background: #304455; border: 1px solid #91a4b4; padding: 5px 12px; border-radius: 6px; }
+  [draggable=true] { cursor: grab; padding: 12px 16px; overflow-wrap: anywhere; border-top: 1px solid #546675; }
+  [draggable=true]:hover { background: #304455; }
+  img { display: block; margin: auto; max-width: 100vw; max-height: calc(100vh - 56px); touch-action: none; cursor: crosshair; }
+  #selection { position: fixed; pointer-events: none; outline: 2px solid white; box-shadow: 0 0 0 100vmax #0008; }
+</style>
+<header><span></span><button>Close</button></header>
+</html>

@@ -1,0 +1,84 @@
+// Invoked by tools/workspace_smoke.py with an isolated disposable workspace.
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+const origin = process.env.WEBAPP;
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch({ executablePath: process.env.CHROME });
+const errors = [];
+async function client(width) {
+  const page = await browser.newPage({viewport:{width,height:800}});
+  page.setDefaultTimeout(30000);
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('response', r => { if (r.status() >= 400 && r.url().includes('/api/plugins/hermes-bridge/')) errors.push([new URL(r.url()).pathname, r.status()]); });
+  await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  if (width === 375) await page.addInitScript(() => {
+    let enabled = true, listener;
+    window.bridgeHost = {
+      openArchive() { window.archiveOpened = true; },
+      onAction(callback) { listener = callback; },
+      async alertsEnabled(identity) { return !!identity && enabled; },
+      async configureAlerts(config) {
+        if (config.enabled) throw Error('Permission denied');
+        enabled = false;
+      },
+      nativeStop() { enabled = false; listener({type:'alertsChanged'}); },
+    };
+  });
+  await page.request.get(origin + '/auth/login?provider=stub');
+  await page.goto(origin + '/api/plugins/hermes-bridge/ui/workspace.html');
+  await page.locator('#navigation').waitFor();
+  assert.equal(await page.isVisible('#login'), false);
+  assert.equal(await page.locator('#rail h1').textContent(), 'Conversations');
+  assert.ok(await page.isVisible('#start'));
+  assert.equal(await page.isVisible('#archive'), width === 375);
+  if (width === 375) {
+    await page.click('#archive');
+    assert.equal(await page.evaluate(() => window.archiveOpened), true);
+  }
+  await page.locator('.nav-row a').first().click();
+  await page.locator('#transcript strong').filter({hasText:'coastal route'}).first().waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  return page;
+}
+try {
+  const desktop = await client(1200);
+  const mobile = await client(375);
+  assert.equal(await mobile.isChecked('#alerts'), true);
+  await mobile.click('#back');
+  await mobile.click('#settings');
+  await mobile.evaluate(() => window.bridgeHost.nativeStop());
+  await mobile.waitForFunction(() => !document.querySelector('#alerts').checked);
+  await mobile.click('#alerts');
+  await mobile.waitForFunction(() => !document.querySelector('#alerts').checked && !document.querySelector('#alerts').disabled);
+  await mobile.click('#preferences button[aria-label=Close]');
+  await mobile.locator('.nav-row a').first().click();
+  await desktop.context().setOffline(true);
+  await desktop.waitForFunction(() => document.getElementById('connection').textContent.includes('Reconnecting'));
+  await desktop.fill('#compose textarea', 'continue here');
+  await desktop.click('#compose .compose-primary');
+  await desktop.waitForFunction(() => document.querySelector('#compose textarea').value === '');
+  await desktop.context().setOffline(false);
+  for (const page of [desktop,mobile]) await page.locator('#transcript').getByText('Received continue here', {exact:true}).first().waitFor();
+  await desktop.click('#start');
+  await desktop.fill('#compose textarea', 'new conversation');
+  await desktop.click('#compose .compose-primary');
+  await desktop.locator('#transcript').getByText('Received new conversation', {exact:true}).first().waitFor();
+  assert.notEqual(desktop.url(), mobile.url());
+  await mobile.click('#back');
+  await mobile.locator('.nav-row a').filter({hasText:'new conversation'}).first().waitFor();
+  await desktop.click('#reload');
+  await desktop.click('#inbox');
+  await desktop.locator('dialog[open]').first().waitFor();
+  await mobile.click('#settings');
+  await mobile.click('#disconnect');
+  await mobile.evaluate(() => { window.archiveOpened = false; });
+  await mobile.click('#login-archive');
+  assert.equal(await mobile.evaluate(() => window.archiveOpened), true);
+  assert.ok(await mobile.isVisible('#join'));
+  assert.deepEqual(errors, []);
+  console.log('Desktop and mobile reads, rich text, offline send, cross-device updates, new chat and activity verified.');
+} catch (e) {
+  console.error(errors);
+  for (const c of browser.contexts()) for (const p of c.pages()) console.error((await p.locator('body').innerText()).slice(-800));
+  throw e;
+} finally { await browser.close(); }
