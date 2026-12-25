@@ -40,7 +40,7 @@ async function check(page) {
   await evaluate(`
     window.originalDocument = true;
     history.replaceState(null, '', '#session=demo');
-    document.querySelector('#origin').value = 'https://example.invalid';
+    document.querySelector('#origin').value = 'http://localhost:8011';
     document.querySelector('#key').value = 'smoke-access-secret';
     document.querySelector('#connect').onsubmit(new Event('submit'))`);
   await connected();

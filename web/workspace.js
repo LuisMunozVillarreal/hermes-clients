@@ -20,8 +20,14 @@ if (desktop) {
   $('disconnect-detail').textContent = 'Editing disconnects this window. You can forget the address after disconnecting.';
   $('origin').value = localStorage.getItem(serverKey) || '';
   $('forget').hidden = !$('origin').value;
-  $('forget').onclick = () => {
-    localStorage.removeItem(serverKey);
+  $('origin').oninput = () => { $('forget').hidden = !$('origin').value.trim(); };
+  $('forget').onclick = async () => {
+    const server = URL.parse($('origin').value.trim())?.origin;
+    if (server?.startsWith('https://') && !(await host.certificate('forget', server)).forgotten) {
+      $('problem').textContent = 'Could not forget the certificate.';
+      return;
+    }
+    if (server === localStorage.getItem(serverKey)) localStorage.removeItem(serverKey);
     $('origin').value = $('key').value = $('problem').textContent = '';
     $('forget').hidden = true;
     $('origin').focus();
@@ -349,7 +355,13 @@ $('connect').onsubmit = event => {
   event.preventDefault();
   return connect($('origin').value.trim(), $('key').value);
 };
+function certificateError(code) {
+  return ({ changed: 'Server certificate changed. Verify the replacement before forgetting the old certificate.',
+    invalid: 'Invalid certificate. Check the server name and certificate validity dates.',
+    cancelled: 'Connection cancelled. No token was sent.' })[code] || 'Could not verify the server. Check the address and network.';
+}
 async function connect(origin, token) {
+  let problem;
   if (connecting || active) return;
   $('problem').textContent = '';
   $('server-status').textContent = 'Connecting…';
@@ -357,7 +369,31 @@ async function connect(origin, token) {
   $('cancel').hidden = false;
   try {
     $('key').value = '';
-    connecting = new BridgeClient(origin, token);
+    let pin;
+    const transport = async (url, options) => {
+      if (!pin) return fetch(url, options);
+      const response = await fetch('bridge://app' + url.pathname + url.search, {
+        ...options, headers: { ...options.headers, 'X-Bridge-Origin': url.origin, 'X-Bridge-Pin': pin },
+      });
+      if (response.headers.has('X-Bridge-TLS')) {
+        problem = certificateError(response.headers.get('X-Bridge-TLS'));
+        if (active?.api === client) {
+          shutdown();
+          $('problem').textContent = problem;
+        }
+      }
+      return response;
+    };
+    const client = connecting = new BridgeClient(origin, token.trim(), desktop ? transport : undefined);
+    if (desktop && client.origin.startsWith('https://')) {
+      const result = await host.certificate('prepare', client.origin);
+      pin = result.pin;
+      if (pin || result.error === 'changed') $('forget').hidden = false;
+      if (result.error) {
+        problem = certificateError(result.error);
+        throw Error();
+      }
+    }
     const hello = await connecting.get('/hello');
     if (hello.version !== 1 || typeof hello.identity !== 'string' || !hello.identity) throw Error();
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(connecting.origin + ':' + hello.identity));
@@ -381,8 +417,8 @@ async function connect(origin, token) {
   } catch (error) {
     shutdown?.();
     connecting?.close();
-    $('problem').textContent = [401, 403, 404, 503].includes(error.status) ? error.message :
-      'Unable to connect. Check the server address, access token and Bridge plugin permissions.';
+    $('problem').textContent = problem || ([401, 403, 404, 503].includes(error.status) ? error.message :
+      'Unable to connect. Check the server address, access token and Bridge plugin permissions.');
   } finally {
     connecting = null;
     $('server-status').textContent = 'Disconnected';

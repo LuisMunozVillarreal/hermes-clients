@@ -26,6 +26,7 @@ if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/work
       resume: () => ipcRenderer.invoke('bridge:resume'),
       remember: credentials => ipcRenderer.send('bridge:remember', credentials),
     }),
+    certificate: (operation, server) => ipcRenderer.invoke('bridge:certificate', operation, server),
     onAction(fn) {
       if (typeof fn !== 'function') throw new TypeError('Expected an action listener');
       listeners.add(fn);

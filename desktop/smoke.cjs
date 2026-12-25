@@ -232,7 +232,7 @@ async function checkConnections(window, evaluate) {
   await evaluate(`
     window.field = id => document.getElementById(id);
     window.fetch = async (url, options) => {
-      if (url.origin !== 'https://example.invalid' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
+      if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
           options.headers.Authorization !== 'Bearer smoke-access-secret') return new Response(null, {status:503});
       switch (url.pathname.split('/').pop()) {
         case 'hello': return Response.json({version:1, identity:'smoke', seq:0});
@@ -249,7 +249,7 @@ async function checkConnections(window, evaluate) {
       field('key').value = 'smoke-access-secret';
       return field('connect').onsubmit(new Event('submit'));
     };
-    joinServer('https://EXAMPLE.invalid/')`);
+    joinServer('http://LOCALHOST:8011/')`);
   assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Conversations');
   assert.equal(await evaluate(`field('desk').hidden`), false);
   assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
@@ -282,14 +282,14 @@ async function checkConnections(window, evaluate) {
   assert.doesNotMatch(await evaluate(`field('preferences').innerText`), /browser|Webapp/i);
   assert.equal(await evaluate(`field('edit-server').click(); document.activeElement.id`), 'origin');
   assert.equal(await evaluate(`field('key').value`), '');
-  await evaluate(`joinServer('https://down.invalid')`);
+  await evaluate(`joinServer('http://localhost:8012')`);
   assert.match(await evaluate(`field('problem').innerText`), /503.*plugin/i);
-  await evaluate(`joinServer('https://example.invalid');`);
+  await evaluate(`joinServer('http://localhost:8011');`);
   await evaluate(`field('settings').click(); field('disconnect').click()`);
   assert.equal(await evaluate(`field('server-status').innerText`), 'Disconnected');
-  await evaluate(`joinServer('https://down.invalid')`);
+  await evaluate(`joinServer('http://localhost:8012')`);
   await reload();
-  assert.equal(await evaluate(`document.querySelector('#origin').value`), 'https://example.invalid');
+  assert.equal(await evaluate(`document.querySelector('#origin').value`), 'http://localhost:8011');
   assert.equal(await evaluate(`document.querySelector('#key').value`), '');
   await evaluate(`document.querySelector('#forget').click()`);
   await reload();
@@ -311,7 +311,7 @@ async function check(window) {
   assert.ok(!Menu.getApplicationMenu().getMenuItemById('basic'));
   assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
-  assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['notify', 'onAction', 'openExternal', 'update']);
+  assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['certificate', 'notify', 'onAction', 'openExternal', 'update']);
   assert.equal(await evaluate('typeof ipcRenderer'), 'undefined');
   assert.ok((await net.fetch('bridge://app/vendor/markdown.js')).ok);
   assert.equal((await net.fetch('bridge://app/package.json')).status, 404);

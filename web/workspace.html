@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src blob: https: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; img-src 'self' blob: data:; media-src blob:; frame-src blob: 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: https: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; img-src 'self' blob: data:; media-src blob:; frame-src blob: 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Hermes Bridge</title>
   <link rel="stylesheet" href="./workspace.css">
   <link rel="stylesheet" href="./navigation.css">
@@ -42,7 +42,7 @@
       <p id="problem" role="alert"></p>
       <button id="join" class="primary">Connect</button>
       <button id="cancel" hidden type="button">Cancel</button>
-      <button type="button" id="forget" hidden>Forget server address</button>
+      <button type="button" id="forget" hidden>Forget server and certificate</button>
       <button type="button" id="login-archive" hidden>Calls &amp; SMS</button>
     </form>
   </main>

@@ -277,6 +277,19 @@ function bind(win, state) {
     state.status = report();
     refreshTray();
   });
+  page.ipc.handle('bridge:certificate', async (event, operation, server) => {
+    const valid = () => !page.isDestroyed() && event.senderFrame && event.senderFrame === page.mainFrame && isWorkspace(page.getURL());
+    if (!valid()) return { error: 'invalid' };
+    return trust.manage(operation, server, async fingerprint => {
+      if (!valid()) return false;
+      const { response } = await dialog.showMessageBox(win, {
+        title: 'Hermes Bridge', type: 'warning', message: 'Trust this server certificate?',
+        detail: `${server}\n\nUnknown issuer. Verify this SHA-256 fingerprint with the server owner before connecting:\n\n${fingerprint}\n\nOnly Hermes Bridge will remember this certificate for this address.`,
+        buttons: ['Cancel', 'Trust and connect'], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      return response === 1 && valid();
+    }).catch(() => ({ error: 'unavailable' }));
+  });
   function on(channel, fn) {
     page.ipc.on('bridge:' + channel, (event, value) => {
       if (event.senderFrame && event.senderFrame === page.mainFrame && isWorkspace(page.getURL())) fn(value);
@@ -440,7 +453,9 @@ protocol.registerSchemesAsPrivileged([{
 if (wayland) app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal');
 if (process.platform === 'win32') app.setAppUserModelId('Hermes.Bridge');
 
+let trust;
 function start() {
+  trust = require('./trust.cjs').certificates(join(app.getPath('userData'), 'server-pins'));
   let files;
   function refreshAssets() {
     files = assets(join(__dirname, '../web'));
@@ -449,6 +464,7 @@ function start() {
   refreshAssets();
   protocol.handle('bridge', request => {
     const url = new URL(request.url);
+    if (url.host === 'app' && url.pathname.startsWith('/api/')) return trust.forward(request, url).catch(() => Response.error());
     url.search = url.hash = '';
     const file = files.get(url.href);
     return file && request.method === 'GET' ? net.fetch(file) : new Response(null, { status: 404 });

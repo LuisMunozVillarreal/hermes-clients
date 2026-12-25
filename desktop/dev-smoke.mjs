@@ -21,7 +21,7 @@ cpSync(join(import.meta.dirname, '../web'), join(root, 'web'), { recursive: true
 const script = join(root, 'web/workspace.js');
 writeFileSync(script, `
 window.fetch = async (url, options) => {
-  if (url.origin !== 'https://example.invalid' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
+  if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
       options.headers.Authorization !== 'Bearer smoke-access-secret')
     return new Response(null, { status: 401 });
   switch (url.pathname.split('/').pop()) {

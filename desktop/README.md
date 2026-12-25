@@ -2,6 +2,10 @@
 
 From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Conversations opens once connected. Desktop does not use browser cookies. The gateway must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Each window signs in separately. Starting at login does not sign you in.
 
+If the issuer is unknown, compare the SHA-256 fingerprint with the server owner through another channel before selecting **Trust and connect**. Bridge remembers that certificate for this HTTPS hostname and port only. It sends no token before approval. An expired certificate or wrong hostname is not eligible. If the certificate changes, verify the replacement first, then disconnect, select **Forget server and certificate** and reconnect. This never changes system trust.
+
+Test with temporary certificates using `xvfb-run -a ./node_modules/.bin/electron trust-smoke.cjs` on Linux with OpenSSL.
+
 ## Live development
 
 Quit Bridge fully, including the tray, then run `npm run dev` instead of `npm start`. Edit the checkout or pull changes into it. The watcher does not run Git. No global development tools or separate server are needed.
