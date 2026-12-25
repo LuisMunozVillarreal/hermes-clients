@@ -159,7 +159,9 @@ class ReceiverAcceptanceTest {
             assertEquals(listOf(pending.identity()["source_id"]), history.journal("old").pending("archive").map { it["source_id"] })
             assertTrue(requests.all { it.path in setOf("/archive", "/reconcile") })
             val sent = requests.filter { it.path == "/reconcile" }.flatMap { Json.parseToJsonElement(it.body.clone().readUtf8()).jsonObject.getValue("records").jsonArray }
-            assertEquals(setOf(known.identity(), pending.identity(), ArchiveRecord.sms("phone:sms:1", 1, null, null, "current-body", 3, false, -1).identity()), sent.toSet())
+            // One read-only handshake per save, then reconcile only the local archive journal.
+            // A granted SMS provider must not cause a full phone scan during setup.
+            assertEquals(listOf(known.identity(), pending.identity(), known.identity(), pending.identity()), sent)
         } finally { controller.pause().stop().destroy() }
     }
     private fun externalVpn() {
