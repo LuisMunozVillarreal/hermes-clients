@@ -32,13 +32,18 @@ class ArchiveEngine(private val remote: ArchiveRemote,
             } })
         }
         val gaps = mutableMapOf<String, String?>()
+        // Only reuse confirmations obtained in this run, never a prior local checkpoint.
+        val verified = mutableMapOf<String, String>()
         for (identities in journal.known(archive).chunked(64)) {
             currentCoroutineContext().ensureActive()
             event("RECONCILING", identities.size)
             val state = remote.reconcileFingerprints(archive, identities)
             identities.forEach { identity ->
-                if (state.none { it["source_id"] == identity["source_id"] && it["revision"] == identity["revision"] })
-                    gaps[identity.getValue("source_id").jsonPrimitive.content] = identity["category"]?.jsonPrimitive?.content
+                val id = identity.getValue("source_id").jsonPrimitive.content
+                val match = state.firstOrNull { it["source_id"] == identity["source_id"] && it["revision"] == identity["revision"] }
+                if (match == null) gaps[id] = identity["category"]?.jsonPrimitive?.content
+                else if (match["ambiguous"]?.jsonPrimitive?.booleanOrNull == false)
+                    verified[id] = identity.getValue("revision").jsonPrimitive.content
             }
         }
         val complete = mutableSetOf<String>()
@@ -54,7 +59,13 @@ class ArchiveEngine(private val remote: ArchiveRemote,
                         skippedRecord(skipped)
                         event("SKIP_${skipped.reason.name}", 1)
                     }
-                    for(records in page.records.chunked(64)) {
+                    // Skip duplicate network requests and Keystore writes for unchanged rows.
+                    // New, changed, missing and ambiguous records still take the full path.
+                    currentCoroutineContext().ensureActive()
+                    val unchecked = page.records.filterNot { record ->
+                        verified[record.sourceId]?.let { it == record.revision } ?: false
+                    }
+                    for(records in unchecked.chunked(64)) {
                         currentCoroutineContext().ensureActive()
                         event("RECONCILING",records.size)
                         val state = remote.reconcile(archive,records)
