@@ -179,6 +179,18 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status_code, 400)
         self.gateway.send.assert_not_awaited()
 
+    async def test_remounted_routes_reuse_only_the_active_host_workspace(self):
+        # The host builds replacement routes on a scratch app, without re-entering lifespan.
+        scratch = FastAPI()
+        scratch.include_router(make_router(lambda _: self.fail('second workspace'),
+            lambda request: None), prefix='/api/plugins/hermes-bridge')
+        self.app.router.routes[:] = scratch.router.routes
+        path = '/api/plugins/hermes-bridge/v1/hello'
+        self.assertEqual((await self.client.get(path, headers=self.headers)).status_code, 200)
+        self.gateway.open.assert_awaited_once()
+        self.app.state.session_authority = object()
+        self.assertEqual((await self.client.get(path, headers=self.headers)).status_code, 503)
+
     async def test_disconnect_cannot_redirect_to_another_authority(self):
         self.app.state.session_authority = None
         self.assertEqual((await self.send()).status_code, 503)

@@ -335,46 +335,49 @@ def require_owner(request):
 def make_router(create=configured_workspace, authenticate=require_owner):
     # The gateway mounts the Webapp after binding its authority. A standalone
     # dashboard, isolated plugin host or late hot-mount must not open a second store.
-    space = authority = None
+    # A dashboard refresh replaces routes without restarting the host lifespan.
 
     @asynccontextmanager
     async def lifespan(app):
-        nonlocal space, authority
+        space = binding = None
         authority = getattr(app.state, 'session_authority', None)
         workers = []
         try:
-            if authority is not None:
+            if authority is not None and getattr(app.state, 'hermes_bridge_runtime', None) is None:
                 try:
                     space = create(authority)
                     await space.gateway.open()
                     workers = [asyncio.create_task(space.background()), asyncio.create_task(space.monitor())]
+                    binding = (authority, space)
+                    app.state.hermes_bridge_runtime = binding
                 except Exception as exc:
                     # Plugin configuration errors must not take down the gateway.
                     logging.getLogger(__name__).error('Bridge unavailable (%s)', type(exc).__name__)
-                    authority = None
             yield
         finally:
-            authority = None
+            if binding is not None and getattr(app.state, 'hermes_bridge_runtime', None) is binding:
+                del app.state.hermes_bridge_runtime
             for worker in workers:
                 worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
             if space is not None:
                 await asyncio.gather(space.gateway.close(), space.history.close(), return_exceptions=True)
                 space.db.close()
-                space = None
 
     router = APIRouter(lifespan=lifespan)
 
     def check(request):
-        if authority is None or getattr(request.app.state, 'session_authority', None) is not authority:
-            raise HTTPException(503, 'Bridge requires the gateway Webapp. Enable the plugin and restart.')
+        binding = getattr(request.app.state, 'hermes_bridge_runtime', None)
+        if binding is None or getattr(request.app.state, 'session_authority', None) is not binding[0]:
+            raise HTTPException(503, 'Hermes Bridge is unavailable. Check the plugin and restart the gateway.')
         if 'profile' in request.query_params:
             raise HTTPException(403)
         authenticate(request)
+        return binding[1]
 
     @router.api_route('/v1/{path:path}', methods=['GET', 'POST'], include_in_schema=False)
     async def api(request: Request):
-        check(request)
+        space = check(request)
         headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Vary': 'Origin'}
         origin = request.headers.get('origin')
         if origin in NATIVE:

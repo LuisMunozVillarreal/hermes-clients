@@ -109,6 +109,15 @@ async def exercise():
             assert r.status_code == 200, (r.status_code, r.text[:160])
             assert r.headers['access-control-allow-origin'] == native
         assert (await client.get('/bridge/v1/hello')).status_code != 200
+        # Updating the dashboard remounts routes, not the gateway lifespan.
+        from hermes_cli.web_server_plugin_remount import remount_updated_plugin_apis
+        entry = home / 'plugins' / 'hermes-bridge' / 'dashboard' / 'manifest.json'
+        entry.write_text(entry.read_text() + '\n')
+        result = await asyncio.to_thread(remount_updated_plugin_apis)
+        assert 'hermes-bridge' in result['remounted'], result
+        assert (await client.get(path)).status_code == 401
+        r = await client.get(path, headers={'Authorization': 'Bearer ' + token, 'Origin': 'bridge://app'})
+        assert r.status_code == 200, ('after remount', r.status_code, r.text[:160])
     config = uvicorn.Config(mount, lifespan='off', log_level='error', access_log=False)
     dashboard = uvicorn.Server(config)
     task = asyncio.create_task(dashboard.serve(sockets=[sock]))
