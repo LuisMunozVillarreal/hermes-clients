@@ -12,7 +12,7 @@ Neither mode uses the calls/SMS receiver or its credentials. Recording a voice n
 
 Use a trusted single-owner gateway Webapp with session authority and durable admission, not a standalone dashboard. Use the launch profile only. This plugin needs `plugins.isolation: in_process` (the default on the tested build); an isolated plugin host has neither the authority nor a streaming response path. Do not change isolation for unrelated plugins just to enable Bridge. No core patch is required.
 
-From `apps/hermes-bridge`, with the intended Hermes installation on PATH and `HERMES_HOME` pointing at the installation's plugin root (default `~/.hermes`):
+From the repository root, with the intended Hermes installation on PATH and `HERMES_HOME` pointing at the installation's plugin root (default `~/.hermes`):
 
 ```sh
 python3 tools/package_plugin.py "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge"
@@ -31,7 +31,7 @@ The packager creates a new directory and refuses to overwrite one. For upgrades 
 Disconnect clears the window's in-memory token, not the Webapp login. Sign out of Hermes separately. Clearing site data removes local drafts, queued files and preferences; do not do that while a message is waiting to send.
 
 - **Desktop:** use Node 22.12+ and run `npm ci` then `npm start` in `desktop`. See [desktop controls](../desktop/README.md) for the tray, floating windows, shortcuts, clipboard, screenshots and opt-in file-manager and login integration. Wayland limits global key release and opacity.
-- **Android:** build `./gradlew assembleSandboxDebug` using the [Bridge toolchain](../README.md). Launch Bridge and unlock Conversations with biometrics or your device PIN, pattern or password. **Calls & SMS** is available on both the connection screen and the conversation list. Without a device lock, Bridge opens the phone archive instead. The share sheet stages content for review. Launcher shortcuts and the Quick Settings tile provide quick access. Voice notes require microphone consent and an active signed-in workspace.
+- **Android:** build `android/gradlew -p android assembleSandboxDebug` using the [Bridge toolchain](../README.md). Launch Bridge and unlock Conversations with biometrics or your device PIN, pattern or password. **Calls & SMS** is available on both the connection screen and the conversation list. Without a device lock, Bridge opens the phone archive instead. The share sheet stages content for review. Launcher shortcuts and the Quick Settings tile provide quick access. Voice notes require microphone consent and an active signed-in workspace.
 - **Alerts:** enable them in **Settings** on the conversation list. Web and desktop need an open workspace. Android can keep a separate Keystore-encrypted Webapp credential for its opt-in foreground listener. It uses authenticated server-sent events over HTTPS, not Firebase. It supports inline replies, unlocked approval review and a task widget. Turning off alerts stops background access. Disconnecting the chat alone does not. No automatic restart after a reboot. Network restrictions and Android power management can delay alerts.
 
 ## Use and limits
@@ -45,7 +45,7 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 
 ## Verification
 
-From the app directory with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
+From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
 
 ```sh
 (cd rich-build && npm ci --ignore-scripts)
@@ -55,9 +55,9 @@ node --test --test-concurrency=2 desktop/*.test.cjs web/*.test.mjs rich-build/*.
 export HERMES_DISABLE_LAZY_INSTALLS=1 BRIDGE_TEST_HERMES="$HERMES_REPO"
 "$HERMES_REPO/venv/bin/python" -B -m unittest discover -s companion -t .
 "$HERMES_REPO/venv/bin/python" -B tools/workspace_smoke.py
-./gradlew --max-workers=2 test assembleDebug lintSandboxDebug lintProductionDebug
+android/gradlew -p android --max-workers=2 test assembleDebug lintSandboxDebug lintProductionDebug
 for flavor in production sandbox; do
-  BRIDGE_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
+  BRIDGE_APK="android/app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
 done
 ```
 

@@ -8,20 +8,40 @@ help:
 	@echo "  make hermes-bridge-receiver-sync     Sync hermes-bridge receiver dependencies"
 	@echo "  make hermes-bridge-receiver-test     Run receiver tests"
 
-hermes-bridge-test:
-	$(MAKE) -C apps/hermes-bridge test
+.PHONY: test build lint install receiver-sync receiver-test receiver-run
 
-hermes-bridge-build:
-	$(MAKE) -C apps/hermes-bridge build
+# Defaults for the development environment; override with `make JAVA_HOME=...`.
+JAVA_HOME ?= $(HOME)/.local/jdks/jdk-17.0.20.1+1
+ANDROID_HOME ?= $(HOME)/Android/Sdk
+ANDROID_SDK_ROOT ?= $(HOME)/Android/Sdk
 
-hermes-bridge-lint:
-	$(MAKE) -C apps/hermes-bridge lint
+export JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+export PATH := $(JAVA_HOME)/bin:$(PATH)
 
-hermes-bridge-install:
-	$(MAKE) -C apps/hermes-bridge install
+test:
+	cd android && ./gradlew test
 
-hermes-bridge-receiver-sync:
-	$(MAKE) -C apps/hermes-bridge receiver-sync
+build:
+	cd android && ./gradlew assembleDebug
 
-hermes-bridge-receiver-test:
-	$(MAKE) -C apps/hermes-bridge receiver-test
+lint:
+	cd android && ./gradlew lintProductionDebug lintSandboxDebug
+
+install: build
+	adb install -r android/app/build/outputs/apk/production/debug/app-production-debug.apk
+
+receiver-sync:
+	cd receiver && uv sync --extra dev
+
+receiver-test:
+	cd receiver && uv run pytest -q
+
+receiver-run:
+	cd receiver && uv run call-log-receiver
+
+hermes-bridge-test: test
+hermes-bridge-build: build
+hermes-bridge-lint: lint
+hermes-bridge-install: install
+hermes-bridge-receiver-sync: receiver-sync
+hermes-bridge-receiver-test: receiver-test

@@ -9,7 +9,7 @@ import subprocess
 import unittest
 import zipfile
 
-APK = Path(os.environ.get("BRIDGE_APK", "app/build/outputs/apk/debug/app-debug.apk"))
+APK = Path(os.environ.get("BRIDGE_APK", "android/app/build/outputs/apk/production/debug/app-production-debug.apk"))
 SDK = Path(os.environ["ANDROID_HOME"])
 
 

@@ -5,7 +5,7 @@ The receiver stores calls and SMS in a private SQLite archive over HTTPS. Use se
 ## Installation and tests
 
 ```bash
-cd apps/hermes-bridge/receiver
+cd receiver
 uv sync --frozen --extra dev
 uv run pytest -q
 ```
