@@ -13,7 +13,7 @@ const web = resolve(desktop, '../web');
 export async function startDev({ entry = '.', args = [] } = {}) {
   const config = await new RendererConfigFactory({
     root: web, appType: 'custom', publicDir: false,
-    build: { rolldownOptions: { input: ['workspace.html', 'index.html'].map(name => resolve(web, name)) } },
+    build: { rolldownOptions: { input: resolve(web, 'workspace.html') } },
     cacheDir: resolve(desktop, 'node_modules/.vite'), optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, hmr: false },
   }, { configFile: false, envDir: false }, { root: desktop }).build();

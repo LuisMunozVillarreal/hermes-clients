@@ -52,15 +52,11 @@ abstract class ChatActivity : ComponentActivity() {
         if (!unlocked) content.visibility = View.INVISIBLE
         if (isFinishing || isDestroyed || confirming || challenge != null) return
         val device = getSystemService(KeyguardManager::class.java)
-        // The original direct client stores neither credentials nor history.
-        // Never open the persistent workspace on an unsecured device.
-        if (device?.isDeviceSecure != true) {
-            if (this is ConversationsActivity) unlocked = true else return unavailable(R.string.workspace_setup_lock)
-        }
-        if (!unlocked || device?.isDeviceLocked == true) {
+        if (device?.isDeviceSecure != true) return unavailable(R.string.workspace_setup_lock)
+        if (!unlocked || device.isDeviceLocked) {
             unlocked = false
             content.visibility = View.INVISIBLE
-            if (Build.VERSION.SDK_INT >= 29 && this !is ConversationsActivity) promptBiometric()
+            if (Build.VERSION.SDK_INT >= 29) promptBiometric()
             else confirmCredential(device)
             return
         }
@@ -102,10 +98,10 @@ abstract class ChatActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("DEPRECATION") // Keep the API 28 and Basic client credential challenge.
-    private fun confirmCredential(device: KeyguardManager?) {
+    @Suppress("DEPRECATION") // API 28 requires a separate credential challenge.
+    private fun confirmCredential(device: KeyguardManager) {
         try {
-            val prompt = device?.createConfirmDeviceCredentialIntent(getString(R.string.app_name),
+            val prompt = device.createConfirmDeviceCredentialIntent(getString(R.string.app_name),
                 getString(unlockReason)) ?: return unavailable(R.string.workspace_setup_lock)
             confirming = true
             confirm.launch(prompt)

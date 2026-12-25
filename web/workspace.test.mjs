@@ -49,7 +49,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
         const check = (ok, message) => { if (!ok) throw Error(message); };
         try {
           check(origin.value === location.origin && !key.required, 'same-origin session');
-          check(field('basic').href === location.origin + '${ui}index.html', 'basic mode link');
+          check(!field('connect').querySelector('a[href]'), 'Connections must only offer the plugin');
           origin.value = 'https://other.invalid';
           origin.dispatchEvent(new Event('input'));
           check(key.required, 'cross-origin token');
@@ -61,7 +61,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
             const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
             observer.observe(field('join'), {attributes:true, attributeFilter:['disabled']});
           });
-          check(!field('login').hidden && !field('join').disabled, 'manual fallback');
+          check(!field('login').hidden && !field('join').disabled, 'manual plugin sign-in');
           check(field('problem').textContent.includes('Sign in'), 'Webapp sign-in prompt');
           await new BridgeClient(location.origin).post('/presence', {}).catch(() => {});
           document.body.textContent = 'passed';

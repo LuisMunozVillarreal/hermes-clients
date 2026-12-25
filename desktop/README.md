@@ -1,13 +1,13 @@
 # Hermes Bridge desktop
 
-From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Conversations opens once connected. Desktop does not use browser cookies. The gateway must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Use **Hermes Bridge > Open direct API window** for basic mode with a separate Hermes API key. Each window signs in separately. Starting at login does not sign you in.
+From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Conversations opens once connected. Desktop does not use browser cookies. The gateway must have the Bridge plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-bridge/v1`. Each window signs in separately. Starting at login does not sign you in.
 
 ## Live development
 
 Quit Bridge fully, including the tray, then run `npm run dev` instead of `npm start`. Edit the checkout or pull changes into it. The watcher does not run Git. No global development tools or separate server are needed.
 
 - Saving an existing stylesheet in `web/` updates styles in place. Other renderer changes reload the window. Changes to Electron code in `desktop/` restart Electron.
-- The development process keeps each connected Hermes window's credentials in memory and restores its conversation across automatic reloads and restarts. Disconnect or quit to clear them. Direct API windows require a new sign-in. Finish recordings before updating.
+- The development process keeps each connected Hermes window's credentials in memory and restores its conversation across automatic reloads and restarts. Disconnect or quit to clear them. Finish recordings before updating.
 - Restart the command after changing the watcher itself. Run `npm ci` again when the lockfile changes. Gateway plugin changes are separate.
 
 Electron Vite runs in middleware mode. The app still loads local files through `bridge://app`, not an HTTP port. Run `npm run smoke:dev` on an isolated display to exercise the update cycle with a test server fixture. On Linux use `xvfb-run -a npm run smoke:dev`.
@@ -18,7 +18,7 @@ These global shortcuts work while Bridge runs. The Hermes and tray menus flag sh
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+Alt+Space | Show the window and start a new draft, including in basic mode. |
+| Ctrl+Alt+Space | Show the window and start a new draft. |
 | Ctrl+Alt+V (default) | Hold the letter to record a voice draft. Release it to stop. A hold stops after two minutes at most. |
 | Ctrl+Alt+T | Draft the clipboard text. On X11 the menu also offers the primary selection. |
 | Ctrl+Alt+I | Attach a clipboard image. |
@@ -32,7 +32,7 @@ Use **New floating assistant** for a resizable window that stays on top. The men
 
 ## Drag files out
 
-Save a download in the full workspace. Choose **Hermes > Drag downloaded files…** or the same tray command, then drag a filename into another app or file manager. The receiving app decides whether to copy or move the file.
+Save a download in the workspace. Choose **Hermes > Drag downloaded files…** or the same tray command, then drag a filename into another app or file manager. The receiving app decides whether to copy or move the file.
 
 The list shows up to ten recent completed downloads from that connected window, newest first. Disconnecting or reloading clears the list, not the saved files. Bridge checks the saved file's identity and metadata again when you drag. Missing, changed, empty or linked files are unavailable. The isolated panel receives only filenames, never paths. The workspace cannot request a drag or access the full screen preview.
 
@@ -49,4 +49,4 @@ Send to Hermes asks before reading files into a connected draft. Review the dest
 
 ## Checks
 
-`npm test` uses temporary fixtures for file actions and desktop launchers. `npm run smoke` checks the local workspace and direct API page in a fresh Electron profile, using a fake microphone. On Debian, `npm run smoke -- --xvfb` also tests X11 shortcut changes, clipboard, file forwarding, full and cropped screenshots, download dragging and window opacity inside a private Xvfb display. It intercepts `startDrag` rather than dropping into another app. It needs Xvfb, xauth, libXtst, xprop and Python 3. No gateway, credentials or live messages are required.
+`npm test` uses temporary fixtures for file actions and desktop launchers. `npm run smoke` checks the local workspace in a fresh Electron profile, using a fake microphone. On Debian, `npm run smoke -- --xvfb` also tests X11 shortcut changes, clipboard, file forwarding, full and cropped screenshots, download dragging and window opacity inside a private Xvfb display. It intercepts `startDrag` rather than dropping into another app. It needs Xvfb, xauth, libXtst, xprop and Python 3. No gateway, credentials or live messages are required.

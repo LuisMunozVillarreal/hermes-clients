@@ -1,4 +1,4 @@
-// Run in a fresh profile. The test never needs a gateway or an API key.
+// Run in a fresh profile. The test never needs a gateway or an access token.
 const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -232,7 +232,8 @@ async function checkConnections(window, evaluate) {
   await evaluate(`
     window.field = id => document.getElementById(id);
     window.fetch = async (url, options) => {
-      if (url.host !== 'example.invalid') return new Response(null, {status:503});
+      if (url.origin !== 'https://example.invalid' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
+          options.headers.Authorization !== 'Bearer smoke-access-secret') return new Response(null, {status:503});
       switch (url.pathname.split('/').pop()) {
         case 'hello': return Response.json({version:1, identity:'smoke', seq:0});
         case 'sessions': return Response.json({sessions:[]});
@@ -252,6 +253,24 @@ async function checkConnections(window, evaluate) {
   assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Conversations');
   assert.equal(await evaluate(`field('desk').hidden`), false);
   assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
+  // Wait for the draft to load from IndexedDB before testing quick entry.
+  await evaluate(`new Promise(resolve => {
+    const input = document.querySelector('#compose textarea');
+    if (!input.disabled) return resolve();
+    const observer = new MutationObserver(() => {
+      if (!input.disabled) { observer.disconnect(); resolve(); }
+    });
+    observer.observe(input, {attributes:true, attributeFilter:['disabled']});
+  })`);
+  await evaluate(`field('settings').focus()`);
+  window.hide();
+  quickEntry(window);
+  assert.ok(window.isVisible());
+  await evaluate(`new Promise(resolve => {
+    const input = document.querySelector('#compose textarea');
+    if (document.activeElement === input) return resolve();
+    input.addEventListener('focus', () => resolve(), {once:true});
+  })`);
   click('connections', window);
   await evaluate(`new Promise(resolve => {
     const dialog = field('preferences');
@@ -289,12 +308,25 @@ async function check(window) {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#connect label'), l => l.innerText)`),
     ['Server address', 'Access token']);
   assert.match(await evaluate(`document.querySelector('#connect').innerText`), /Hermes server/);
-  assert.equal(await evaluate(`document.getElementById('basic').hidden`), false);
+  assert.ok(!Menu.getApplicationMenu().getMenuItemById('basic'));
+  assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
   assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['notify', 'onAction', 'openExternal', 'update']);
   assert.equal(await evaluate('typeof ipcRenderer'), 'undefined');
   assert.ok((await net.fetch('bridge://app/vendor/markdown.js')).ok);
   assert.equal((await net.fetch('bridge://app/package.json')).status, 404);
+  // Stop the browser's preflight before it leaves Chromium. No HTTP listener needed.
+  let preflight;
+  page.session.webRequest.onBeforeSendHeaders((request, done) => {
+    preflight = [request.method, request.requestHeaders.Origin];
+    done({ cancel: true });
+  });
+  await evaluate(`fetch('http://127.0.0.1:8080/api/plugins/hermes-bridge/v1/sessions', {
+    headers: { Authorization: 'test' },
+  }).catch(() => {})`);
+  assert.deepEqual(preflight, ['OPTIONS', 'bridge://app']);
+  page.session.webRequest.onBeforeSendHeaders(null);
+
   await checkConnections(window, evaluate);
   await evaluate(`history.replaceState(null, '', '#session=smoke')`);
   assert.ok(await media(evaluate, { audio: true }));
@@ -327,58 +359,23 @@ async function check(window) {
     } while (!value.includes('CARDINAL') && Date.now() < deadline);
     assert.ok(value.includes(String(Math.round(0xffffffff * 0.75))), value);
   }
+  assert.equal(assistant.webContents.getURL(), 'bridge://app/workspace.html');
   assistant.destroy();
 
-  const direct = once(app, 'browser-window-created');
-  click('basic', window);
-  const [, api] = await direct;
-  await once(api.webContents, 'did-finish-load');
-  assert.equal(api.webContents.getURL(), 'bridge://app/index.html');
-  assert.match(await api.webContents.executeJavaScript(`document.querySelector('#connection').innerText`), /Direct API key/);
-  api.destroy();
-
-  const navigated = once(page, 'did-finish-load');
-  await evaluate(`document.getElementById('basic').click()`);
-  await navigated;
-  assert.equal(page.getURL(), 'bridge://app/index.html');
-  assert.equal(await evaluate('typeof bridgeHost'), 'undefined');
-  assert.ok(!await media(evaluate, { audio: true }));
   assert.equal(await evaluate('document.title'), 'Hermes Bridge');
   assert.equal(await evaluate('document.styleSheets.length > 0'), true);
   assert.ok(globalShortcut.isRegistered('Control+Alt+Space'));
-  assert.equal((await net.fetch('bridge://app/api.test.mjs')).status, 404);
+  for (const asset of ['index.html', 'api.js', 'app.js', 'styles.css', 'client.test.mjs']) {
+    assert.equal((await net.fetch('bridge://app/' + asset)).status, 404, asset);
+  }
 
-  // Stop the browser's preflight before it leaves Chromium. No HTTP listener needed.
-  let preflight;
-  page.session.webRequest.onBeforeSendHeaders((request, done) => {
-    preflight = [request.method, request.requestHeaders.Origin];
-    done({ cancel: true });
-  });
-  await evaluate(`fetch('http://127.0.0.1:8642/api/sessions', {
-    headers: { Authorization: 'test' },
-  }).catch(() => {})`);
-  assert.deepEqual(preflight, ['OPTIONS', 'bridge://app']);
-  page.session.webRequest.onBeforeSendHeaders(null);
-
-  assert.equal(await evaluate(`window.open('api.js') === null`), true);
+  assert.equal(await evaluate(`window.open('client.js') === null`), true);
   const blocked = new Promise(resolve => {
     page.once('will-frame-navigate', event => resolve(event.defaultPrevented));
   });
-  await evaluate(`location.href = 'api.js'`);
+  await evaluate(`location.href = 'index.html'`);
   assert.equal(await blocked, true);
 
-  // Exercise the real shared composer without logging in or sending anything.
-  await evaluate(`document.querySelector('#welcome').hidden = true;
-    document.querySelector('#workspace').hidden = false;
-    document.querySelector('#filter').focus()`);
-  assert.equal(await evaluate('document.activeElement.id'), 'filter');
-  window.hide();
-  await evaluate(`window.composed = new Promise(resolve => {
-    window.addEventListener('bridge:compose', () => resolve(document.activeElement.id), { once: true });
-  }); void 0`);
-  quickEntry(window);
-  assert.equal(await evaluate('window.composed'), 'message');
-  assert.ok(window.isVisible());
   click('background', window);
   window.close();
   assert.ok(!window.isDestroyed() && !window.isVisible());

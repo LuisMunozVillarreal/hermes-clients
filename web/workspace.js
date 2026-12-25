@@ -38,7 +38,7 @@ if (browser) {
   }
   address.addEventListener('input', updateLogin);
   updateLogin();
-} else $('basic').hidden = !desktop;
+}
 
 // Phone sync has its own pairing and remains available without a chat session.
 if (host?.openArchive) {
@@ -74,7 +74,7 @@ function download(blob, name) {
 }
 document.addEventListener('click', event => {
   const a = event.target.closest?.('a[href]');
-  if (!a || event.defaultPrevented || a.hasAttribute('download') || a.id === 'basic') return;
+  if (!a || event.defaultPrevented || a.hasAttribute('download')) return;
   if (a.getAttribute('href').startsWith('#')) return;
   event.preventDefault();
   external(a.href);

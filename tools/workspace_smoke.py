@@ -38,7 +38,11 @@ async def exercise():
     import uvicorn
     import httpx
     from package_plugin import package
-    package(home / 'plugins' / 'hermes-bridge')
+    plugin_root = home / 'plugins' / 'hermes-bridge'
+    package(plugin_root)
+    assert (plugin_root / 'web' / 'workspace.html').is_file()
+    for retired in ('api.js', 'app.js'):
+        assert not (plugin_root / 'web' / retired).exists(), retired
     (home / 'config.yaml').write_text('plugins:\n  isolation: in_process\n  enabled: [hermes-bridge]\n')
     from gateway import session_finite
     from gateway.run_api import GatewayDashboardMount

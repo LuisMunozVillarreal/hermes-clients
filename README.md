@@ -1,6 +1,6 @@
 # Hermes Bridge
 
-Hermes Bridge opens to [Conversations](docs/conversations.md) on Android, web and desktop. The Android client uses Kotlin and native Android views, without a WebView or packaged web interface. All clients use the Hermes Webapp plugin for history, new chats and replies. Basic mode connects directly to the Hermes API.
+Hermes Bridge opens to [Conversations](docs/conversations.md) on Android, web and desktop. The Android client uses Kotlin and native Android views, without a WebView or packaged web interface. All clients use the Bridge plugin for history, new chats and replies.
 
 On Android, **Calls & SMS** opens the phone archive, including sync history, receiver settings and optional WireGuard routing. The archive works independently of chat sign-in. Recorded voice notes belong to conversations. This build does not include Live Voice.
 

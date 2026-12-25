@@ -86,8 +86,6 @@
             android:label="@string/workspace_quick" android:icon="@drawable/bridge_note">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
-        <activity android:name=".conversations.ConversationsActivity" android:exported="false"
-            android:label="@string/chat_title" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".vpn.EmbeddedVpnSettingsActivity" android:exported="false" />
         <activity android:name=".vpn.ManualVpnActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTop" />

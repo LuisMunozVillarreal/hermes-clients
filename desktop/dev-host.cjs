@@ -1,7 +1,7 @@
 // Loaded only by the development supervisor. No credentials on disk, in URLs,
 // command lines or environment variables. Each window has its own handoff.
 const { app } = require('electron');
-const { basic, isWorkspace } = require('./policy.cjs');
+const { workspace, isWorkspace } = require('./policy.cjs');
 const sessions = new WeakMap();
 
 function bind(page, resume) {
@@ -29,7 +29,8 @@ function start(windows, createWindow, refreshAssets) {
     if (message.type === 'open') {
       if (!message.windows.length) createWindow();
       for (const { url, floating, saved } of message.windows) {
-        createWindow(floating, false, isWorkspace(url) ? url : basic, saved);
+        if (isWorkspace(url)) createWindow(floating, false, url, saved);
+        else createWindow(floating, false, workspace);
       }
       return;
     }

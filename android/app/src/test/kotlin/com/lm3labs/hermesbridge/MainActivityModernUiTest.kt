@@ -49,14 +49,8 @@ class MainActivityModernUiTest {
     @Test fun `Home opens conversations without receiver setup or phone permissions`() {
         val home = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
-            val button = home.get().findViewById<Button>(R.id.open_conversations)
-            assertTrue(button.isShown)
-            assertEquals("Basic chat", button.text.toString())
-            button.performClick()
-            val intent = org.robolectric.Shadows.shadowOf(home.get()).nextStartedActivity
-            val target = com.lm3labs.hermesbridge.conversations.ConversationsActivity::class.java
-            assertEquals(target.name, intent.component?.className)
-            assertFalse(home.get().packageManager.getActivityInfo(intent.component!!, 0).exported)
+            val content = home.get().findViewById<android.view.ViewGroup>(android.R.id.content)
+            assertFalse(content.descendants.filterIsInstance<TextView>().any { it.text.toString() == "Basic chat" })
             val full = home.get().findViewById<Button>(R.id.open_workspace)
             assertTrue(full.isShown)
             assertEquals("Conversations", full.text.toString())

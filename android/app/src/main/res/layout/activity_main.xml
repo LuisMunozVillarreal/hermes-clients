@@ -145,10 +145,6 @@
                         android:text="@string/notifications_settings" app:icon="@drawable/bridge_bell" />
                     <TextView android:id="@+id/notification_warning" style="@style/BridgeLine" android:paddingHorizontal="12dp"
                         android:paddingBottom="8dp" android:visibility="gone" />
-                    <View style="@style/BridgeDivider" />
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/open_conversations" style="@style/BridgeRow"
-                        android:text="@string/chat_title" app:icon="@drawable/bridge_sms" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>

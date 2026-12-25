@@ -10,10 +10,6 @@ if (dev) ipcRenderer.on('bridge:css', () => {
   }
 });
 
-if (process.isMainFrame && location.href === 'bridge://app/index.html') {
-  ipcRenderer.on('bridge:compose', () => window.dispatchEvent(new Event('bridge:compose')));
-}
-
 if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/workspace.html') {
   const listeners = new Set();
   let pendingNew = false;

@@ -7,7 +7,7 @@ const {
   net, Notification, protocol, screen, session, shell, Tray,
 } = require('electron');
 const { quickEntry } = require('./quick-entry.cjs');
-const { assets, audio, basic, external, isWorkspace, workspace, origin } = require('./policy.cjs');
+const { assets, audio, external, isWorkspace, workspace, origin } = require('./policy.cjs');
 const { integrations } = require('./integration.cjs');
 const { launch, text, image, stage, clipboardPNG, cropBounds, savedDownload } = require('./share.cjs');
 const { holdVoice, voiceKeys, voiceShortcut } = require('./voice.cjs');
@@ -173,14 +173,13 @@ function receive(files) {
   const win = target();
   show(win);
   if (!files.length) return;
-  const destination = win.webContents.getURL() === basic ? createWindow() : win;
-  const state = windows.get(destination);
+  const state = windows.get(win);
   if (state.pending.length + files.length > 10) {
-    message(destination, 'Choose up to 10 files at a time.');
+    message(win, 'Choose up to 10 files at a time.');
     return;
   }
   state.pending.push(...files);
-  offer(destination);
+  offer(win);
 }
 
 function offer(win) {
@@ -268,7 +267,7 @@ function bind(win, state) {
   page.setWindowOpenHandler(() => ({ action: 'deny' }));
   page.on('will-frame-navigate', event => {
     if (!event.isMainFrame || event.initiator !== page.mainFrame ||
-        ![workspace, basic].includes(event.url)) event.preventDefault();
+        event.url !== workspace) event.preventDefault();
   });
   page.on('will-redirect', event => event.preventDefault());
   page.on('did-start-navigation', event => {
@@ -371,7 +370,6 @@ function commands() {
     shortcut('New draft', 'Space'),
     { label: 'Inbox and activity', click: () => draft(() => [{ type: 'activity' }]) },
     { label: 'New window', click: () => createWindow() },
-    { label: 'Open direct API window', id: 'basic', click: () => createWindow(false, false, basic) },
     { label: 'New floating assistant', id: 'float', click: () => createWindow(true) },
     { label: 'Toggle always on top', click: () => target().setAlwaysOnTop(!target().isAlwaysOnTop()) },
     { label: 'Window opacity', enabled: !wayland, submenu: [100, 90, 75, 60, 45].map(percent => ({

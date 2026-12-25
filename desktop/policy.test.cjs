@@ -5,14 +5,13 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const policy = require('./policy.cjs');
 const full = 'bridge://app/workspace.html';
-const basic = 'bridge://app/index.html';
 
 test('serve only enumerated local runtime files, including nested vendor fonts', t => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-www-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const allowed = ['workspace.html', 'index.html', 'app.js', 'vendor/rich/dist/a.mjs',
+  const allowed = ['workspace.html', 'workspace.js', 'vendor/rich/dist/a.mjs',
     'vendor/katex/fonts/Math-Italic.woff2', 'vendor/img/a b.png', 'style.css', 'vendor/NOTICES.txt'];
-  const denied = ['api.test.mjs', 'build-rich.js', 'node_modules/private.js', 'package-lock.json',
+  const denied = ['index.html', 'vendor/other.html', 'client.test.mjs', 'build-rich.js', 'node_modules/private.js', 'package-lock.json',
     'tools/build.js', 'tests/demo.js', '.git/file.js', 'vendor/test.js', 'rich.js.map', 'secret.env'];
   for (const file of [...allowed, ...denied]) {
     mkdirSync(join(dir, file, '..'), { recursive: true });
@@ -23,13 +22,13 @@ test('serve only enumerated local runtime files, including nested vendor fonts',
   assert.deepEqual([...assets.keys()].sort(), allowed.map(f => new URL(f, full).href).sort());
   assert.match(assets.get('bridge://app/vendor/katex/fonts/Math-Italic.woff2'), /^file:/);
 });
-test('only a top-level workspace can use audio, never camera or direct API', () => {
+test('only a top-level workspace can use audio, never camera or other pages', () => {
   const request = { isMainFrame: true, requestingUrl: full, mediaTypes: ['audio'] };
   assert.ok(policy.audio(full, 'media', request));
   const thread = full + '#session=abc-123';
   assert.ok(policy.audio(thread, 'media', { ...request, requestingUrl: thread }));
   assert.ok(policy.audio(full, 'media', { ...request, mediaTypes: undefined, mediaType: 'audio' }, 'bridge://app/'));
-  for (const url of [basic, full + '?x', 'bridge://app.evil/workspace.html', 'https://app/workspace.html']) {
+  for (const url of ['bridge://app/index.html', full + '?x', 'bridge://app.evil/workspace.html', 'https://app/workspace.html']) {
     assert.ok(!policy.audio(url, 'media', { ...request, requestingUrl: url }));
     assert.ok(!policy.audio(full, 'media', { ...request, requestingUrl: url }));
   }

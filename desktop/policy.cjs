@@ -4,7 +4,6 @@ const { pathToFileURL } = require('node:url');
 
 const origin = 'bridge://app';
 const workspace = `${origin}/workspace.html`;
-const basic = `${origin}/index.html`;
 
 // Enumerate once. A request never decides which filesystem path to read.
 function assets(root) {
@@ -16,8 +15,8 @@ function assets(root) {
       const path = join(directory, name);
       const url = prefix + encodeURIComponent(name);
       if (entry.isDirectory()) visit(path, `${url}/`);
-      else if (entry.isFile() && ((url.startsWith(`${origin}/vendor/`) && name.endsWith('.txt')) ||
-        /\.(?:html|m?js|css|png|ico|jpe?g|webp|gif|svg|woff2?|ttf|otf|eot|wasm|json|webmanifest|avif|mp3|ogg|wav)$/i.test(name))) {
+      else if (entry.isFile() && (url === workspace || (url.startsWith(`${origin}/vendor/`) && name.endsWith('.txt')) ||
+        /\.(?:m?js|css|png|ico|jpe?g|webp|gif|svg|woff2?|ttf|otf|eot|wasm|json|webmanifest|avif|mp3|ogg|wav)$/i.test(name))) {
         files.set(url, pathToFileURL(path).href);
       }
     }
@@ -44,4 +43,4 @@ function external(value) {
   return url.href;
 }
 
-module.exports = { assets, origin, workspace, basic, audio, external, isWorkspace };
+module.exports = { assets, origin, workspace, audio, external, isWorkspace };
