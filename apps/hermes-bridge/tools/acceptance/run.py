@@ -94,7 +94,7 @@ def finish_cancellation(start, pid):
     # observe traffic before ANY subsequent launchApp/stopApp or intentional sync.
     deadline = time.monotonic() + 5
     while True:
-        assert not any(e['path'] == '/v2/batches' for e in events()[start:]), 'Cancelled sync uploaded a batch after release'
+        assert not any(e['path'] == '/batches' for e in events()[start:]), 'Cancelled sync uploaded a batch after release'
         assert subprocess.check_output(['adb', 'shell', 'pidof', PACKAGE], text=True).strip() == pid, 'App process changed during cancellation'
         run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/cancellation.xml', stdout=subprocess.DEVNULL)
         xml = subprocess.check_output(['adb', 'shell', 'cat', '/sdcard/cancellation.xml'], text=True)
@@ -105,7 +105,7 @@ def finish_cancellation(start, pid):
         time.sleep(0.5)
     # A cancelled HTTP client can disconnect before the receiver sends headers.
     # The held/released markers prove the request ran; do not require a 200.
-    assert not any(e['path'] == '/v2/batches' for e in events()[start:]), 'Cancelled sync uploaded a batch after release'
+    assert not any(e['path'] == '/batches' for e in events()[start:]), 'Cancelled sync uploaded a batch after release'
     return {'response_released': True, 'same_process_alive': True,
             'owner_and_work_inactive': True, 'post_release_observation_seconds': 5}
 
@@ -132,7 +132,7 @@ def main():
             context = ssl.create_default_context(cafile=str(STATE / 'receiver.crt'))
             for attempt in range(60):
                 try:
-                    request = urllib.request.Request('https://127.0.0.1:8443/v2/archive',
+                    request = urllib.request.Request('https://127.0.0.1:8443/archive',
                         headers={'Authorization': f'Bearer {token}', 'X-Bridge-Environment': 'sandbox'})
                     with urllib.request.urlopen(request, context=context, timeout=2) as response:
                         assert response.status == 200
@@ -178,15 +178,15 @@ def main():
             start = len(events())
             results.append(journey('06-resume', token))
             resumed = events()[start:]
-            assert any(e['path'] == '/v2/batches' and e['status'] == 200 and
+            assert any(e['path'] == '/batches' and e['status'] == 200 and
                        e['phase'] == 'intentional-resume' for e in resumed), 'Intentional resume never uploaded pending SMS'
             archive = assert_archive(STATE / 'archive.sqlite', resumed=True)
             (STATE / 'phase').write_text('repeat-after-restart')
             start = len(events())
             results.append(journey('06-persistence', token))
             repeated = events()[start:]
-            assert any(e['path'] == '/v2/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
-            assert not any(e['path'] == '/v2/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
+            assert any(e['path'] == '/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
+            assert not any(e['path'] == '/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
             assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
             results.append(journey('07-recording-failure', token, expected_failure=True))
             (OUT / 'receiver-assertions.json').write_text(json.dumps({**archive,

@@ -40,5 +40,5 @@ def assert_cancelled_ui(xml):
 
 def assert_no_uploads(events):
     assert events, 'No receiver requests observed'
-    assert any(e['path'] == '/v2/archive' and e['status'] == 200 for e in events), 'No authenticated identity request'
-    assert not any(e['path'] == '/v2/batches' for e in events), 'Unexpected upload during configuration or connection'
+    assert any(e['path'] == '/archive' and e['status'] == 200 for e in events), 'No authenticated identity request'
+    assert not any(e['path'] == '/batches' for e in events), 'Unexpected upload during configuration or connection'

@@ -43,7 +43,7 @@ class CancellationTests(unittest.TestCase):
             def requests():
                 # The assertion must inspect traffic AFTER unblocking the response.
                 self.assertFalse((state / 'hold-identity').exists())
-                return [{'path': '/v2/batches', 'status': 200}]
+                return [{'path': '/batches', 'status': 200}]
 
             with patch.object(acceptance, 'STATE', state), \
                     patch.object(acceptance.time, 'sleep', side_effect=release), \
