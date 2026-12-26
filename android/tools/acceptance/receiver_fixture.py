@@ -12,7 +12,7 @@ import time
 from call_log_receiver.main import build_app
 
 state = Path(os.environ['BRIDGE_ACCEPTANCE_STATE'])
-receiver = build_app(os.environ['BRIDGE_ACCEPTANCE_TOKEN'], state / 'snapshot.json',
+receiver = build_app(os.environ['BRIDGE_ACCEPTANCE_TOKEN'],
                      archive_path=state / 'archive.sqlite', environment='sandbox')
 
 
@@ -22,7 +22,7 @@ async def app(scope, receive, send):
     path = scope['path']
     phase_file = state / 'phase'
     phase = phase_file.read_text() if phase_file.exists() else 'setup'
-    held = path == '/v2/archive' and (state / 'hold-identity').exists()
+    held = path == '/archive' and (state / 'hold-identity').exists()
     if held:
         (state / 'identity-held').touch()
         # Bounded and longer than the UI cancellation journey, but no upload is held.
