@@ -35,13 +35,13 @@ class EvidenceTests(unittest.TestCase):
             assert_archive(self.db)
 
     def test_unexpected_upload_cannot_pass(self):
-        events = [{'path': '/v2/archive', 'status': 200}, {'path': '/v2/batches', 'status': 200}]
-        with self.assertRaises(AssertionError):
+        events = [{'path': '/archive', 'status': 200}, {'path': '/batches', 'status': 200}]
+        with self.assertRaisesRegex(AssertionError, 'Unexpected upload'):
             assert_no_uploads(events)
 
     def test_validation_without_upload_is_allowed(self):
-        assert_no_uploads([{'path': '/v2/archive', 'status': 200},
-                           {'path': '/v2/reconcile', 'status': 200}])
+        assert_no_uploads([{'path': '/archive', 'status': 200},
+                           {'path': '/reconcile', 'status': 200}])
 
     def test_expected_sms_and_one_receipt_pass(self):
         sms = {'category': 'sms', 'body': 'Hermes synthetic acceptance message',
