@@ -1,0 +1,40 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 06-restart-history-idempotent-sync
+onFlowComplete:
+  - stopRecording
+---
+- stopApp
+- launchApp:
+    permissions:
+      all: deny
+      android.permission.READ_SMS: allow
+      android.permission.POST_NOTIFICATIONS: allow
+- tapOn: "History"
+- scrollUntilVisible:
+    element: ".*[Ss]uccessful.*"
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
+- assertVisible: ".*Stored and encrypted.*"
+- back
+- tapOn:
+    id: nav_overview
+- scrollUntilVisible:
+    timeout: 60000
+    element:
+      id: btn_sync
+    direction: UP
+- tapOn:
+    id: btn_sync
+- scrollUntilVisible:
+    timeout: 60000
+    element:
+      id: tv_status
+    direction: UP
+- extendedWaitUntil:
+    visible: ".*Sync completed successfully.*"
+    timeout: 60000

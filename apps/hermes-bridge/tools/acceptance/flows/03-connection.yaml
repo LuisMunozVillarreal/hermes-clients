@@ -1,0 +1,19 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 03-authenticated-connection
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    permissions:
+      all: deny
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
+- tapOn:
+    id: btn_test
+- extendedWaitUntil:
+    visible: "Connection test passed.*"
+    timeout: 30000
+- assertVisible: ".*Stored and encrypted.*"

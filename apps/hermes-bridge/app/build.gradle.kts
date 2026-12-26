@@ -23,6 +23,15 @@ android {
             dimension = "environment"
             buildConfigField("String", "BRIDGE_ENVIRONMENT", "\"production\"")
         }
+        // Emulator-only identity. Never replaces either installed user app.
+        create("emulator") {
+            dimension = "environment"
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-emulator"
+            versionCode = providers.gradleProperty("bridgeCiVersionCode").orElse("1").get().toInt()
+            resValue("string", "app_name", "Hermes Bridge Emulator")
+            buildConfigField("String", "BRIDGE_ENVIRONMENT", "\"sandbox\"")
+        }
         create("sandbox") {
             dimension = "environment"
             applicationIdSuffix = ".testing"

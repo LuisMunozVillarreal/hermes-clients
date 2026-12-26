@@ -9,3 +9,6 @@ captures/
 .cxx/
 app/build/
 .kotlin/
+# Generated disposable receiver CA; never affects production/sandbox trust.
+app/src/emulator/res/raw/call_log_receiver_ca.crt
+tools/acceptance/__pycache__/

@@ -1,0 +1,27 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 04-synthetic-sms-sync
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    permissions:
+      all: deny
+      android.permission.READ_SMS: allow
+      android.permission.POST_NOTIFICATIONS: allow
+- tapOn: "Home"
+- scrollUntilVisible:
+    timeout: 60000
+    element:
+      id: btn_sync
+    direction: UP
+- tapOn:
+    id: btn_sync
+- extendedWaitUntil:
+    visible: ".*Sync completed successfully.*"
+    timeout: 60000
+- tapOn: "History"
+- scrollUntilVisible:
+    element: ".*[Ss]uccessful.*"
+    direction: DOWN
+    timeout: 30000

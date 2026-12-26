@@ -1,0 +1,42 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 01-configuration-save-reopen
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
+- extendedWaitUntil:
+    visible:
+      id: btn_receiver_setup
+    timeout: 60000
+- tapOn:
+    id: btn_receiver_setup
+- tapOn:
+    id: receiver_edit
+- tapOn:
+    id: edit_base_origin
+- inputText: "https://10.0.2.2:8443"
+- tapOn:
+    id: edit_bearer_token
+- inputText: ${TOKEN}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: btn_save
+    direction: DOWN
+- tapOn:
+    id: btn_save
+- extendedWaitUntil:
+    visible: "Configuration saved.*"
+    timeout: 30000
+- assertVisible: ".*Stored and encrypted.*"
+- back
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
+- assertVisible: ".*https://10.0.2.2:8443.*"
+- assertVisible: ".*Stored and encrypted.*"

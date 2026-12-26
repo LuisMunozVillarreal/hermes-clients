@@ -1,0 +1,116 @@
+name: hermes-bridge-acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'apps/hermes-bridge/**'
+      - '.github/workflows/hermes-bridge-acceptance.yml'
+      - '.github/workflows/hermes-bridge-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/hermes-bridge/**'
+      - '.github/workflows/hermes-bridge-acceptance.yml'
+      - '.github/workflows/hermes-bridge-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bridge-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false # Keep failing journey finalization/upload alive.
+
+jobs:
+  emulator:
+    name: Hermes Bridge (installed APK acceptance)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: apps/hermes-bridge
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Test/report the actual PR head rather than an unnamed merge checkout.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v5
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Reserve disk for the disposable AVD
+        run: |
+          # GitHub's image includes unrelated SDKs; never run this on a local host.
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h "$HOME"
+      - name: Install pinned tools and receiver dependencies
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          curl -fL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
+          echo 'a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e  '"$RUNNER_TEMP/maestro.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
+          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+          uv sync --project receiver --frozen --extra dev
+          python3 -m unittest discover -s tools/acceptance -v
+      - name: Build and identify exact APKs
+        run: bash tools/acceptance/build.sh
+      - name: Release build memory before recording
+        run: |
+          ./gradlew --stop
+          free -h
+          df -h "$HOME"
+      - name: Run recorded installed-APK journeys
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          force-avd-creation: true
+          emulator-boot-timeout: 240
+          disk-size: 2048M
+          emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: apps/hermes-bridge
+          script: receiver/.venv/bin/python tools/acceptance/run.py
+      - name: Publish exact APKs and identity (seven days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-apk-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            apps/hermes-bridge/build/acceptance/apk/
+            apps/hermes-bridge/build/acceptance/identity.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish journey MP4s and reports (seven days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-journeys-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            apps/hermes-bridge/build/acceptance/journeys/
+            apps/hermes-bridge/build/acceptance/*.json
+            apps/hermes-bridge/build/acceptance/*.log
+            apps/hermes-bridge/app/build/reports/lint-results-emulatorDebug.*
+          retention-days: 7
+          if-no-files-found: error
