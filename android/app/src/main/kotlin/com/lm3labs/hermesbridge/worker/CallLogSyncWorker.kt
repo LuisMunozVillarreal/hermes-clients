@@ -76,10 +76,15 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             var archiveIncomplete = false
             val result = ArchiveSession(applicationContext).use(config, { setProgress(workDataOf(KEY_SYNC_STAGE to it.name)) }, observeService = true, diagnostic = diagnostics::record) { client ->
                 val archive = client.identity()
-                ArchiveEngine(client, ArchiveProvider(applicationContext)::read,
+                val live = BridgeLiveStatus.shared
+                val source = ArchiveProvider(applicationContext).prepare(categories) { progress ->
+                    live.progress(progress)
+                    alerts.progress(id.toString(), live.state.value.stage, progress = progress)
+                }
+                ArchiveEngine(client, source,
                     { stage, count ->
                         BridgeLiveStatus.shared.stage(stage)
-                        alerts.progress(id.toString(), stage, count)
+                        alerts.progress(id.toString(), stage, count, live.state.value.progress)
                         history.event(attempt,stage,count)
                         if (stage in setOf("CALLS_READ_FAILED", "SMS_READ_FAILED")) alerts.issue(ArchiveError.PROVIDER, false)
                         if (stage in setOf("ARCHIVE_GAP", "UNCERTAIN")) archiveIncomplete = true
@@ -118,7 +123,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             history.event(attempt,if(retry) "RETRY_WAITING" else "FAILED")
             history.finish(attempt,if(retry) "retry_waiting" else "failed")
             return if(retry) Result.retry() else failure(if(e.reason == ArchiveError.LOCAL_STORAGE) SyncFailure.RECEIPT_PERSISTENCE else SyncFailure.UPLOAD_REJECTED)
-        } finally { diagnostics.finish(); alerts.finish() }
+        } finally { BridgeLiveStatus.shared.progress(null); diagnostics.finish(); alerts.finish() }
     }
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(applicationContext,permission) == PackageManager.PERMISSION_GRANTED
     private fun failure(reason: SyncFailure) = Result.failure(workDataOf(KEY_SYNC_FAILURE to reason.name))

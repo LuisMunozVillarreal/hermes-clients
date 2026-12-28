@@ -3,8 +3,13 @@ package com.lm3labs.hermesbridge.archive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class RecordProgress(val processed: Int, val total: Int) {
+    val label get() = "$processed of $total records processed"
+}
+
 data class LiveSnapshot(val vpn: String = "DISCONNECTED", val service: String = "NOT_CHECKED",
-    val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED", val blocker: ArchiveError? = null)
+    val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED", val blocker: ArchiveError? = null,
+    val progress: RecordProgress? = null)
 
 /** Observations only. This model never opens a network connection or establishes a VPN. */
 class BridgeLiveStatus {
@@ -42,6 +47,9 @@ class BridgeLiveStatus {
     @Synchronized fun route(reason: ArchiveError?) {
         if (reason != null) { generation++; mutable.value = mutable.value.copy(service = "CANNOT_CONNECT", checkedAt = System.currentTimeMillis(), reason = reason) }
         mutable.value = mutable.value.copy(blocker = reason)
+    }
+    @Synchronized fun progress(value: RecordProgress?) {
+        mutable.value = mutable.value.copy(progress = value)
     }
     @Synchronized fun stage(value: String) {
         require(value in AttemptStore.safeStages)

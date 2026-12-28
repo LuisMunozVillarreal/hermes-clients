@@ -22,11 +22,48 @@ data class ArchivePage(val records: List<ArchiveRecord>, val skipped: Int, val s
 class ArchiveProvider(private val context: Context, private val namespace: String =
     Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: throw ArchiveFailure(ArchiveError.PROVIDER)) {
-    suspend fun read(category: String, consume: suspend (ArchivePage) -> Unit) {
-        val uri = if (category == "calls") CallLog.Calls.CONTENT_URI else Telephony.Sms.CONTENT_URI
+    private data class Window(val ceiling: Long, val count: Int)
+    private fun uri(category: String) = if (category == "calls") CallLog.Calls.CONTENT_URI else Telephony.Sms.CONTENT_URI
+    private suspend fun window(category: String) = query(uri(category), arrayOf("_id"), null, null, "_id DESC") { c ->
+        Window(if (c.moveToFirst()) c.getLong(0) else 0L, c.count)
+    }
+
+    // Freeze both upper bounds before sync. A sparse ID is not a record count.
+    suspend fun prepare(categories: Set<String>, report: (RecordProgress) -> Unit):
+        suspend (String, suspend (ArchivePage) -> Unit) -> Unit {
+        val windows = categories.associateWith { category ->
+            try { window(category) } catch (failure: ArchiveFailure) {
+                if (failure.reason != ArchiveError.PROVIDER) throw failure
+                null // Let the engine report this category's failure and continue the others.
+            }
+        }
+        var total = windows.values.sumOf { it?.count ?: 0 }
+        var processed = 0
+        report(RecordProgress(0, total))
+        return { category, consume ->
+            val bounds = windows[category] ?: throw ArchiveFailure(ArchiveError.PROVIDER)
+            val start = processed
+            read(category, bounds.ceiling) { page ->
+                consume(page) // Only count a page once reconciliation and any upload have returned.
+                processed += page.records.size + page.skipped
+                report(RecordProgress(processed, total))
+            }
+            // Rows can disappear between the initial ID query and traversal.
+            val removed = bounds.count - (processed - start)
+            if (removed > 0) {
+                total -= removed
+                report(RecordProgress(processed, total))
+            }
+        }
+    }
+
+    suspend fun read(category: String, consume: suspend (ArchivePage) -> Unit) =
+        read(category, window(category).ceiling, consume)
+
+    private suspend fun read(category: String, ceiling: Long, consume: suspend (ArchivePage) -> Unit) {
+        val uri = uri(category)
         val columns = if (category == "calls") arrayOf("_id", "date", "number", "name", "type", "duration")
             else arrayOf("_id", "date", "address", "body", "type", "read", "status")
-        val ceiling = query(uri, arrayOf("_id"), null, null, "_id DESC") { c -> if(c.moveToFirst()) c.getLong(0) else 0 }
         var after = 0L
         while (after < ceiling) {
             currentCoroutineContext().ensureActive()

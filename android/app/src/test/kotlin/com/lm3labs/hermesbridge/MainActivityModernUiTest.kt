@@ -56,7 +56,15 @@ class MainActivityModernUiTest {
         }
         try {
             started.await()
+            val status = com.lm3labs.hermesbridge.archive.BridgeLiveStatus.shared
+            status.progress(com.lm3labs.hermesbridge.archive.RecordProgress(64, 131))
             repeat(50) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10) }
+            val bar = controller.get().findViewById<LinearProgressIndicator>(R.id.progress_sync)
+            assertFalse(bar.isIndeterminate)
+            assertEquals(131, bar.max)
+            assertEquals(64, bar.progress)
+            assertTrue(controller.get().findViewById<TextView>(R.id.tv_status).text.contains("64 of 131"))
+            status.progress(null)
             val cancel = controller.get().findViewById<Button>(R.id.btn_cancel_sync)
             assertTrue(cancel.isShown && cancel.isEnabled)
             val nav = controller.get().findViewById<BottomNavigationView>(R.id.bottom_navigation)
