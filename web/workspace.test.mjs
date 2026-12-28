@@ -54,6 +54,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
             field('settings').previousElementSibling === field('inbox'), 'activity beside settings gear');
           check(field('title').textContent === 'New chat', 'new chat');
           check(field('model-effort').hidden && field('typing').hidden, 'inactive chat');
+          check(!field('model-effort').closest('.top'), 'model picker is not a title action');
           check(field('settings').textContent === 'Settings', 'settings entry');
           check(field('preferences').contains(field('voice-silence')), 'voice timeout belongs in settings');
           check(field('voice-silence').valueAsNumber === 3, 'default silence');

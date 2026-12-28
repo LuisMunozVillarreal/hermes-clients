@@ -57,6 +57,30 @@
 #compose .compose-list { overflow: auto; max-height: min(25dvh, 12rem); overflow-wrap: anywhere; }
 #compose .compose-list > .compose-row { padding: .35rem; border-bottom: 1px solid var(--line); }
 #compose .compose-list span { flex: 1 1 12rem; }
+#compose #model-effort {
+  align-items: center;
+  max-width: min(38%, 19rem);
+  padding-inline: .5rem;
+  background: transparent;
+  color: var(--accent);
+  font-size: .8rem;
+  font-weight: 550;
+}
+#compose #model-effort::after {
+  content: '';
+  flex: none;
+  width: .36rem;
+  height: .36rem;
+  margin: 0 .15rem .2rem .5rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+@container (max-width: 30rem) {
+  #compose #model-effort { max-width: clamp(2.5rem, 100% - 14.5rem, 9rem); padding-inline: .25rem; }
+  #compose #model-effort span:not(:last-child) { display: none; }
+  #compose #model-effort span:last-child { flex: 1 1 auto; max-width: none; }
+}
 #compose .compose-mic { touch-action: none; user-select: none; -webkit-user-select: none; }
 #compose .compose-mic[aria-pressed=true] { color: var(--paper); background: var(--danger); }
 #compose canvas { flex: 1 1 4rem; width: 8rem; height: 2rem; color: var(--accent); }

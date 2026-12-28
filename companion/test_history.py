@@ -6,7 +6,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 from companion.history import History
 
@@ -125,6 +126,96 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         item, = result["sessions"]
         self.assertEqual(item["bookmarks"], [first])
         self.assertEqual((item["unread"], item["firstUnreadId"], item["lastId"]), (2, first, last))
+
+    async def test_discord_status_is_independent_of_closed_and_missing_is_unknown(self):
+        from gateway.config import Platform
+        from tests.fixtures.storage_seed import seed_session
+
+        seed_session(self.store, "active", "discord", thread_id="102", archived=True)
+        seed_session(self.store, "unknown", "discord", thread_id="103")
+        seed_session(self.store, "desktop", "desktop")
+        guild = SimpleNamespace(id=1, active_threads=AsyncMock(return_value=[
+            SimpleNamespace(id=102, parent_id=88, archived=False),
+            SimpleNamespace(id=103, parent_id=99, archived=False),
+        ]))
+
+        async def archived(*, limit):
+            yield SimpleNamespace(id=101, parent_id=88, archived=True)
+
+        channel = SimpleNamespace(id=88, guild=guild, name="work", archived_threads=archived)
+        adapter = Mock()
+        adapter._get_allowed_channels.return_value = {"88"}
+        adapter._get_ignored_channels.return_value = set()
+        adapter._client.get_channel.return_value = channel
+        self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
+        rows = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        self.assertIs(rows["a"].get("discordArchived"), True)
+        self.assertFalse(rows["a"]["closed"])
+        self.assertIs(rows["active"].get("discordArchived"), False)
+        self.assertTrue(rows["active"]["closed"])
+        self.assertNotIn("discordArchived", rows["unknown"])
+        self.assertNotIn("discordArchived", rows["desktop"])
+
+    async def test_discord_pages_once_per_cache_window(self):
+        from gateway.config import Platform
+        try:
+            from discord import TextChannel
+        except ImportError:
+            self.skipTest("Discord adapter not installed")
+
+        stamp = "2026-01-01T00:00:00+00:00"
+        thread = {"id": "101", "parent_id": "88", "owner_id": "10", "name": "private name",
+                  "type": 11, "message_count": 1, "member_count": 1,
+                  "thread_metadata": {"archived": True, "auto_archive_duration": 60,
+                                      "archive_timestamp": stamp}}
+        pages = AsyncMock(side_effect=[
+            {"threads": [dict(thread, id="666")], "has_more": True},
+            {"threads": [thread], "has_more": False},
+        ])
+        state = SimpleNamespace(http=SimpleNamespace(get_public_archived_threads=pages))
+        guild = SimpleNamespace(id=1, _state=state, active_threads=AsyncMock(return_value=[]))
+        channel = SimpleNamespace(id=88, guild=guild, name="work")
+        channel.archived_threads = TextChannel.archived_threads.__get__(channel)
+        adapter = Mock()
+        adapter._get_allowed_channels.return_value = {"88", "99", "../invalid"}
+        adapter._get_ignored_channels.return_value = {"99"}
+        adapter._client.get_channel.return_value = channel
+        self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
+        status = self.bridge._discord.statuses
+        self.assertEqual(await status({"101"}), {"101": True})
+        self.assertEqual(await status({"101", "666"}), {"101": True})
+        self.assertEqual(pages.await_count, 2)
+        pages.assert_awaited_with(88, before=stamp, limit=100)
+        guild.active_threads.assert_awaited_once()
+        self.assertEqual({call.args for call in adapter._client.get_channel.call_args_list}, {(88,)})
+
+    async def test_discord_partial_failure_is_cached_and_retried(self):
+        from gateway.config import Platform
+
+        async def archived(*, limit):
+            self.assertLessEqual(limit, 1000)
+            yield SimpleNamespace(id=101, parent_id=88, archived=True)
+            raise TimeoutError("untrusted response")
+
+        guild = SimpleNamespace(id=1, active_threads=AsyncMock(return_value=[]))
+        channel = SimpleNamespace(id=88, guild=guild, name="work", archived_threads=archived)
+        adapter = Mock()
+        adapter._get_allowed_channels.return_value = set()
+        adapter._discord_free_response_channels.return_value = {"88"}
+        adapter.config.home_channel = None
+        adapter._get_ignored_channels.return_value = set()
+        adapter._client.get_channel.return_value = channel
+        self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
+        status = self.bridge._discord.statuses
+        with patch("companion.discord_archive.monotonic", return_value=0) as clock:
+            reads = await asyncio.gather(status({"101", "102"}), status({"101"}))
+            self.assertEqual(reads, [{"101": True}] * 2)
+            guild.active_threads.assert_awaited_once()
+            clock.return_value = 120
+            guild.active_threads.return_value = [SimpleNamespace(id=101, parent_id=88, archived=False)]
+            self.assertEqual(await status({"101"}), {"101": False})
+            adapter._get_ignored_channels.return_value = {"88"}
+            self.assertEqual(await status({"101"}), {})
 
     async def test_legacy_closed_state_and_marks_survive_grouping(self):
         from tests.fixtures.storage_seed import seed_session

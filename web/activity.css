@@ -5,7 +5,7 @@
   white-space: pre;
 }
 #model-effort span:first-child { overflow: hidden; text-overflow: ellipsis; }
-#model-effort span:last-child { flex: none; }
+#model-effort span:last-child { flex: none; max-width: 85%; overflow: hidden; text-overflow: ellipsis; }
 #activity { min-width: 0; }
 :is(#activity, #activity-panel) .act-row {
   display: flex;
