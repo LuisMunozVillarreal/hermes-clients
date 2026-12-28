@@ -9,8 +9,10 @@ APP = Path(__file__).resolve().parents[1]
 def package(destination: Path):
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     for file in ('__init__.py', 'plugin.yaml', 'dashboard/manifest.json',
-                 'dashboard/index.js', 'dashboard/plugin_api.py'):
-        (destination / file).parent.mkdir(exist_ok=True)
+                 'dashboard/index.js', 'dashboard/plugin_api.py',
+                 'manage.py', 'coordinator/__init__.py', 'coordinator/digest.py',
+                 'skills/coordinator-mode/SKILL.md'):
+        (destination / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(APP / 'plugin' / file, destination / file)
     for directory, patterns in [('companion', ['*.py']), ('web', ['*.js', '*.css', '*.html',
                                                                     'vendor/*.js', 'vendor/NOTICES.txt'])]:

@@ -33,6 +33,32 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 - **Android:** build `android/gradlew -p android assembleSandboxDebug` using the [Android toolchain](../README.md). Launch Hermes Clients and unlock Conversations with biometrics or your device PIN, pattern or password. **Calls & SMS** is available on both the connection screen and the conversation list. Without a device lock, Hermes Clients opens the phone archive instead. The share sheet stages content for review. Launcher shortcuts and the Quick Settings tile provide quick access. Voice notes require microphone consent and an active signed-in workspace.
 - **Alerts:** enable them in **Settings** on the conversation list. Web and desktop need an open workspace. Two falling notes mean a chat is ready for review. Three rising notes mean a question or approval needs your answer. Android can keep a separate Keystore-encrypted Webapp credential for its opt-in foreground listener. It uses authenticated server-sent events over HTTPS, not Firebase. It supports inline replies, unlocked approval review and a task widget. Turning off alerts stops background access. Disconnecting the chat alone does not. No automatic restart after a reboot. Network restrictions and Android power management can delay alerts.
 
+## Optional Discord coordinator
+
+Bridge also ships the [coordinator skill](../plugin/skills/coordinator-mode/SKILL.md) and a local Kanban helper. They do not add a client screen or mirror conversations. By default Bridge registers neither the skill nor the coordinator hook. To opt in, use the default Hermes profile with Discord, the default Kanban board, the native dispatcher and notification delivery configured. The gateway must support `register_skill`, `pre_llm_call` and native Kanban subscriptions.
+
+Create `bridge-coordinator.json` in the active Hermes home, **outside** the repository and plugin directory. Restrict it to the profile owner. Replace all four placeholders with decimal strings. The parent is the channel containing the thread, not the thread itself.
+
+```json
+{
+  "owner_id": "<Discord user ID>",
+  "thread_id": "<Discord thread ID>",
+  "guild_id": "<Discord server ID>",
+  "parent_chat_id": "<Discord parent channel ID>"
+}
+```
+
+If migrating, stop the gateway before switching. Disable the old `thread-coordinator` plugin and move its directory and the old unqualified `skills/coordinator-mode` directory outside discovery paths. Stage and install the single `hermes-bridge` package as described above. Keep the same route, profile and board. Existing subscriptions and message keys still apply. Do not recreate cards or enable both hooks. Start the gateway with Bridge enabled. Restart after changing the route or removing the file to opt out. Disabling coordination does not cancel tasks or remove their native subscriptions.
+
+Only the configured owner's Discord thread gets the `hermes-bridge:coordinator-mode` prompt and a fresh digest each turn, including after compaction. Workers and delegated sessions do not. The digest uses native notification subscriptions, not session IDs. To check without starting work, run the following with the same profile and Python environment that can import Hermes:
+
+```sh
+python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge/manage.py" status
+python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge/manage.py" list
+```
+
+`list` includes IDs omitted from the digest. `start` accepts the skill's JSON request on stdin, assigns `default` and subscribes the thread to native task notifications. It is a local board write, not a way to test routing. Only the hook checks the active Discord session. Keep helper access private.
+
 ## Use and limits
 
 - Above the chat list, **Chats** counts distinct chats matching the current filters and search. The live counts of unread messages, main agents, subagents and processes cover the whole workspace. Right-click a chat for its menu. Use the reply button on highlighted chats to see pending questions and approvals. Read markers sync between Hermes Clients on the same profile. Discord does not expose your personal read position to the bot. **Closed** includes manually closed chats, Hermes archives and confirmed Discord archives. **Discord archived** shows only confirmed Discord archives. The composer shows the model name and reasoning level, with a dash for unknown values. Select them to change settings.
@@ -47,6 +73,18 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 - Use Ctrl+K or slash commands for gateway-supported actions, including model and reasoning settings. The gateway controls permissions. An attached viewer can list cron jobs but cannot change them on the tested gateway. A command that requires a different client action is not silently converted into a chat prompt. The client's own one-off scheduling is separate. While busy, queue a message or use steer or interrupt for text or transcribed voice. Queue other attachments separately.
 
 ## Verification
+
+For the packaged coordinator, use a Hermes Python environment from the repository root. The tests use disposable homes and check the default board path before connecting. They need no Discord account or live dispatcher.
+
+```sh
+(
+  sandbox=$(mktemp -d) || exit 1
+  trap 'rm -rf "$sandbox"' EXIT
+  unset HERMES_KANBAN_DB HERMES_KANBAN_TASK
+  export HERMES_HOME="$sandbox" HERMES_KANBAN_HOME="$sandbox" HERMES_DISABLE_LAZY_INSTALLS=1
+  python -B -m unittest discover -s tests/coordinator -v
+)
+```
 
 From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
 
