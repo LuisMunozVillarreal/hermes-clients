@@ -108,6 +108,11 @@ async function exercise(nav, sessions) {
   const cleanup = nav.mountNavigation(root, ctx);
   check(!find('img') && find('[aria-current]')?.textContent.includes(state.current.title), 'safe title');
   check(root.scrollWidth === root.clientWidth, 'sidebar overflow');
+  const panel = find('details');
+  check(root.getAttribute('aria-label') === 'Chats' && !panel.open && panel.contains(find('.nav-tabs')) &&
+    panel.contains(find('.nav-count')) && !root.innerText.includes('Recent'), 'simple Chats list');
+  panel.open = true;
+  check(panel.innerText.includes('4 chats') && panel.innerText.includes('1 unread chat'), 'chat totals');
   click('Closed');
   click('closed');
   check(opened[0] === 'closed', 'open closed conversation');
@@ -146,7 +151,8 @@ async function exercise(nav, sessions) {
   ctx.api = { origin: 'https://bridge.invalid', get(path, params) {
     return new Promise(resolve => calls.push({ path, params, resolve }));
   } };
-  click('Open');
+  click('Clear search');
+  panel.open = false;
   const input = find('input[type=search]');
   check(input.placeholder === 'Search for titles or text' && !find('.nav-search button[type=submit]') &&
     !find('.nav-search button:not([type])'), 'plain search box without submit button');
@@ -186,6 +192,10 @@ async function exercise(nav, sessions) {
   await Promise.resolve();
   listener(state, 'activity');
   check(root.innerText.includes('Archives') && !find('img'), 'safe results and stale query');
+  click('Open');
+  check(!find('.nav-link'), 'exclude archived messages and titles in open search');
+  click('Closed');
+  check(find('.nav-snippet') && panel.innerText.includes('2 results'), 'closed search shows both hits');
   const hit = [...root.querySelectorAll('a')].find(a => a.textContent.includes('<img> second'));
   check(hit && new URLSearchParams(hit.hash.slice(1)).get('message') === 'm & #4', 'message link');
   check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-bridge/ui/workspace.html' &&
@@ -237,6 +247,17 @@ async function exercise(nav, sessions) {
   more.focus();
   listener(state, 'activity');
   check(document.activeElement.getAttribute('aria-label') === more.getAttribute('aria-label'), 'retain focus');
+  state.activity.sessions.latest = { running: true, status: 'working',
+    agents: [{status:'running'}, {status:'queued'}, {status:'completed'}],
+    processes: [{status:'working'}, {status:'starting'}, {status:'exited'}] };
+  listener(state, 'activity');
+  const active = find('[aria-current]').closest('.nav-row');
+  check(active.innerText.includes('Hermes is typing'), 'typing during an active turn');
+  check(active.querySelector('.nav-unread').textContent === '2' &&
+    active.querySelector('[aria-label="1 active subagent"]')?.textContent === '1' &&
+    active.querySelector('[aria-label="2 active processes"]')?.textContent === '2' &&
+    new Set([...active.querySelectorAll('svg path')].map(path => path.getAttribute('d'))).size === 3,
+    'distinct icons and positive counts only');
   for (const width of [256, 300, 400]) {
     root.style.width = width + 'px';
     check(root.scrollWidth === root.clientWidth, 'controls overflow');
@@ -244,6 +265,12 @@ async function exercise(nav, sessions) {
       n.offsetHeight >= 40 && n.getBoundingClientRect().right <= root.getBoundingClientRect().right),
       'touch targets at width ' + width);
   }
+  state.activity.sessions.latest = {running:true, status:'waiting', requests:[{kind:'approval'}],
+    agents:[{status:'completed'}], processes:[{status:'exited'}]};
+  listener(state, 'activity');
+  check(!root.innerText.includes('Hermes is typing') && root.innerText.includes('Needs input') &&
+    find('[aria-current]').closest('.nav-row').querySelectorAll('svg').length === 1,
+    'waiting is not typing, finished work has no badges');
   let copied;
   Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text; } } });
   click('Options for ' + sessions[2].title);

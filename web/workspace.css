@@ -1,11 +1,11 @@
 :root {
-  color-scheme: light dark;
-  --paper: light-dark(#fff, #142629); --soft: light-dark(#eaf1ed,#203639);
-  --ink: light-dark(#142c2d,#e6f3ef); --muted: light-dark(#506364,#b3c9c6);
-  --line: light-dark(#ceded7,#385254); --teal: light-dark(#00685f,#88e3cb);
-  --accent: var(--teal); --danger: light-dark(#9b282b,#ffb9ae);
+  color-scheme: dark;
+  --paper:#191b21; --soft:#121419;
+  --ink:#eceef6; --muted:#a3aabc;
+  --line:#323540; --teal:#aabaff;
+  --accent:var(--teal); --danger:#ff9caa;
   --surface:var(--paper); --panel:var(--paper); --sage:var(--soft);
-  --on-accent: light-dark(white,#003831);
+  --on-accent:#111a40;
   color:var(--ink); background:var(--paper); font: 100%/1.45 system-ui, sans-serif;
 }
 * {box-sizing:border-box}
@@ -20,8 +20,8 @@ button.primary,button.primary:not(:disabled):hover {background:var(--accent);col
 a {color:var(--teal);text-underline-offset:.2em}
 input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid var(--line);border-radius:.6rem}
 #login,#desk {height:100vh;height:calc(100dvh - var(--titlebar-height,0px));padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#login {display:grid;overflow:auto;background:radial-gradient(ellipse at 10% 0%,#82dfc536, transparent 58%),var(--soft)}
-#connect, #preferences {width:min(calc(100% - 2rem),25rem);border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:1.5rem;padding:clamp(1.2rem,4vw,2rem);box-shadow:0 1rem 4rem #00252510}
+#login {display:grid;overflow:auto;background:radial-gradient(ellipse at 10% 0%,#738bff26, transparent 58%),var(--soft)}
+#connect, #preferences {width:min(calc(100% - 2rem),25rem);border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:1.5rem;padding:clamp(1.2rem,4vw,2rem);box-shadow:0 1rem 4rem #0506134d}
 #connect {display:flex; flex-direction:column; gap:.55rem;margin:auto}
 #opening {margin:auto;color:var(--muted)}
 #connect .brand {display:flex;align-items:center;gap:.6rem;font-weight:600;color:var(--teal)}
@@ -37,7 +37,21 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
 #desk {display:grid; grid-template-columns:minmax(17rem, min(26vw,21rem)) minmax(0,1fr)}
 #rail,#thread {min-height:0;min-width:0;display:flex;flex-direction:column}
 #rail {background:var(--soft);border-inline-end:1px solid var(--line)}
-#start {margin:0 .85rem .8rem}
+#start {margin:0 .85rem .8rem;background:#303959;color:#e3e9ff;padding:.52rem}
+#start:hover {background:#404c79;color:white}
+#model-effort {font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:34vw;color:var(--accent)}
+#title-tools button {font-size:.82rem;line-height:1.2;padding:.34rem .48rem}
+#title-tools #reload {font-size:1.1rem}
+#typing {font-size:.8rem;color:var(--muted);padding:.25rem 1.25rem}
+#typing::before {content:'';display:inline-block;background:var(--accent);border-radius:50%;width:.45rem;height:.45rem;margin-right:.5rem}
+#thread #compose {padding:0 clamp(.6rem,1.5vw,1.4rem) .85rem}
+#compose .composer-dock {max-width:none}
+@media (max-width:740px) {
+  html:has(#desk:not(.reading)) #title-tools {display:none}
+  #title-tools #model-effort {max-width:25vw}
+  #title-tools button {padding:.3rem}
+  #thread #compose {padding:.25rem .35rem .5rem}
+}
 #navigation,#transcript {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
 #activity,#compose {min-width:0; flex:none}
 #compose {max-height:50dvh;overflow:auto}
@@ -64,7 +78,7 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
 #preferences #voice-help,#preferences #alert-detail {margin:.4rem 0;font-size:.85rem}
 #preferences p {color:var(--muted);font-size:.92rem;overflow-wrap:anywhere}
 #disconnect {color:var(--danger);border-color:var(--line)}
-dialog::backdrop {background:#08192066}
+dialog::backdrop {background:#03050bad}
 #notice {position:fixed;inset:auto 1rem calc(1.2rem + env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;z-index:30;color:var(--paper);background:var(--ink);padding:.8rem 1.1rem;box-shadow:0 4px 20px #0002;border-radius:.9rem;overflow-wrap:anywhere}
 #notice.error {background:var(--danger)}
 @media(max-width: 740px){

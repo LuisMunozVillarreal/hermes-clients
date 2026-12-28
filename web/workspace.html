@@ -19,19 +19,19 @@
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="bridge" viewBox="0 0 100 100">
-      <rect width="100" height="100" rx="24" fill="#103c40"/>
-      <circle cx="59" cy="30" r="10" fill="#ffc580"/>
+      <rect width="100" height="100" rx="24" fill="#333757"/>
+      <circle cx="59" cy="30" r="10" fill="#ffd28d"/>
       <g fill="none" stroke-linecap="round">
-        <path stroke="#8ae8cc" stroke-width="4" d="M8 54Q23 49 31 35Q49 68 72 26Q78 42 95 47M42 48V59M57 46V59"/>
-        <path stroke="#e1fff2" stroke-width="6" d="M31 31V67M72 23V67M14 59H86"/>
-        <path stroke="#6cd5be" stroke-width="3.4" d="M40 68H59M48 76H65"/>
+        <path stroke="#abbeff" stroke-width="4" d="M8 54Q23 49 31 35Q49 68 72 26Q78 42 95 47M42 48V59M57 46V59"/>
+        <path stroke="#fafaff" stroke-width="6" d="M31 31V67M72 23V67M14 59H86"/>
+        <path stroke="#b5adff" stroke-width="3.4" d="M40 68H59M48 76H65"/>
       </g>
     </symbol>
 
   </svg>
 
   <main id="login">
-    <p id="opening" hidden role="status">Opening conversations…</p>
+    <p id="opening" hidden role="status">Opening chats…</p>
     <form id="connect" autocomplete="off">
       <div class="brand"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg>Hermes</div>
       <h1>Connections</h1>
@@ -50,10 +50,10 @@
   </main>
   <div id="desk" hidden>
     <aside id="rail">
-      <div class="bar"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg><h1>Conversations</h1>
+      <div class="bar"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg><h1>Chats</h1>
         <button id="inbox" title="Activity and requests" aria-label="Activity and requests">Activity</button></div>
-      <button id="start" class="primary">＋ New conversation</button>
-      <nav id="navigation" aria-label="Conversations"></nav>
+      <button id="start" class="primary">＋ New chat</button>
+      <nav id="navigation" aria-label="Chats"></nav>
       <div class="bar lower">
         <span id="connection" role="status"></span>
         <button id="archive" hidden>Calls &amp; SMS</button>
@@ -62,14 +62,16 @@
     </aside>
     <main id="thread">
       <div class="bar top">
-        <button id="back" aria-label="Back to conversations">‹</button>
-        <h1 dir="auto" id="title">New conversation</h1>
+        <button id="back" aria-label="Back to chats">‹</button>
+        <h1 dir="auto" id="title">New chat</h1>
+        <button id="model-effort" hidden></button>
         <button id="global" aria-label="Open activity centre">Activity</button>
         <button id="reload" title="Refresh" aria-label="Refresh">↻</button>
         <button id="commands" title="Command palette (Ctrl+K)" aria-label="Command palette">/</button>
       </div>
       <section id="activity" aria-label="Activity"></section>
       <section id="transcript" aria-label="Messages" tabindex="0"></section>
+      <div id="typing" role="status" hidden>Hermes is typing…</div>
       <section id="compose" aria-label="Compose a message"></section>
     </main>
   </div>

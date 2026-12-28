@@ -52,6 +52,62 @@ function browser(name, exercise) {
   });
 }
 
+browser('compact rows share the full transcript width with streaming text', () => {
+  root.style.width = '1400px';
+  state.messages = ['user','assistant'].map(role => ({id:role, role, text:'Line'}));
+  state.delta = 'Next';
+  mountTranscript(root, ctx);
+  for (const row of root.querySelectorAll('article,.live-turn')) {
+    check(row.offsetWidth >= root.clientWidth - 32, 'full width');
+    check(row.offsetHeight <= 60, 'compact line');
+  }
+});
+
+browser('only removes the verified leading gateway speaker from user content and actions', () => {
+  const text = '[speaker] Keep [speaker] here\n[other] hello';
+  const body = 'Keep [speaker] here\n[other] hello';
+  const inputs = [text, '[speaker](https://example.org)', '[speaker]: link', '[speaker]', '[other] hi', text];
+  state.messages = inputs.map((text,i) => ({id:String(i),role:i === 5 ? 'assistant' : 'user',text,speaker:'speaker'}));
+  Object.defineProperty(navigator, 'clipboard', {value:{writeText: value => calls.push(value)}});
+  ctx.compose = text => calls.push(text);
+  ctx.reply = message => calls.push(message.text);
+  mountTranscript(root, ctx);
+  check(root.querySelector('.turn-info').textContent.startsWith('You'), 'user label');
+  root.querySelectorAll('strong').forEach((el,i) => check(el.textContent === (i ? inputs[i] : body), 'speaker ' + i));
+  for (const label of ['Copy','Edit and resend','Reply','Select message','Copy selected']) button(label).click();
+  check(calls.length === 4 && calls.every((x,i) => x === (i === 3 ? 'You: ' : '') + body), 'clean actions');
+  check(state.messages[0].text === text, 'original history intact');
+});
+
+browser('tool-only replies disclose names without arguments and refresh with history', () => {
+  const message = {id:'m', role:'assistant', toolCalls:['read_file','mcp__tools__run',
+    {name:'secret',arguments:'private'}, 'terminal(private)', 'read_file']};
+  state.messages = [message];
+  mountTranscript(root, ctx);
+  const details = root.querySelector('details');
+  check(details && !details.open && details.querySelector('summary').innerText.includes('3'), 'collapsed count');
+  details.querySelector('summary').click();
+  check([...details.querySelectorAll('li')].map(li => li.textContent).join() === 'read_file,mcp__tools__run,read_file', 'ordered names');
+  check(!/secret|private/.test(root.textContent), 'no arguments');
+  emit('history');
+  check(details.isConnected && details.open, 'preserve expansion');
+  message.toolCalls = ['web_search'];
+  emit('history');
+  check(root.querySelector('details li').textContent === 'web_search', 'refresh names');
+});
+
+browser('missing audio keeps transcripts without exposing private errors or requesting empty ids', async () => {
+  const files = [{type:'audio/ogg', transcript:'keep me'}, {id:'gone',type:'audio/webm', transcript:'still here'}];
+  state.messages = [{id:'m', role:'user', files}];
+  ctx.api = {download: async id => { calls.push(id); throw Error('private'); }};
+  mountTranscript(root, ctx);
+  const [missing, gone] = root.querySelectorAll('.turn-file');
+  check(!missing.querySelector('button') && missing.innerText.includes('Audio unavailable'), 'no source');
+  await button('Play audio', gone).onclick();
+  check(gone.innerText.includes('Audio unavailable') && calls.join() === 'gone', 'failed request');
+  check(!root.innerText.includes('private') && /keep me.*still here/s.test(root.innerText), 'captions remain');
+});
+
 browser('renders visible rich history once, updates the stream and cleans up on switch', () => {
   state.messages = [
     {id:'m', role:'assistant', text:'Hello', reasoning:'hidden'},
@@ -95,7 +151,7 @@ browser('scrolls to first unread, keeps a reading anchor on prepend, and targets
   const top = y(turn(0));
   button('Load older messages').click();
   await Promise.resolve();
-  check(turn('older') && Math.abs(y(turn(0)) - top) < 2, 'retain anchor');
+  check(turn('older') && Math.abs(y(turn(0)) - top) < 2, `retain anchor: ${top}, ${y(turn(0))}, scroll ${root.scrollTop}`);
   ctx.jumpId = '12';
   emit('history');
   ctx.jumpId = null;
@@ -268,7 +324,10 @@ browser('previews attachments on request, controls audio, downloads the original
       observer.observe(trigger, {attributes:true, attributeFilter:['disabled']});
     });
   };
-  await preview(0);
+  let played;
+  HTMLMediaElement.prototype.play = async function () { played = this; };
+  await button('Play audio', cards[0]).onclick();
+  check(played && played === cards[0].querySelector('audio'), 'one click starts inline playback');
   const audio = root.querySelector('audio');
   const speed = root.querySelector('.turn-preview select');
   check(audio?.controls && audio.src.startsWith('blob:') && calls[0] === 'a', 'native audio via authenticated blob');

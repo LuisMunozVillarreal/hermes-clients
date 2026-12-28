@@ -32,17 +32,18 @@ function activeCount(items) {
 }
 
 function effortLabel({ reasoningEffort: requested, reasoningEffortWire: wire }) {
-  return wire && requested && wire !== requested ? `${wire} (requested ${requested})` : wire || requested;
+  if (wire) return requested && wire !== requested ? `${wire} (requested ${requested})` : wire;
+  return requested && requested !== 'none' ? `requested ${requested}` : requested;
 }
 
-function summary(work) {
-  const effort = work.reasoningEffortWire || work.reasoningEffort;
+function summary(work, includeModel = true) {
+  const effort = work.reasoningEffortWire || effortLabel(work);
   const { tool, contextTokens, contextLimit, model, requests } = work;
   const percentage = Number.isFinite(contextTokens) && contextLimit > 0
     ? `${Math.round(100 * contextTokens / contextLimit)}% context` : '';
   const agents = activeCount(work.agents), processes = activeCount(work.processes);
-  return [requests?.length ? 'Needs attention' : '', status(work), tool, percentage, model,
-    effort ? `Reasoning: ${effort}` : '',
+  return [requests?.length ? 'Needs attention' : '', status(work), tool, percentage, includeModel && model,
+    includeModel && effort ? `Reasoning: ${effort}` : '',
     agents ? `Subagents: ${agents}` : '', processes ? `Processes: ${processes}` : '']
     .filter(Boolean).join(' · ');
 }
@@ -110,6 +111,15 @@ function preferences(ctx) {
   };
 }
 
+const localCommands = [
+  { name: '/schedule', description: 'Schedule a message' },
+  { name: '/quickvoice', description: 'Record and send after silence' },
+  { name: '/queue', description: 'Send after the current turn', busy: true },
+  { name: '/steer', description: 'Guide the current turn', busy: true },
+  { name: '/interrupt', description: 'Interrupt the current turn', busy: true },
+];
+const isLocal = name => localCommands.some(command => command.name === name);
+
 function matching(commands, query) {
   const term = query.toLowerCase().trimStart();
   return (commands ?? []).map(item => ({ ...item, name: item.name.startsWith('/') ? item.name : `/${item.name}` }))
@@ -123,7 +133,20 @@ export function mountActivity(root, ctx) {
   const { data, save } = preferences(ctx);
   const current = () => state.current?.id;
   const workFor = id => ({cost: state.sessions.find(s => s.id === id)?.cost, ...state.activity.sessions?.[id]});
+  function commands() {
+    const busy = workFor(current()).running;
+    return [...localCommands.filter(item => !item.busy || busy),
+      ...matching(state.activity.commands, '').filter(item => !isLocal(item.name))];
+  }
   const title = id => state.sessions.find(item => item.id === id)?.title || id;
+  const picker = document.getElementById('model-effort');
+  const modelName = el('span');
+  const effort = el('span');
+  if (picker) {
+    picker.type = 'button';
+    picker.onclick = () => showModelPicker(current());
+    picker.setAttribute('aria-haspopup', 'dialog');
+  }
   const strip = button('', () => detail(current()));
   strip.className = 'act-summary';
   const dialog = el('dialog');
@@ -252,18 +275,37 @@ export function mountActivity(root, ctx) {
     return list;
   }
 
-  function settings(session, currentModel) {
+  function settings(session) {
+    const currentModel = el('small');
     const model = field('Model ID');
     const level = el('select', new Option('Choose level', ''));
     level.setAttribute('aria-label', 'Reasoning level');
     for (const name of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
       level.add(new Option(name, name));
     }
-    return el('div', el('h3', 'Model and reasoning'), currentModel,
+    let edited = false;
+    level.onchange = () => { edited = !!level.value; };
+    const node = el('div', el('h3', 'Model and reasoning'), currentModel,
       row(model, control('Set model', () => model.value.trim()
         ? act(session, 'model', { model: model.value.trim() }) : report('Enter a model ID.'))),
       row(level, control('Set reasoning', () => level.value
         ? act(session, 'reasoning', { level: level.value }) : report('Choose a reasoning level.'))));
+    return { node, update(work) {
+      currentModel.textContent = modelLabel(work);
+      if (!edited) level.value = work.reasoningEffortWire || work.reasoningEffort || '';
+    } };
+  }
+
+  function modelLabel(work) {
+    return `Current: ${show(work.model)} · Reasoning: ${show(effortLabel(work))}`;
+  }
+
+  function showModelPicker(id) {
+    if (!id) return;
+    const form = settings(id);
+    panel(title(id), form.node);
+    refresh = () => form.update(workFor(id));
+    refresh();
   }
 
   function detail(id) {
@@ -273,12 +315,12 @@ export function mountActivity(root, ctx) {
       close();
       try { await ctx.open(id); } catch { ctx.notify('Could not open thread.', true); }
     });
-    const currentModel = el('small');
-    panel(title(id), row(button('All activity', overview), open), el('small', id), requests, facts, settings(id, currentModel));
+    const form = settings(id);
+    panel(title(id), row(button('All activity', overview), open), el('small', id), requests, facts, form.node);
     let previous;
     refresh = () => {
       const work = workFor(id);
-      currentModel.textContent = `Current: ${show(work.model)} · Reasoning: ${show(effortLabel(work))}`;
+      form.update(work);
       // Repeated snapshots shouldn't reset in-progress answers.
       const signature = JSON.stringify(work.requests);
       if (signature !== previous) {
@@ -304,6 +346,7 @@ export function mountActivity(root, ctx) {
   async function runCommand(session, value) {
     const text = value.trim();
     if (!/^\/[^/\s]+(?: [^\r\n]*)?$/.test(text)) return report('Enter a slash command.');
+    if (isLocal(text.split(' ')[0])) return insert(text);
     if (!await act(session, 'command', { text })) return;
     // Don't retain arguments, process output or errors in command history.
     const name = text.split(' ')[0];
@@ -401,7 +444,7 @@ export function mountActivity(root, ctx) {
       index = 0;
       list.replaceChildren();
       for (const tab of filters.children) tab.setAttribute('aria-pressed', tab.textContent === filter);
-      const matches = matching(state.activity.commands, query.value);
+      const matches = matching(commands(), query.value);
       const names = filter === 'Favorites' ? data.favorites : filter === 'History' ? data.history : null;
       const items = names ? names.map(name => matches.find(item => item.name === name)).filter(Boolean) : matches;
       for (const { name, description, usage } of items) {
@@ -461,13 +504,30 @@ export function mountActivity(root, ctx) {
   }
   document.addEventListener('keydown', shortcut);
 
+  function hidePicker() {
+    if (!picker) return;
+    picker.hidden = true;
+    picker.replaceChildren();
+    picker.removeAttribute('aria-label');
+    picker.removeAttribute('title');
+  }
+
   function update() {
     offline.hidden = state.online;
     lockControls();
     bar.hidden = !current() && state.online;
-    strip.classList.toggle('act-attention', !!workFor(current()).requests?.length);
+    const work = workFor(current());
+    if (picker && current()) {
+      modelName.textContent = work.model || 'Model unknown';
+      effort.textContent = ` · ${work.reasoningEffortWire || effortLabel(work) || 'Effort unknown'}`;
+      picker.title = `${state.online ? '' : 'Offline. Last known. '}${modelLabel(work)}`;
+      picker.setAttribute('aria-label', `Change model and reasoning. ${picker.title}`);
+      if (modelName.parentNode !== picker) picker.replaceChildren(modelName, effort);
+      picker.hidden = false;
+    } else hidePicker();
+    strip.classList.toggle('act-attention', !!work.requests?.length);
     strip.disabled = !current();
-    strip.textContent = !state.online ? 'Offline' : current() ? summary(workFor(current())) : 'New chat';
+    strip.textContent = !state.online ? 'Offline' : current() ? summary(work, !picker) : 'New chat';
     strip.title = `${strip.textContent}. Thread details`;
     if (dialog.open) refresh?.();
   }
@@ -483,7 +543,7 @@ export function mountActivity(root, ctx) {
     dismiss();
     const value = editor.value;
     if (!/^\/[^/\s]*$/.test(value) || event.isComposing) return;
-    for (const { name, description } of matching(state.activity.commands, value).slice(0, 6)) {
+    for (const { name, description } of matching(commands(), value).slice(0, 6)) {
       const item = button(name, () => {
         dismiss();
         if (editor.value !== value || !editor.isConnected) return;
@@ -535,6 +595,8 @@ export function mountActivity(root, ctx) {
     delete ctx.palette;
     delete ctx.showActivity;
     close();
+    hidePicker();
+    if (picker) picker.onclick = null;
     dialog.remove();
     root.replaceChildren();
   };

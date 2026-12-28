@@ -32,7 +32,7 @@ if (!process.versions.electron) {
 }
 
 const { once } = require('node:events');
-const { app, globalShortcut, net, Menu, BrowserWindow } = require('electron');
+const { app, globalShortcut, net, Menu } = require('electron');
 
 async function media(evaluate, constraints) {
   return evaluate(`navigator.mediaDevices.getUserMedia(${JSON.stringify(constraints)}).then(stream => {
@@ -42,7 +42,8 @@ async function media(evaluate, constraints) {
 }
 
 function click(id, window) {
-  const item = Menu.getApplicationMenu().getMenuItemById(id);
+  const { appItems, groups } = commands();
+  const item = Menu.buildFromTemplate([...appItems, ...groups]).getMenuItemById(id);
   assert.ok(item && item.enabled, id);
   item.click({}, window);
 }
@@ -250,7 +251,7 @@ async function checkConnections(window, evaluate) {
       return field('connect').onsubmit(new Event('submit'));
     };
     joinServer('http://LOCALHOST:8011/')`);
-  assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Conversations');
+  assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Chats');
   assert.equal(await evaluate(`field('desk').hidden`), false);
   assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
   // Wait for the draft to load from IndexedDB before testing quick entry.
@@ -320,8 +321,9 @@ async function check(window) {
   assert.equal(await evaluate('navigator.windowControlsOverlay?.visible'), true);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-titlebar')).webkitAppRegion`), 'drag');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-menu')).webkitAppRegion`), 'no-drag');
-  const menu = Menu.getApplicationMenu();
-  const shown = once(menu, 'menu-will-show');
+  assert.equal(await evaluate(`document.querySelector('#desktop-menu').getAttribute('aria-expanded')`), 'false');
+  window.focus();
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))`);
   const point = await evaluate(`(() => {
     const { x, y, width, height } = document.querySelector('#desktop-menu').getBoundingClientRect();
     return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
@@ -329,13 +331,48 @@ async function check(window) {
   for (const type of ['mouseDown', 'mouseUp']) {
     page.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
   }
-  await shown;
-  menu.closePopup(window);
-  assert.ok(!menu.getMenuItemById('basic'));
-  assert.equal(menu.getMenuItemById('connections').label, 'Settings…');
-  for (const label of ['Hermes', 'Draft', 'Window', 'Desktop']) {
-    assert.ok(menu.items.some(item => item.label === label && item.submenu), label);
-  }
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))`);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('role')`), 'menuitem');
+  const labels = await evaluate(`document.querySelector('#desktop-actions').innerText`);
+  assert.match(labels, /Settings/);
+  assert.doesNotMatch(labels, /Draft|Show Hermes|New window|New floating assistant|Inbox/i);
+  const press = async keyCode => {
+    await evaluate(`window.keyReleased = new Promise(resolve =>
+      window.addEventListener('keyup', () => resolve(), {capture:true, once:true})); void 0`);
+    for (const type of ['keyDown', 'keyUp']) page.sendInputEvent({type, keyCode});
+    await evaluate('keyReleased');
+  };
+  await press('End');
+  assert.equal(await evaluate(`document.activeElement.innerText`), 'Quit');
+  await press('Down');
+  assert.equal(await evaluate(`document.activeElement.innerText`), 'Settings…');
+  await press('Escape');
+  assert.equal(await evaluate(`document.activeElement.id`), 'desktop-menu');
+  assert.equal(await evaluate(`document.querySelector('#desktop-actions').matches(':popover-open')`), false);
+  await press('Up');
+  await press('Up');
+  assert.equal(await evaluate(`document.activeElement.id`), 'desktop-pin');
+  await evaluate(`document.activeElement.click()`);
+  assert.equal(window.isAlwaysOnTop(), false, 'synthetic clicks cannot run desktop commands');
+  await press('Up');
+  await press('Up');
+  const activated = once(page.ipc, 'bridge:menu');
+  await press('Space');
+  assert.equal((await activated)[1], 'pin');
+  assert.equal(await evaluate(`document.activeElement.id`), 'desktop-menu');
+  assert.equal(window.isAlwaysOnTop(), true, 'trusted keyboard activation');
+  window.setAlwaysOnTop(false);
+  assert.equal(await evaluate(`document.querySelector('#title-tools')?.childElementCount`), 0);
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
+  await evaluate(`window.originalTitle = document.querySelector('#title').textContent;
+    document.querySelector('#desk').hidden = false;
+    document.querySelector('#title').textContent = '<Chat>'`);
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').innerHTML`), '&lt;Chat&gt;');
+  await evaluate(`document.querySelector('#desk').hidden = true;
+    document.querySelector('#title').textContent = originalTitle`);
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
+  if (process.platform !== 'darwin') assert.equal(Menu.getApplicationMenu(), null);
+  if (process.argv.includes('--titlebar-only')) return;
   assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
   assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['certificate', 'notify', 'onAction', 'openExternal', 'update']);
@@ -367,16 +404,10 @@ async function check(window) {
   await evaluate('unsubscribe()');
   if (process.argv.includes('--isolated-x11')) await checkX11(window, evaluate);
 
-  const created = once(app, 'browser-window-created');
-  click('float', window);
-  const [, assistant] = await created;
-  await once(assistant.webContents, 'did-finish-load');
-  assert.equal(BrowserWindow.getAllWindows().length, 2);
-  assert.ok(assistant.isAlwaysOnTop() && assistant.isResizable());
-  click('opacity-75', assistant);
-  if (process.platform === 'win32') assert.ok(Math.abs(assistant.getOpacity() - 0.75) < 0.01);
+  click('opacity-75', window);
+  if (process.platform === 'win32') assert.ok(Math.abs(window.getOpacity() - 0.75) < 0.01);
   if (process.argv.includes('--isolated-x11')) {
-    const id = String(assistant.getNativeWindowHandle().readUInt32LE());
+    const id = String(window.getNativeWindowHandle().readUInt32LE());
     const { execFile } = require('node:child_process');
     const xprop = require('node:util').promisify(execFile);
     const deadline = Date.now() + 2000;
@@ -386,8 +417,6 @@ async function check(window) {
     } while (!value.includes('CARDINAL') && Date.now() < deadline);
     assert.ok(value.includes(String(Math.round(0xffffffff * 0.75))), value);
   }
-  assert.equal(assistant.webContents.getURL(), 'bridge://app/workspace.html');
-  assistant.destroy();
 
   assert.equal(await evaluate('document.title'), 'Hermes');
   assert.equal(await evaluate('document.styleSheets.length > 0'), true);
@@ -421,4 +450,4 @@ app.once('browser-window-created', (_, window) => {
     setImmediate(() => check(window).then(() => app.quit(), fail));
   });
 });
-require('./main.cjs');
+const { commands } = require('./main.cjs');

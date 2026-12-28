@@ -28,7 +28,7 @@ async function client(width) {
   await page.goto(origin + '/api/plugins/hermes-bridge/ui/workspace.html');
   await page.locator('#navigation').waitFor();
   assert.equal(await page.isVisible('#login'), false);
-  assert.equal(await page.locator('#rail h1').textContent(), 'Conversations');
+  assert.equal(await page.locator('#rail h1').textContent(), 'Chats');
   assert.ok(await page.isVisible('#start'));
   assert.equal(await page.isVisible('#archive'), width === 375);
   if (width === 375) {
@@ -42,6 +42,11 @@ async function client(width) {
 }
 try {
   const desktop = await client(1200);
+  await desktop.fill('#compose textarea', '/schedule');
+  assert.equal(await desktop.locator('.act-suggestions button').first().getAttribute('data-name', {timeout:2500}), '/schedule');
+  await desktop.press('#compose textarea', 'Enter');
+  await desktop.locator('#compose input[type=datetime-local]').waitFor({timeout:2500});
+  await desktop.getByRole('button', {name:'Clear time'}).click();
   await desktop.click('#settings');
   const silence = desktop.locator('#voice-silence');
   await desktop.waitForFunction(() => !document.getElementById('voice-silence').disabled);

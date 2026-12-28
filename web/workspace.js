@@ -142,6 +142,17 @@ function mount(ctx, hello, token) {
   const ac = new AbortController();
   const on = (target, name, fn) => target.addEventListener(name, fn, {signal:ac.signal});
   const disposers = [];
+  const tools = $('title-tools');
+  if (desktop && tools) {
+    const top = $('title').parentElement;
+    const controls = [...top.children];
+    tools.append(...controls.filter(el => el !== $('title')));
+    top.hidden = true;
+    disposers.push(() => {
+      top.append(...controls);
+      top.hidden = false;
+    });
+  }
   Object.assign(ctx, {root:$('desk'), external, download, onVoiceSent:() => host?.voiceSent?.()});
   shutdown = () => {
     host?.remember?.(null);
@@ -155,6 +166,9 @@ function mount(ctx, hello, token) {
     ctx.close();
     host?.update?.({connected:false, unread:0, running:0, agents:0, processes:0, approvals:0, questions:0});
     for (const id of ['navigation','activity','transcript','compose']) $(id).replaceChildren();
+    $('title').textContent = 'New chat';
+    $('typing').hidden = true;
+    $('model-effort').hidden = true;
     $('preferences').close();
     $('desk').hidden = true;
     $('login').hidden = false;
@@ -162,9 +176,11 @@ function mount(ctx, hello, token) {
     document.title = 'Hermes';
     active = shutdown = null;
   };
-  function presence() {
+  function presence(refreshActivity = false) {
     const session = reading() ? state.current?.id ?? null : null;
-    if (state.online) api.post('/presence', {session,device}).catch(() => {});
+    if (state.online) api.post('/presence', {session,device}).then(() => {
+      if (refreshActivity && session && !stopped && state.current?.id === session) return ctx.activity();
+    }).catch(() => {});
   }
   function trackRead() {
     clearTimeout(readingTimer);
@@ -193,7 +209,7 @@ function mount(ctx, hello, token) {
     if (!$('alerts').checked || event.quiet || (reading() && state.current?.id === event.session) ||
         session?.snooze > Date.now() / 1000 || host?.configureAlerts) return;
     const title = 'Hermes';
-    const body = event.type === 'done' ? 'A reply is ready.' : 'A conversation needs your attention.';
+    const body = event.type === 'done' ? 'A reply is ready.' : 'A chat needs your attention.';
     if (host?.notify) host.notify({title,body,session:event.session});
     else if (window.Notification?.permission === 'granted') {
       const notification = new Notification(title, {body,tag:`bridge-${event.session}`});
@@ -338,10 +354,13 @@ function mount(ctx, hello, token) {
       $('desk').classList.add('reading');
       const hash = data.current ? '#session=' + encodeURIComponent(data.current.id) : '#';
       history.replaceState(null, '', hash);
-      presence();
+      presence(true);
     }
-    if (['sessions','open','new'].includes(reason)) $('title').textContent = data.current?.title || 'New conversation';
+    if (['sessions','open','new'].includes(reason)) $('title').textContent = data.current?.title || 'New chat';
     if (['sessions','activity','connection'].includes(reason)) showCounts(data);
+    const work = data.current && data.activity.sessions[data.current.id];
+    const activeTurn = data.delta || (work?.running && !['queued','waiting'].includes(work.status));
+    $('typing').hidden = !(data.online && data.current && activeTurn && !work?.requests?.length);
     if (reason === 'history') trackRead();
   });
   for (const [id, fn] of [['compose',mountComposer],['transcript',mountTranscript],['activity',mountActivity],['navigation',mountNavigation]]) {

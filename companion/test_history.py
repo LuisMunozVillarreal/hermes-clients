@@ -64,6 +64,17 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             require_compression_lease=False,
         )
 
+    async def test_unpinned_closed_chats_exclude_hidden_and_child_sessions(self):
+        from tests.fixtures.storage_seed import seed_session
+
+        seed_session(self.store, "closed", "cli", archived=True)
+        seed_session(self.store, "hidden", "cli", hidden=True, archived=True)
+        seed_session(self.store, "child", "cli", parent_session_id="a", archived=True)
+        sessions = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        self.assertEqual(set(sessions), {"a", "closed"})
+        self.assertTrue(sessions["closed"]["closed"])
+        self.assertFalse(sessions["closed"]["writable"])
+
     async def test_every_session_including_pins_beyond_the_first_window(self):
         from tests.fixtures.storage_seed import seed_session
 
@@ -139,6 +150,62 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("user", "Actual question", "notice")
         refreshed, = (await self.bridge.sessions(session="notice"))["sessions"]
         self.assertEqual(refreshed["title"], "Actual question")
+
+    async def test_gateway_voice_uses_admitted_bytes_not_text(self):
+        import hashlib
+        import wave
+        from companion.media import Media
+        from tests.fixtures.storage_seed import settle_claim
+
+        root = self.directory / "native-inputs"
+        path = self.directory / "private.wav"
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            wav.writeframes(bytes(3200))
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        retained = root / digest / path.name
+        retained.parent.mkdir(parents=True)
+        path.rename(retained)
+        ref = {"path": str(retained), "sha256": digest, "size": len(data)}
+        payload = {"text": "", "native_text_v1": {"message_type": "voice", "media": [ref],
+                   "source": {"user_name": "speaker"},
+                   "event": {"message_id": "42", "media_types": ["audio/wav"]}}}
+        epoch = self.store.runtime.begin_epoch(instance_id="voice")
+        self.store.admissions.admit(epoch=epoch, session_id="a", principal_id="messaging:fixture",
+                                    request_id="42", payload=payload)
+        settle_claim(self.store, self.store.admissions.claim(epoch=epoch, session_id="a"), "completed")
+        self.append("user", '"hello"\n[User sent audio: /private/wrong.wav]\n\n[speaker] (The user sent a message with no text content)', platform_message_id="42")
+        self.append("user", f"[User sent audio: {retained}]", platform_message_id="43")
+        media = Media(self.directory / "bridge")
+        with patch("gateway.session_ingress_media.native_inputs_store", return_value=root):
+            page = await self.bridge.history("a")
+            self.assertNotIn("/private", str(page))
+            self.assertNotIn(str(root), str(page))
+            real, spoof = await media.decorate("a", page["messages"])
+            self.assertFalse(spoof.get("files"))
+            self.assertTrue(real.get("files"))
+            self.assertEqual(real["text"], '"hello"')
+            clip, = real["files"]
+            self.assertEqual(clip["type"], "audio/wav")
+            self.assertEqual(Path((await media.get(clip["id"]))["path"]).read_bytes(), data)
+            self.assertEqual((await self.bridge.history("a"))["messages"], page["messages"])
+            self.assertFalse((await self.bridge.sessions("wrong.wav"))["matches"])
+
+    async def test_only_valid_tool_names_survive_paging(self):
+        calls = ({"function": {"name": "read_file", "arguments": "private"}, "id": "private"},
+                 {"function": {"name": "/private"}}, {"name": "lookup", "arguments": "private"})
+        first = self.append("assistant", None, tool_calls=calls)
+        self.append("tool", "private")
+        self.append("assistant", "private", tool_calls=calls, display_kind="hidden")
+        last = self.append("assistant", "Checking", tool_calls=calls)
+        pages = [page async for page in self.bridge._pages("a", limit=1)]
+        messages = [m for page in pages for m in page["messages"]]
+        self.assertEqual([m["id"] for m in messages], [last, first])
+        self.assertEqual([m["text"] for m in messages], ["Checking", ""])
+        self.assertEqual([m["toolCalls"] for m in messages], [["read_file", "lookup"]] * 2)
+        self.assertNotIn("private", str(messages))
+        await self.bridge.meta("a", {"readId": first})
 
     async def test_history_follows_opaque_cursors_through_non_chat_pages(self):
         from persistence.conversation.messages import NewMessage
