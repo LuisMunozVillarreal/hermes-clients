@@ -1,7 +1,7 @@
-# Hermes Bridge
+# Hermes Clients
 
-- `apps/hermes-bridge` — Android + receiver stack ("Hermes Bridge") for
-  private calls/SMS archiving with authenticated HTTPS and optional embedded
-  WireGuard routing.
+The [Android app](android/README.md) archives calls and SMS through a [private HTTPS receiver](receiver/README.md), with optional WireGuard routing.
 
-[Build and setup](apps/hermes-bridge/README.md)
+Each client lives at the repository root. `desktop/` and `web/` are reserved for the desktop and browser clients. The Android project lives in `android/`. `docs/` contains the acceptance criteria and `tools/` contains the APK checks.
+
+Run `make help` for build and test commands. The Android application IDs, receiver environment variables and `X-Bridge-Environment` header stay unchanged for compatibility with existing installations.
