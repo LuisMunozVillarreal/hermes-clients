@@ -2,6 +2,10 @@
 
 The Hermes Clients Android app archives calls and SMS with an authenticated private HTTPS receiver and optional embedded WireGuard routing. It contains no Live Voice integration.
 
+## Recorded emulator acceptance
+
+[Emulator acceptance](../docs/emulator-acceptance.md) exercises the installed Android app against an isolated receiver. GitHub Actions retains the tested emulator APK, per-journey videos and reports for seven days. The `.ci` package uses a public test signer and is not a user-app upgrade.
+
 ## Data and history
 
 Hermes Clients syncs calls and SMS to a persistent archive.
