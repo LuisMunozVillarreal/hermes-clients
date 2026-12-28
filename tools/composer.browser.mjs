@@ -1,0 +1,368 @@
+// Install the pinned browser driver with npm ci in rich-build first.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test, before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const { chromium } = createRequire(new URL('../rich-build/package.json', import.meta.url))('playwright-core');
+let browser;
+before(async () => {
+  const chrome = execFileSync('sh', ['-c', 'command -v google-chrome || command -v chromium || true'], { encoding: 'utf8' }).trim();
+  browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || chrome || chromium.executablePath(),
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
+});
+after(() => browser?.close());
+
+async function fixture(t) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 560 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main id="compose"></main>' });
+    if (!['/composer.css', '/composer.js', '/outbox.js'].includes(path)) return route.abort();
+    const asset = fileURLToPath(new URL(`../web${path}`, import.meta.url));
+    return existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
+  });
+  await page.goto('https://bridge.test/');
+  return page;
+}
+
+test('draft and staged File survive reopening, isolated by identity and session', async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { openOutbox } = await import('/outbox.js');
+    let box = await openOutbox('first');
+    const file = new File(['bytes'], 'test.txt');
+    await box.save(null, { text: 'new chat', files: [{ file, voice: false }] });
+    await box.save('null', { text: 'existing chat', files: [] });
+    box.close();
+    box = await openOutbox('first');
+    const draft = await box.load(null);
+    const other = await openOutbox('second');
+    return [draft.text, draft.files[0].file.name, await draft.files[0].file.text(),
+      (await box.load('null')).text, await other.load(null)];
+  });
+  assert.deepEqual(result, ['new chat', 'test.txt', 'bytes', 'existing chat', undefined]);
+});
+test('an uncertain send blocks its chat across reload and only explicit retry reuses uploads', async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { openOutbox } = await import('/outbox.js');
+    let box = await openOutbox('me');
+    const calls = [];
+    const ctx = {
+      state: { online: false },
+      api: { upload: async (file, voice) => {
+        calls.push([file.name, voice]);
+        return { id: 'uploaded' };
+      } },
+      send: async payload => {
+        calls.push(payload);
+        if (calls.length === 2) throw { uncertain: true, offline: true };
+        return { status: 'accepted' };
+      },
+    };
+    const draft = { text: 'first', files: [{ file: new File(['data'], 'mic.webm'), voice: true }], replyTo: '7' };
+    await box.save('a', draft);
+    await box.enqueue('a', draft, 'steer');
+    for (const session of ['a', 'b']) await box.enqueue(session, { text: 'next', files: [] }, 'queue');
+    await box.flush(ctx);
+    const offline = [calls.length, await box.load('a'), (await box.list()).length];
+    await Promise.all([box.flush(Object.assign(ctx, { state: { online: true } })), box.flush(ctx)]);
+    box.close();
+    box = await openOutbox('me');
+    await box.flush(ctx);
+    const held = await box.list();
+    const before = calls.length;
+    await box.resolve(held[0], 'retry');
+    await box.flush(ctx);
+    return { offline, status: held.map(item => item.status), before, calls, left: await box.list() };
+  });
+  assert.deepEqual(result.offline, [0, undefined, 3]);
+  assert.deepEqual(result.status, ['uncertain', 'queued']);
+  assert.equal(result.before, 3);
+  const [upload, first, other, retry, next] = result.calls;
+  assert.deepEqual(upload, ['mic.webm', true]);
+  assert.deepEqual(first, { requestId: first.requestId, session: 'a', text: 'first', mode: 'steer', replyTo: '7', files: ['uploaded'] });
+  assert.equal(other.session, 'b');
+  assert.notEqual(first.requestId, retry.requestId);
+  assert.deepEqual(retry, { ...first, requestId: retry.requestId });
+  assert.equal(next.text, 'next');
+  assert.deepEqual(result.left, []);
+});
+test('missed schedule needs approval, known offline preserves ID, stale controls cannot delete retries', async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { openOutbox } = await import('/outbox.js');
+    const box = await openOutbox('me');
+    const calls = [];
+    const ctx = { state: { online: true }, send: async payload => {
+      calls.push(payload);
+      if (calls.length === 1) throw { offline: true };
+      return { status: 'accepted' };
+    } };
+    await box.enqueue(null, { text: 'late', files: [] }, 'queue', 1);
+    await box.flush(ctx);
+    const [item] = await box.list();
+    await box.resolve(item, 'retry');
+    await box.resolve(item, 'discard');
+    await box.flush(ctx);
+    await box.flush(ctx);
+    return [item.status, calls, await box.list()];
+  });
+  const [status, calls, left] = result;
+  assert.equal(status, 'expired');
+  assert.equal(calls.length, 2);
+  assert.equal('at' in calls[0], false);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.deepEqual(left, []);
+});
+async function mounted(t) {
+  const page = await fixture(t);
+  await page.addStyleTag({ url: '/composer.css' });
+  await page.evaluate(async () => {
+    const { mountComposer } = await import('/composer.js');
+    window.calls = [];
+    window.uploads = [];
+    window.actions = [];
+    window.notices = [];
+    window.ctx = {
+      identity: 'fixture',
+      state: { online: false, current: { id: 'a', writable: true }, sessions: [],
+        activity: { sessions: { a: { running: true } } } },
+      notify: text => notices.push(text),
+      subscribe(fn) { window.emit = reason => fn(this.state, reason); return () => {}; },
+      send: async payload => { calls.push(payload); return { status: 'accepted' }; },
+      action: async payload => { actions.push(payload); return {}; },
+      api: { upload: async (file, voice) => {
+        uploads.push([file.name, file.size, voice]);
+        return { id: file.name };
+      } },
+      onVoiceSent() { window.voiceSent = true; },
+    };
+    window.mount = () => { window.cleanup = mountComposer(document.querySelector('#compose'), ctx); };
+    window.chat = id => { ctx.state.current = { id, writable: true }; emit('open'); };
+    mount();
+  });
+  await page.waitForSelector('textarea:enabled');
+  return page;
+}
+
+test('mobile dock restores per-chat reply and files, then flushes the chosen mode and schedule', async t => {
+  const page = await mounted(t);
+  const input = page.locator('textarea');
+  await input.fill('original');
+  await page.evaluate(async () => {
+    ctx.reply({ id: 'm1', text: 'reply target' });
+    for (const type of ['paste', 'drop']) {
+      const data = new DataTransfer();
+      data.items.add(new File(['bytes'], type + '.txt'));
+      const options = { bubbles: true, cancelable: true, clipboardData: data, dataTransfer: data };
+      const event = type === 'paste' ? new ClipboardEvent(type, options) : new DragEvent(type, options);
+      document.querySelector('textarea').dispatchEvent(event);
+    }
+  });
+  await page.getByText('drop.txt', { exact: false }).first().waitFor();
+  await page.evaluate(() => chat('b'));
+  await input.fill('different');
+  await page.evaluate(() => chat('a'));
+  await page.waitForFunction(() => document.querySelector('textarea').value === 'original');
+  await page.getByText('paste.txt', { exact: false }).first().waitFor();
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await page.locator('[type=datetime-local]').fill('2099-04-01T08:20');
+  await page.locator('select').selectOption('interrupt');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await input.press('Enter');
+  await page.getByText(/Outbox/).first().waitFor();
+  assert.equal(await page.evaluate(() => calls.length), 0);
+  await page.evaluate(async () => { cleanup(); ctx.state.online = true; mount(); await ctx.flush(); });
+  const [calls, uploads, when] = await page.evaluate(() => [window.calls, window.uploads, new Date('2099-04-01T08:20').getTime() / 1000]);
+  assert.deepEqual(uploads, [['paste.txt', 5, false], ['drop.txt', 5, false]]);
+  assert.deepEqual(calls, [{ requestId: calls[0].requestId, session: 'a', mode: 'interrupt',
+    replyTo: 'm1', text: 'original', files: ['paste.txt', 'drop.txt'], at: when }]);
+});
+test('slash actions never enter the chat queue, even offline', async t => {
+  const page = await mounted(t);
+  const input = page.locator('textarea');
+  await input.fill('/model something');
+  await input.press('Enter');
+  await page.waitForFunction(() => notices.length || !document.querySelector('textarea').value);
+  assert.equal(await input.inputValue(), '/model something');
+  await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
+  await input.press('Enter');
+  await page.waitForFunction(() => !document.querySelector('textarea').value);
+  assert.deepEqual(await page.evaluate(() => [actions, calls]), [[{ session: 'a', action: 'command', text: '/model something' }], []]);
+});
+test('hold releases to a draft, Cancel discards, and Send now sends only the new recording', async t => {
+  const page = await mounted(t);
+  const mic = page.getByRole('button', { name: 'Hold to record' });
+  await page.locator('textarea').fill('private draft');
+  await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
+  await mic.hover();
+  await page.mouse.down();
+  await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:01');
+  await page.mouse.up();
+  await page.getByText(/voice-.*webm/).first().waitFor();
+  assert.deepEqual(await page.evaluate(() => uploads), []);
+  await page.evaluate(() => ctx.record(true));
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).waitFor({ state: 'hidden' });
+  await page.evaluate(() => ctx.record(true));
+  await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:01');
+  await page.getByRole('button', { name: 'Send now', exact: true }).click();
+  await page.waitForFunction(() => window.voiceSent);
+  const [sent, files] = await page.evaluate(() => [calls, uploads]);
+  assert.equal(files.length, 1);
+  assert.ok(files[0][1] > 100 && files[0][2]);
+  assert.equal(sent[0].text, '');
+  assert.equal(await page.locator('textarea').inputValue(), 'private draft');
+  assert.equal(await page.getByText(/voice-.*webm/).count(), 1);
+});
+test('an interrupted recording returns as an unsent draft, never an automatic send', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => ctx.quickVoice());
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await page.getByText(/voice-.*webm/).first().waitFor({ timeout: 3000 });
+  await page.evaluate(() => { cleanup(); mount(); });
+  await page.getByText(/voice-.*webm/).first().waitFor({ timeout: 3000 });
+  assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
+});
+test('quick voice waits through silence, detects sound then sends once after the saved delay', async t => {
+  const page = await mounted(t);
+  const silence = page.getByRole('spinbutton', { name: /silence/i });
+  assert.equal(await silence.inputValue(), '3');
+  await silence.fill('1');
+  await silence.press('Tab');
+  await page.evaluate(async () => {
+    cleanup();
+    ctx.state.online = true;
+    mount();
+    window.audio = new AudioContext();
+    window.sink = audio.createMediaStreamDestination();
+    navigator.mediaDevices.getUserMedia = async () => sink.stream;
+    window.haptics = [];
+    navigator.vibrate = ms => haptics.push(ms);
+  });
+  await page.waitForSelector('textarea:enabled');
+  assert.equal(await silence.inputValue(), '1');
+  await page.getByRole('button', { name: 'Quick voice', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:02');
+  assert.equal(await page.evaluate(() => calls.length), 0);
+  await page.evaluate(() => {
+    const tone = audio.createOscillator();
+    tone.connect(sink);
+    tone.start();
+    tone.stop(audio.currentTime + 0.5);
+  });
+  await page.waitForFunction(() => window.voiceSent);
+  assert.deepEqual(await page.evaluate(() => [haptics.length, calls.length, uploads.length,
+    sink.stream.getTracks()[0].readyState]), [1, 1, 1, 'ended']);
+});
+test('failed storage leaves draft intact and a persistent visible warning; nothing is sent', async t => {
+  const page = await mounted(t);
+  await page.locator('textarea').fill('keep me');
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.add = () => { throw new DOMException('test', 'QuotaExceededError'); };
+    ctx.state.online = true;
+    emit('connection');
+  });
+  await page.locator('textarea').press('Enter');
+  await page.waitForSelector('textarea:enabled');
+  await page.evaluate(() => emit('activity'));
+  assert.match(await page.locator('.compose-status').innerText(), /storage/i);
+  assert.equal(await page.locator('textarea').inputValue(), 'keep me');
+  assert.deepEqual(await page.evaluate(() => calls), []);
+});
+test('a queued message is visible during a slow send and uncertain delivery requires confirmation', async t => {
+  const page = await mounted(t);
+  const input = page.locator('textarea');
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    ctx.send = async payload => {
+      calls.push(payload);
+      if (calls.length === 1) await new Promise((_, reject) => {
+        window.rejectSend = () => reject({ uncertain: true });
+      });
+      return { status: 'accepted' };
+    };
+    emit('connection');
+  });
+  await input.fill('initial');
+  await input.press('Enter');
+  await page.waitForFunction(() => !!window.rejectSend);
+  await input.fill('later');
+  await input.press('Enter');
+  await page.waitForSelector('textarea:enabled');
+  await page.locator('summary').click();
+  await page.getByText(/queued.*later/).waitFor({ timeout: 1500 });
+  await page.evaluate(() => rejectSend());
+  await page.getByText(/Delivery uncertain/).waitFor();
+  await page.evaluate(() => ctx.flush());
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  assert.equal(await page.evaluate(() => calls.length), 1);
+  await page.getByRole('button', { name: 'Send again anyway' }).click();
+  await page.waitForFunction(() => calls.length === 3);
+  assert.deepEqual(await page.evaluate(() => calls.map(c => c.text)), ['initial', 'initial', 'later']);
+});
+test('rejects excess attachments before uploads or outbox commitment', async t => {
+  const page = await mounted(t);
+  await page.evaluate(async () => {
+    ctx.state.online = true;
+    emit('connection');
+    for (let i = 0; i < 17; i++) await ctx.attach(new File(['data'], `${i}.txt`));
+  });
+  await page.locator('textarea').fill('check files');
+  await page.locator('textarea').press('Enter');
+  await page.waitForFunction(() => notices.length || !document.querySelector('textarea').value);
+  assert.equal(await page.locator('textarea').inputValue(), 'check files');
+  assert.deepEqual(await page.evaluate(() => [uploads.length, calls.length]), [0, 0]);
+});
+test('busy mobile dock leaves room for the transcript and cancels late mic permission on navigation', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    emit('connection');
+  });
+  const bounds = await page.locator('#compose').boundingBox();
+  assert.ok(bounds.height <= 120, `Dock height: ${bounds.height}`);
+  await page.evaluate(async () => {
+    window.audio = new AudioContext();
+    window.sink = audio.createMediaStreamDestination();
+    navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { window.allow = () => resolve(sink.stream); });
+    const pending = ctx.record(true);
+    chat('b');
+    allow();
+    await pending;
+  });
+  assert.equal(await page.evaluate(() => sink.stream.getTracks()[0].readyState), 'ended');
+  assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
+});
+test('unknown receipts require review, and a host hook failure cannot stall later sends', async t => {
+  const page = await mounted(t);
+  const input = page.locator('textarea');
+  await page.evaluate(() => {
+    ctx.send = async payload => { calls.push(payload); return { status: payload.text === 'first' ? 'unknown' : 'accepted' }; };
+    ctx.onVoiceSent = () => { throw new Error('host unavailable'); };
+  });
+  for (const text of ['first', 'second', 'third']) {
+    await input.fill(text);
+    if (text === 'second') await page.evaluate(() => ctx.attach(new File(['voice'], 'mic.webm'), true));
+    await input.press('Enter');
+    await page.waitForSelector('textarea:enabled');
+  }
+  await page.evaluate(async () => { ctx.state.online = true; await ctx.flush(); });
+  assert.deepEqual(await page.evaluate(() => calls.map(c => c.text)), ['first']);
+  await page.locator('summary').click();
+  await page.getByText(/Delivery uncertain/).waitFor();
+  await page.getByRole('button', { name: 'Discard' }).first().click();
+  await page.waitForFunction(() => calls.length === 3);
+  await page.locator('summary').waitFor({ state: 'hidden' });
+});

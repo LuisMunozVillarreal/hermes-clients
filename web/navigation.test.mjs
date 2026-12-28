@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { conversations, firstUnread } from './navigation.js';
+
+const sessions = [
+  { id: 'latest', updated: 12, unread: 2, folder: 'Travel' },
+  { id: 'closed', closed: true, updated: 9, pinned: true, unread: 3 },
+  { id: 'pinned', updated: 2, pinned: true, folder: 'Travel' },
+  { id: 'asleep', updated: 10, snooze: 120, folder: 'Travel' },
+  { id: 'awake', updated: 8, snooze: 100 },
+];
+
+function ids(view, activity = {}) {
+  return conversations(sessions, activity, view, 100).map(s => s.id);
+}
+
+test('open shows pins first, then recent, including elapsed snoozes', () => {
+  assert.deepEqual(ids({}), ['pinned', 'latest', 'awake']);
+  assert.deepEqual(ids({ folder: 'Travel' }), ['pinned', 'latest']);
+  assert.deepEqual(ids({ tab: 'closed' }), ['closed']);
+  assert.deepEqual(ids({ tab: 'snoozed' }), ['asleep']);
+  assert.deepEqual(ids({ tab: 'all', filter: 'unread' }), ['closed', 'latest']);
+  assert.deepEqual(ids({ tab: 'all', filter: 'pinned' }), ['closed', 'pinned']);
+  assert.equal(sessions[0].id, 'latest');
+});
+test('activity filters use the session snapshot and combine with folder and tab', () => {
+  const activity = {
+    latest: { running: true, tool: 'fetch', requests: [{ kind: 'approval' }] },
+    closed: { agents: [{ status: 'queued' }], processes: [{ status: 'running' }] },
+    pinned: { requests: [{ kind: 'clarify' }], agents: [{ status: 'running' }] },
+    asleep: { status: 'queued' },
+    awake: { running: false, status: 'idle' },
+  };
+  for (const [filter, expected] of Object.entries({
+    running: ['latest'], tools: ['latest'], approvals: ['latest'], questions: ['pinned'],
+    requests: ['pinned', 'latest'], agents: ['closed', 'pinned'], processes: ['closed'],
+    queued: ['closed', 'asleep'], idle: ['awake'], waiting: ['pinned', 'latest'],
+    runningAgents: ['pinned'], queuedAgents: ['closed'],
+  })) assert.deepEqual(ids({ tab: 'all', filter }, activity), expected, filter);
+  assert.deepEqual(ids({ folder: 'Travel', filter: 'agents' }, activity), ['pinned']);
+});
+test('first unread crosses history page boundaries without assuming sequential IDs', async () => {
+  const calls = [];
+  const api = { async get(path, params) {
+    calls.push([path, params]);
+    return params.before
+      ? { messages: [{ id: 'read' }, { id: 'unread' }] }
+      : { messages: [{ id: 'next' }, { id: 'last' }], before: 'older' };
+  } };
+  const session = { id: 'a', readId: 'read', lastId: 'last', unread: 3 };
+  assert.equal(await firstUnread(api, session), 'unread');
+  assert.deepEqual(calls, [
+    ['/history', { session: 'a' }], ['/history', { session: 'a', before: 'older' }],
+  ]);
+  assert.equal(await firstUnread(api, { ...session, readId: 'unread', unread: 2 }), 'next');
+  assert.equal(await firstUnread(api, { ...session, readId: 'last', unread: 1 }), 'last');
+  assert.equal(await firstUnread(api, { ...session, readId: null }), 'unread');
+});
+// Isolated, offline page with the real sidebar, CSS and browser event loop.
+test('navigate, organise and search at sidebar width', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-nav-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = name => readFileSync(new URL(name, import.meta.url));
+  const client = 'data:text/javascript;base64,' + read('./client.js').toString('base64');
+  const nav = read('./navigation.js').toString().replace('./client.js', client);
+  const page = join(dir, 'test.html');
+  writeFileSync(page, `<!doctype html><style>
+    #navigation {width:300px;height:540px} ${read('./navigation.css')}
+  </style><nav id="navigation"></nav><script type="module">
+    import * as nav from 'data:text/javascript;base64,${Buffer.from(nav).toString('base64')}';
+    try { await (${exercise})(nav, ${JSON.stringify(sessions)}); document.body.textContent = 'passed'; }
+    catch (error) { document.body.textContent = 'Failed: ' + error.message; }
+  </script>`);
+  const html = execFileSync(process.env.CHROME_BIN || 'google-chrome', [
+    '--headless', '--disable-background-networking', `--user-data-dir=${join(dir, 'profile')}`,
+    '--dump-dom', '--virtual-time-budget=5000', pathToFileURL(page).href,
+  ], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(html.match(/<body>([^<]*)/)?.[1], 'passed');
+});
+
+async function exercise(nav, sessions) {
+  const root = document.querySelector('nav');
+  const state = { sessions, current: sessions[0], activity: { sessions: {} } };
+  state.current.title = '<img src=no>';
+  let listener, opened;
+  const check = (ok, label) => { if (!ok) throw Error(label); };
+  const find = selector => root.querySelector(selector);
+  const click = label => {
+    const button = [...root.querySelectorAll('button,a')].find(el =>
+      el.getAttribute('aria-label') === label || el.title === label || el.textContent.trim() === label);
+    check(button, 'missing: ' + label);
+    button.click();
+  };
+  const ctx = {
+    state, api: {origin:'https://bridge.invalid'}, subscribe(fn) { listener = fn; return () => listener = null; },
+    async open(...args) { opened = args; },
+    async meta(id, patch) {
+      Object.assign(sessions.find(s => s.id === id), patch);
+      listener(state, 'sessions');
+    },
+    notify() {},
+  };
+  const cleanup = nav.mountNavigation(root, ctx);
+  check(!find('img') && find('[aria-current]')?.textContent.includes(state.current.title), 'safe title');
+  check(root.scrollWidth === root.clientWidth, 'sidebar overflow');
+  click('Closed');
+  click('closed');
+  check(opened[0] === 'closed', 'open closed conversation');
+  click('Open');
+  click('pinned');
+  check(opened[0] === 'pinned', 'open conversation');
+  check(root.innerText.includes('1 unread'), 'one unread conversation');
+  click('Options for pinned');
+  check(find('dialog[open]'), 'options dialog');
+  const field = label => find('[aria-label="' + label + '"]');
+  field('Title').value = '  Itinerary  ';
+  field('Folder name').value = 'School';
+  listener(state, 'activity');
+  click('Save');
+  await Promise.resolve();
+  check(sessions[2].title === 'Itinerary' && sessions[2].folder === 'School', 'rename and move');
+  const action = async label => {
+    click('Options for Itinerary');
+    click(label);
+    await Promise.resolve();
+  };
+  await action('Unpin');
+  await action('Mark unread');
+  check(sessions[2].unread === true && !sessions[2].pinned, 'pin and read state');
+  await action('Snooze');
+  check(sessions[2].snooze > Date.now() / 1000, 'snooze');
+  click('Snoozed');
+  await action('Unsnooze');
+  click('Open');
+  await action('Close conversation');
+  check(sessions[2].closed && !field('Options for Itinerary'), 'close conversation');
+  click('Closed');
+  await action('Reopen');
+  check(!sessions[2].closed, 'reopen');
+  const calls = [];
+  ctx.api = { origin: 'https://bridge.invalid', get(path, params) {
+    return new Promise(resolve => calls.push({ path, params, resolve }));
+  } };
+  click('Open');
+  click('Options for Itinerary');
+  click('Search here');
+  const input = find('input[type=search]');
+  const search = text => {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    input.form.requestSubmit();
+    return calls.at(-1);
+  };
+  const first = search('first');
+  check(first.path === '/sessions' && first.params.session === 'pinned' &&
+    first.params.scope === 'message' && first.params.query === 'first', 'scoped request');
+  click('Clear search');
+  const second = search('second');
+  check(second.params.scope === 'all' && !second.params.session, 'global request');
+  second.resolve({ sessions: [{ id: 'old', title: 'Archives', closed: true }],
+    matches: [{ session: 'old', id: 'm & #4', text: '<img> second' }] });
+  await Promise.resolve();
+  first.resolve({ sessions: [], matches: [] });
+  await Promise.resolve();
+  listener(state, 'activity');
+  check(root.innerText.includes('Archives') && !find('img'), 'safe results and stale query');
+  const hit = [...root.querySelectorAll('a')].find(a => a.textContent.includes('<img> second'));
+  check(hit && new URLSearchParams(hit.hash.slice(1)).get('message') === 'm & #4', 'message link');
+  check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-bridge/ui/workspace.html' &&
+    !hit.search && new URLSearchParams(hit.hash.slice(1)).get('session') === 'old', 'shareable workspace link');
+  hit.click();
+  check(opened[0] === 'old' && opened[1] === 'm & #4', 'target message');
+  field('Search scope').value = 'title';
+  const third = search('archive');
+  check(third.params.scope === 'title', 'title request');
+  third.resolve({ sessions: [], matches: [] });
+  await Promise.resolve();
+  check(root.innerText.includes('No results'), 'empty state');
+  click('Clear search');
+  sessions[2].title = 'International trip '.repeat(12);
+  listener(state, 'sessions');
+  const more = field('Options for ' + sessions[2].title);
+  more.focus();
+  listener(state, 'activity');
+  check(document.activeElement.getAttribute('aria-label') === more.getAttribute('aria-label'), 'retain focus');
+  for (const width of [256, 300, 400]) {
+    root.style.width = width + 'px';
+    check(root.scrollWidth === root.clientWidth, 'controls overflow');
+    check([...root.querySelectorAll('a, button')].filter(n => n.offsetWidth).every(n =>
+      n.offsetHeight >= 40 && n.getBoundingClientRect().right <= root.getBoundingClientRect().right),
+      'touch targets at width ' + width);
+  }
+  let copied;
+  Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text; } } });
+  click('Options for ' + sessions[2].title);
+  click('Copy link');
+  await Promise.resolve();
+  check(copied === 'https://bridge.invalid/api/plugins/hermes-bridge/ui/workspace.html#session=pinned', 'session deep link');
+  click('Jump to first unread');
+  const history = calls.at(-1);
+  check(history.path === '/history' && history.params.session === 'latest', 'first unread lookup');
+  history.resolve({ messages: [{id: 'a'}, {id: 'b'}, {id: 'c'}] });
+  await Promise.resolve();
+  await Promise.resolve();
+  check(opened[0] === 'latest' && opened[1] === 'b', 'first unread target');
+  let finish;
+  ctx.meta = () => new Promise(resolve => { finish = resolve; });
+  click('Options for ' + sessions[2].title);
+  click('Pin');
+  click('Cancel');
+  click('Options for ' + state.current.title);
+  finish();
+  await Promise.resolve();
+  check(find('dialog[open]'), 'late save should not close another editor');
+  click('Cancel');
+  const original = state.current;
+  const searchHit = search('headline');
+  searchHit.resolve({sessions: [original], matches: []});
+  await Promise.resolve();
+  state.sessions[0] = { ...original, title: 'Revised' };
+  listener(state, 'sessions');
+  check(field('Options for Revised'), 'fresh metadata in server search results');
+  click('Options for Revised');
+  field('Title').value = '    ';
+  click('Save');
+  check(find('[role=alert]').textContent.includes('title'), 'reject blank titles');
+  click('Cancel');
+  click('Clear search');
+  let notified;
+  ctx.notify = message => notified = message;
+  ctx.open = async () => { listener(state, 'open'); throw Error('private'); };
+  click('Revised');
+  await Promise.resolve();
+  check(notified && !notified.includes('private'), 'report navigation failure safely');
+  cleanup();
+  check(!listener && !root.childElementCount, 'cleanup');
+}
+test('new arrivals during lookup do not shift the first-unread jump', async () => {
+  const api = { async get(_, params) {
+    return params.before ? { messages: [{id: 'first'}, {id: 'old'}] }
+      : { messages: [{id: 'new'}], before: 'prev' };
+  } };
+  assert.equal(await firstUnread(api, {id: 's', lastId: 'old', unread: 2}), 'first');
+  assert.equal(await firstUnread(api, {id: 's', unread: 1}), 'new');
+});

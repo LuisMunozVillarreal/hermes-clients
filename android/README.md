@@ -1,6 +1,6 @@
 # Hermes Clients
 
-The Hermes Clients Android app archives calls and SMS with an authenticated private HTTPS receiver and optional embedded WireGuard routing. It contains no Live Voice integration.
+The Hermes Clients Android app opens to [Conversations](../docs/conversations.md) using native Android views. Calls & SMS works independently of chat sign-in, with an authenticated private HTTPS receiver and optional embedded WireGuard routing. Voice notes are available in chat, without Live Voice integration.
 
 ## Recorded emulator acceptance
 

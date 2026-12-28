@@ -1,0 +1,72 @@
+#compose { container-type: inline-size; min-width: 0; color: var(--ink); }
+#compose [hidden] { display: none !important; }
+#compose .composer-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .3rem;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: .4rem;
+  border: 1px solid var(--line, #adcac4);
+  border-radius: 1.25rem;
+  background: var(--paper, white);
+  font: .875rem/1.35 system-ui, sans-serif;
+}
+#compose .composer-dock:focus-within, #compose.dragging .composer-dock { border-color: var(--teal, #076b61); }
+#compose .compose-row { display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; }
+#compose .compose-status:empty, #compose .compose-row:empty { display: none; }
+#compose .compose-row > * { max-width: 100%; min-width: 0; box-sizing: border-box; }
+#compose .compose-main { align-items: end; flex-wrap: nowrap; }
+#compose :is(button, select, input) {
+  font: inherit;
+  color: inherit;
+  padding: .4rem .6rem;
+  width: auto;
+  min-height: 2.5rem;
+  border: 1px solid transparent;
+  border-radius: .85rem;
+  background: var(--soft, #eaf4ef);
+}
+#compose button, #compose summary, #compose select { cursor: pointer; }
+#compose button:disabled { opacity: .5; cursor: default; }
+#compose button:enabled:hover, #compose button:focus-visible { border-color: var(--teal, #076b61); }
+#compose .compose-icon { display: grid; place-content: center; flex: 0 0 2.5rem; background: transparent; }
+#compose svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#compose .compose-primary { background: #06675c; color: white; font-weight: 600; }
+#compose textarea {
+  font: 1rem/1.4 system-ui, sans-serif;
+  padding: .55rem .1rem;
+  resize: none;
+  flex: 1 1 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  min-height: 2.5rem;
+  max-height: min(25dvh, 10rem);
+  field-sizing: content;
+}
+#compose .compose-status, #compose summary { color: var(--muted, #375551); padding-inline: .4rem; }
+#compose .compose-chip { display: flex; align-items: center; background: var(--soft, #eaf4ef); border-radius: .8rem; padding-left: .55rem; }
+#compose .compose-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#compose .compose-chip button { min-width: 2.5rem; }
+#compose .compose-list { overflow: auto; max-height: min(25dvh, 12rem); overflow-wrap: anywhere; }
+#compose .compose-list > .compose-row { padding: .35rem; border-bottom: 1px solid var(--line); }
+#compose .compose-list span { flex: 1 1 12rem; }
+#compose .compose-mic { touch-action: none; user-select: none; -webkit-user-select: none; }
+#compose .compose-mic[aria-pressed=true] { color: white; background: #ae432d; }
+#compose canvas { flex: 1 1 4rem; width: 8rem; height: 2rem; color: var(--teal, #06675c); }
+#compose time { font-variant-numeric: tabular-nums; }
+#compose input[type=number] { width: 4.3rem; }
+#compose .compose-tools { justify-content: flex-end; }
+#compose .compose-tools select { margin-right: auto; }
+#compose .compose-tools button { color: var(--teal); font-weight: 600; }
+#compose .compose-recording:not([hidden]) { background: var(--soft); padding: .3rem; border-radius: .85rem; }
+#compose .composer-dock:has(.compose-recording:not([hidden])) .compose-tools { display: none; }
+#compose .compose-now { color: white; background: #06675c; }
+#compose .compose-status[data-error] { color: var(--danger, #9b282b); }
+@container (max-width: 24rem) {
+  #compose .compose-tools { font-size: .8125rem; }
+  #compose .compose-tools :is(select, button, input) { padding-inline: .25rem; }
+  #compose .compose-tools input { width: 3.25rem; }
+}
+#compose .compose-tools label { color: var(--muted); }

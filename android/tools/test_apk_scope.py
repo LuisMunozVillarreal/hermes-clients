@@ -22,14 +22,28 @@ class ApkScopeTest(unittest.TestCase):
             self.assertNotIn("assets/voice-notices.txt", apk.namelist())
             self.assertFalse(any("jingle" in n or "webrtc" in n for n in apk.namelist()))
 
-    def test_no_microphone_permissions_or_voice_activity(self):
+    def test_recorded_notes_only_no_live_calls_or_background_microphone(self):
         xml = subprocess.check_output([
             str(SDK / "build-tools/35.0.0/aapt"), "dump", "xmltree", str(APK),
             "AndroidManifest.xml"], text=True)
-        for forbidden in ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
-                          "android.hardware.microphone", ".voice.VoiceActivity"]:
+        self.assertIn("android.permission.RECORD_AUDIO", xml)
+        microphone = next(block for block in xml.split("E: uses-feature")[1:]
+                          if "android.hardware.microphone" in block.split("E:", 1)[0])
+        self.assertRegex(microphone.split("E:", 1)[0], r"android:required.*\)0x0\b")
+        self.assertIn(".conversations.WorkspaceActivity", xml)
+        for forbidden in ["android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                          "android.permission.MODIFY_AUDIO_SETTINGS", ".voice.VoiceActivity"]:
             self.assertNotIn(forbidden, xml)
         self.assertIn("com.wireguard.android.backend.GoBackend$VpnService", xml)
+
+    def test_conversations_are_native(self):
+        with zipfile.ZipFile(APK) as apk:
+            for name in apk.namelist():
+                self.assertFalse(name.lower().endswith(('.html', '.js', '.mjs', '.css')), name)
+            dex = b''.join(apk.read(n) for n in apk.namelist() if n.endswith('.dex'))
+            for component in ('NativeList', 'NativeThread', 'NativeComposer', 'NativeClient', 'NativeActivityCentre'):
+                self.assertIn(('Lcom/lm3labs/hermesbridge/conversations/' + component + ';').encode(), dex, component)
+            self.assertFalse(b'Lcom/lm3labs/hermesbridge/conversations/WorkspacePage;' in dex)
 
     def test_no_voice_launcher_resources(self):
         resources = subprocess.check_output([

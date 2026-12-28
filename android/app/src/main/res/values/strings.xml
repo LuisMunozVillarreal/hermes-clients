@@ -6,7 +6,7 @@
     <string name="btn_about">About</string>
     <string name="overview_title">Phone archive</string>
     <string name="overview_subtitle">Archive individual calls and all available SMS, including drafts, to your private receiver.</string>
-    <string name="sync_status_label">PRIVATE SYNC</string>
+    <string name="sync_status_label">CALLS &amp; SMS SYNC</string>
     <string name="automatic_sync_title">Automatic sync</string>
     <string name="latest_upload_title">Last confirmed sync</string>
     <string name="btn_view_synced">View history</string>

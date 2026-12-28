@@ -1,0 +1,442 @@
+import { BridgeClient, browserOrigin } from './client.js';
+import { createSession } from './session.js';
+import { mountNavigation } from './navigation.js';
+import { mountTranscript } from './transcript.js';
+import { mountComposer } from './composer.js';
+import { mountActivity } from './activity.js';
+
+const $ = id => document.getElementById(id);
+const host = window.bridgeHost;
+const device = crypto.randomUUID();
+const narrow = matchMedia('(max-width:740px)');
+const pending = [];
+let active, connecting, shutdown, timeout;
+const browser = browserOrigin();
+const desktop = location.protocol === 'bridge:';
+const serverKey = 'bridge:hermes-server';
+if (desktop) {
+  $('settings').textContent = 'Connections';
+  $('edit-server').hidden = false;
+  $('disconnect-detail').textContent = 'Editing disconnects this window. You can forget the address after disconnecting.';
+  $('origin').value = localStorage.getItem(serverKey) || '';
+  $('forget').hidden = !$('origin').value;
+  $('origin').oninput = () => { $('forget').hidden = !$('origin').value.trim(); };
+  $('forget').onclick = async () => {
+    const server = URL.parse($('origin').value.trim())?.origin;
+    if (server?.startsWith('https://') && !(await host.certificate('forget', server)).forgotten) {
+      $('problem').textContent = 'Could not forget the certificate.';
+      return;
+    }
+    if (server === localStorage.getItem(serverKey)) localStorage.removeItem(serverKey);
+    $('origin').value = $('key').value = $('problem').textContent = '';
+    $('forget').hidden = true;
+    $('origin').focus();
+  };
+}
+if (browser) {
+  const address = $('origin');
+  address.value = browser;
+  function updateLogin() {
+    const sameOrigin = URL.parse(address.value)?.origin === browser;
+    $('key').required = !sameOrigin;
+    $('key-help').textContent = sameOrigin ? 'Leave blank to use your browser sign-in.' :
+      'Enter the access token for this server. Your browser sign-in stays on this site.';
+  }
+  address.addEventListener('input', updateLogin);
+  updateLogin();
+}
+
+// Phone sync has its own pairing and remains available without a chat session.
+if (host?.openArchive) {
+  for (const id of ['login-archive', 'archive']) {
+    $(id).hidden = false;
+    $(id).onclick = () => host.openArchive();
+  }
+}
+
+function notify(text, error = false) {
+  const toast = $('notice');
+  toast.textContent = String(text);
+  toast.hidden = false;
+  toast.classList.toggle('error', error);
+  clearTimeout(timeout);
+  timeout = setTimeout(() => { toast.hidden = true; }, 5000);
+}
+const report = () => notify('Could not complete the request. Check the connection and refresh.', true);
+function external(href) {
+  const url = new URL(href);
+  if (!['http:', 'https:'].includes(url.protocol)) return;
+  if (host?.openExternal) return host.openExternal(url.href);
+  window.open(url.href, '_blank', 'noopener,noreferrer');
+}
+function download(blob, name) {
+  if (host?.download) return host.download(blob, name);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name.replace(/[/\\\x00-\x1f]/g, '_');
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+document.addEventListener('click', event => {
+  const a = event.target.closest?.('a[href]');
+  if (!a || event.defaultPrevented || a.hasAttribute('download')) return;
+  if (a.getAttribute('href').startsWith('#')) return;
+  event.preventDefault();
+  external(a.href);
+});
+
+async function dispatch(action) {
+  const ctx = active;
+  if (action.type === 'connections') {
+    if (ctx) $('settings').click();
+    else $('origin').focus();
+    return;
+  }
+  if (action.type === 'alertsChanged') return ctx?.syncAlerts?.();
+  if (!ctx) {
+    if (pending.length < 16 && action.type !== 'voiceStart' && action.type !== 'voiceStop') pending.push(action);
+    return;
+  }
+  switch (action.type) {
+    case 'open': return ctx.open(action.session, action.message);
+    case 'new': await ctx.open(null); $('compose').querySelector('textarea')?.focus(); break;
+    case 'activity': return ctx.showActivity();
+    case 'quickVoice': await ctx.open(null); return ctx.quickVoice();
+    case 'voiceStart': $('desk').classList.add('reading'); return ctx.record(true);
+    case 'voiceStop': return ctx.record(false);
+    case 'text': $('desk').classList.add('reading'); return ctx.compose(action.text);
+    case 'file': {
+      $('desk').classList.add('reading');
+      const bytes = Uint8Array.from(atob(action.base64), c => c.charCodeAt(0));
+      return ctx.attach(new File([bytes], action.name, {type:action.mime}));
+    }
+  }
+}
+host?.onAction?.(action => dispatch(action).catch(report));
+
+function showCounts({online, sessions, activity}) {
+  const rows = Object.values(activity.sessions);
+  const requests = rows.flatMap(r => r.requests ?? []);
+  const approvals = requests.filter(r => r.kind === 'approval').length;
+  const running = field => rows.flatMap(r => r[field] ?? []).filter(r => r.status === 'running').length;
+  const unread = sessions.filter(r => r.unread && !r.closed).length;
+  const label = requests.length ? `Activity (${requests.length})` : 'Activity';
+  $('inbox').textContent = $('global').textContent = label;
+  $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
+  $('connection').classList.toggle('off', !online);
+  document.title = (unread ? `(${unread}) ` : '') + 'Hermes Bridge';
+  host?.update?.({connected:online, unread, running:rows.filter(r => r.running).length,
+    agents:running('agents'), processes:running('processes'), approvals, questions:requests.length-approvals});
+}
+function deepLink() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  return {session:params.get('session'), message:params.get('message')};
+}
+function reading() {
+  return document.visibilityState === 'visible' && document.hasFocus() && (!narrow.matches || $('desk').classList.contains('reading'));
+}
+function mount(ctx, hello, token) {
+  const {api,state} = ctx;
+  let stopped = false, seq = hello.seq, pendingRefresh, readingTimer, refreshing = false, repeat = false;
+  const ac = new AbortController();
+  const on = (target, name, fn) => target.addEventListener(name, fn, {signal:ac.signal});
+  const disposers = [];
+  Object.assign(ctx, {root:$('desk'), external, download, onVoiceSent:() => host?.voiceSent?.()});
+  shutdown = () => {
+    host?.remember?.(null);
+    stopped = true;
+    clearInterval(pulse);
+    clearTimeout(pendingRefresh);
+    clearTimeout(readingTimer);
+    ac.abort();
+    for (const cleanup of disposers.reverse()) if (typeof cleanup === 'function') cleanup();
+    ctx.close();
+    host?.update?.({connected:false, unread:0, running:0, agents:0, processes:0, approvals:0, questions:0});
+    for (const id of ['navigation','activity','transcript','compose']) $(id).replaceChildren();
+    $('preferences').close();
+    $('desk').hidden = true;
+    $('login').hidden = false;
+    $('notice').hidden = true;
+    document.title = 'Hermes Bridge';
+    active = shutdown = null;
+  };
+  function presence() {
+    const session = reading() ? state.current?.id ?? null : null;
+    if (state.online) api.post('/presence', {session,device}).catch(() => {});
+  }
+  function trackRead() {
+    clearTimeout(readingTimer);
+    readingTimer = setTimeout(() => {
+      const {id, unread, lastId, readId} = state.current ?? {};
+      const transcript = $('transcript');
+      if (id && unread && lastId && lastId !== readId && reading() && !state.keepUnread &&
+          transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 64 && state.messages.at(-1)?.id === lastId) {
+        ctx.meta(id,{readId:lastId}).catch(report);
+      }
+    }, 750);
+  }
+  function scheduleRefresh() {
+    if (stopped) return;
+    if (refreshing) { repeat = true; return; }
+    if (pendingRefresh) return;
+    pendingRefresh = setTimeout(async () => {
+      pendingRefresh = null;
+      refreshing = true;
+      try { await ctx.refresh(); } catch { if (!stopped) report(); }
+      finally { refreshing = false; if (repeat) { repeat = false; scheduleRefresh(); } }
+    }, 300);
+  }
+  function alert(event) {
+    const session = state.sessions.find(s => s.id === event.session);
+    if (!$('alerts').checked || event.quiet || (reading() && state.current?.id === event.session) ||
+        session?.snooze > Date.now() / 1000 || host?.configureAlerts) return;
+    const title = 'Hermes Bridge';
+    const body = event.type === 'done' ? 'A reply is ready.' : 'A conversation needs your attention.';
+    if (host?.notify) host.notify({title,body,session:event.session});
+    else if (window.Notification?.permission === 'granted') {
+      const notification = new Notification(title, {body,tag:`bridge-${event.session}`});
+      notification.onclick = () => { window.focus(); ctx.open(event.session).catch(report); };
+    }
+  }
+  function accept(event) {
+    if (stopped) return;
+    seq = event.seq;
+    if (event.type === 'delta') {
+      if (state.current?.id === event.session) {
+        state.delta += event.text;
+        ctx.publish('delta');
+      }
+      return;
+    }
+    if (event.type === 'done' || event.type === 'attention') alert(event);
+    if (event.type === 'reset' || (event.type === 'done' && event.session === state.current?.id)) {
+      state.delta = '';
+      ctx.publish('delta');
+    }
+    scheduleRefresh();
+  }
+  async function stream() {
+    let delay = 1000;
+    while (!stopped) {
+      try {
+        await api.events(seq, device, accept, () => {
+          delay = 1000;
+          if (!state.online) {
+            state.online = true;
+            ctx.publish('connection');
+            scheduleRefresh();
+            Promise.resolve(ctx.flush()).catch(report);
+          }
+          presence();
+        });
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+          notify(error.message, true);
+          state.online = false;
+          ctx.publish('connection');
+          return;
+        }
+      }
+      if (stopped) break;
+      state.online = false;
+      ctx.publish('connection');
+      await new Promise(resolve => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 15000);
+    }
+  }
+  const pulse = setInterval(() => {
+    if (!state.online) return;
+    presence();
+    if (document.visibilityState === 'visible') scheduleRefresh();
+  }, 20000);
+  $('desk').hidden = false;
+  $('desk').classList.remove('reading');
+  $('login').hidden = true;
+  $('address').textContent = api.origin;
+  const preference = 'bridge-alerts:' + ctx.identity;
+  const alerts = $('alerts');
+  let alertRevision = 0, savingAlerts = false;
+  alerts.disabled = false;
+  alerts.checked = !host?.alertsEnabled && localStorage.getItem(preference) === 'true';
+  ctx.syncAlerts = async () => {
+    if (stopped || savingAlerts || !host?.alertsEnabled) return;
+    const revision = ++alertRevision;
+    alerts.disabled = true;
+    try {
+      const enabled = await host.alertsEnabled(ctx.identity);
+      if (!stopped && revision === alertRevision) alerts.checked = enabled;
+    } catch {
+      if (!stopped && revision === alertRevision) notify('Could not check Android notifications.', true);
+    } finally {
+      if (!stopped && revision === alertRevision) alerts.disabled = false;
+    }
+  };
+  ctx.syncAlerts();
+  on(window,'focus',ctx.syncAlerts);
+  on(document,'visibilitychange',() => { if (!document.hidden) ctx.syncAlerts(); });
+  $('alert-detail').textContent = host?.configureAlerts ?
+    'Android keeps an encrypted Hermes server access token for background alerts until you turn them off. Alerts continue after disconnecting.' :
+    'Receive alerts while this window is open.';
+  on(alerts, 'change', async () => {
+    const enabled = alerts.checked;
+    savingAlerts = alerts.disabled = true;
+    ++alertRevision;
+    try {
+      if (host?.configureAlerts) await host.configureAlerts({url:api.origin, token:enabled ? token : '', identity:ctx.identity, enabled, device});
+      else if (enabled && !host?.notify && (await window.Notification?.requestPermission()) !== 'granted') throw Error();
+      if (!host?.alertsEnabled) localStorage.setItem(preference, String(enabled));
+    } catch {
+      if (!stopped) { alerts.checked = !enabled; notify('Notifications could not be changed.', true); }
+    } finally {
+      if (!stopped) { savingAlerts = alerts.disabled = false; ctx.syncAlerts(); }
+    }
+  });
+  ctx.subscribe((data, reason) => {
+    if (['open','new'].includes(reason)) {
+      $('desk').classList.add('reading');
+      const hash = data.current ? '#session=' + encodeURIComponent(data.current.id) : '#';
+      history.replaceState(null, '', hash);
+      presence();
+    }
+    if (['sessions','open','new'].includes(reason)) $('title').textContent = data.current?.title || 'New conversation';
+    if (['sessions','activity','connection'].includes(reason)) showCounts(data);
+    if (reason === 'history') trackRead();
+  });
+  for (const [id, fn] of [['compose',mountComposer],['transcript',mountTranscript],['activity',mountActivity],['navigation',mountNavigation]]) {
+    disposers.push(fn($(id),ctx));
+  }
+  on($('start'),'click', () => dispatch({type:'new'}).catch(report));
+  on($('back'),'click', () => {
+    $('desk').classList.remove('reading');
+    history.replaceState(null, '', location.pathname + location.search);
+    presence();
+  });
+  on($('reload'),'click', () => ctx.refresh().catch(report));
+  function disconnect() {
+    history.replaceState(null,'','#');
+    shutdown();
+    $('key').focus();
+  }
+  on($('disconnect'),'click', disconnect);
+  on($('edit-server'),'click', () => {
+    disconnect();
+    $('origin').focus();
+    $('origin').select();
+  });
+  on($('commands'),'click', () => ctx.palette());
+  on($('settings'),'click', () => { ctx.syncAlerts(); $('preferences').showModal(); });
+  for (const id of ['inbox','global']) on($(id),'click', () => ctx.showActivity());
+  on($('transcript'),'scroll',trackRead);
+  for (const event of ['blur','focus']) on(window,event,() => { presence(); trackRead(); });
+  on(document,'visibilitychange',() => { presence(); if (!document.hidden) scheduleRefresh(); });
+  on(window,'hashchange',() => { const {session,message} = deepLink(); if (session) ctx.open(session,message).catch(report); });
+  on(window,'offline',() => { state.online = false; ctx.publish('connection'); });
+  on(window,'online',async () => {
+    try {
+      const live = await api.get('/hello');
+      if (stopped || live.identity !== hello.identity) return;
+      if (!state.online) {
+        state.online = true;
+        ctx.publish('connection');
+        await ctx.flush();
+      }
+      scheduleRefresh();
+    } catch { /* The authenticated stream will reconnect. */ }
+  });
+  ctx.publish('sessions');
+  ctx.publish('activity');
+  ctx.publish('connection');
+  stream().catch(report);
+}
+
+$('cancel').onclick = () => connecting?.close();
+$('connect').onsubmit = event => {
+  event.preventDefault();
+  return connect($('origin').value.trim(), $('key').value);
+};
+function certificateError(code) {
+  return ({ changed: 'Server certificate changed. Verify the replacement before forgetting the old certificate.',
+    invalid: 'Invalid certificate. Check the server name and certificate validity dates.',
+    cancelled: 'Connection cancelled. No token was sent.' })[code] || 'Could not verify the server. Check the address and network.';
+}
+async function connect(origin, token) {
+  let problem;
+  if (connecting || active) return;
+  $('problem').textContent = '';
+  $('server-status').textContent = 'Connecting…';
+  $('origin').readOnly = $('key').readOnly = $('forget').disabled = $('join').disabled = true;
+  $('cancel').hidden = false;
+  try {
+    $('key').value = '';
+    let pin;
+    const transport = async (url, options) => {
+      if (!pin) return fetch(url, options);
+      const response = await fetch('bridge://app' + url.pathname + url.search, {
+        ...options, headers: { ...options.headers, 'X-Bridge-Origin': url.origin, 'X-Bridge-Pin': pin },
+      });
+      if (response.headers.has('X-Bridge-TLS')) {
+        problem = certificateError(response.headers.get('X-Bridge-TLS'));
+        if (active?.api === client) {
+          shutdown();
+          $('problem').textContent = problem;
+        }
+      }
+      return response;
+    };
+    const client = connecting = new BridgeClient(origin, token.trim(), desktop ? transport : undefined);
+    if (desktop && client.origin.startsWith('https://')) {
+      const result = await host.certificate('prepare', client.origin);
+      pin = result.pin;
+      if (pin || result.error === 'changed') $('forget').hidden = false;
+      if (result.error) {
+        problem = certificateError(result.error);
+        throw Error();
+      }
+    }
+    const hello = await connecting.get('/hello');
+    if (hello.version !== 1 || typeof hello.identity !== 'string' || !hello.identity) throw Error();
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(connecting.origin + ':' + hello.identity));
+    const identity = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+    const ctx = createSession(connecting, identity, notify);
+    await ctx.refresh();
+    const {session,message} = deepLink();
+    active = ctx;
+    mount(ctx, hello, token);
+    if (desktop) {
+      // Remember only the validated origin, never credentials or failed edits.
+      $('origin').value = ctx.api.origin;
+      try {
+        localStorage.setItem(serverKey, ctx.api.origin);
+        $('forget').hidden = false;
+      } catch { notify('Could not save the server address.', true); }
+    }
+    host?.remember?.({origin:ctx.api.origin, token});
+    if (session) await ctx.open(session,message).catch(report);
+    for (const action of pending.splice(0)) await dispatch(action).catch(report);
+  } catch (error) {
+    shutdown?.();
+    connecting?.close();
+    $('problem').textContent = problem || ([401, 403, 404, 503].includes(error.status) ? error.message :
+      'Unable to connect. Check the server address, access token and Bridge plugin permissions.');
+  } finally {
+    connecting = null;
+    $('server-status').textContent = 'Disconnected';
+    $('origin').readOnly = $('key').readOnly = $('forget').disabled = $('join').disabled = false;
+    $('cancel').hidden = true;
+    $('opening').hidden = true;
+    $('connect').hidden = false;
+  }
+}
+
+// Development reloads reuse only a validated connection from the same window.
+if (desktop && host?.resume) {
+  const saved = await host.resume();
+  if (saved) await connect(saved.origin, saved.token);
+}
+// Only the hosted plugin can reuse a Webapp session. Never auto-submit form values.
+if (browser && location.pathname === '/api/plugins/hermes-bridge/ui/workspace.html') {
+  $('connect').hidden = true;
+  $('opening').hidden = false;
+  connect(browser, '');
+}
