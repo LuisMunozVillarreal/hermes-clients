@@ -43,7 +43,8 @@ const dock = `<div class="composer-dock">
       <option value="queue">Queue</option><option value="steer">Steer</option><option value="interrupt">Interrupt</option>
     </select>
     <button type="button" class="compose-quick" title="Send a voice note after speech and silence">Quick voice</button>
-    <label>Silence <input aria-label="Seconds of silence before auto-send" type="number" min="1" max="30" value="3"> s</label>
+    ${icon('More options', 'M5 12h.5M12 12h.5M19 12h.5', 'compose-more')}
+    <button type="button" class="compose-clock" hidden>Schedule</button>
   </div>
   <div class="compose-row compose-recording" hidden>
     <span role="status"></span><time></time><canvas width="240" height="48" aria-hidden="true"></canvas>
@@ -53,7 +54,6 @@ const dock = `<div class="composer-dock">
   <div class="compose-row compose-main">
     <input type="file" multiple hidden>
     ${icon('Attach files', 'M21 11l-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6', 'compose-add')}
-    ${icon('Schedule', 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2', 'compose-clock')}
     <textarea rows="1" placeholder="Message" aria-label="Message"></textarea>
     ${icon('Hold to record', 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6', 'compose-mic')}
     ${icon('Send', 'M12 20V4M5 11l7-7 7 7', 'compose-primary')}
@@ -68,32 +68,38 @@ export function mountComposer(root, ctx) {
   const input = $('textarea'), mode = $('select'), clock = $('.compose-clock');
   const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
   const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
-  const silence = $('[type=number]'), quick = $('.compose-quick');
+  const quick = $('.compose-quick'), more = $('.compose-more');
+  function showOptions(open) {
+    clock.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+  }
+  more.onclick = () => showOptions(clock.hidden);
+  $('.compose-tools').onkeydown = event => {
+    if (event.key === 'Escape' && !clock.hidden) {
+      showOptions(false);
+      more.focus();
+    }
+  };
   const storageError = () => {
     if (disposed) return;
     status.dataset.error = 'storage';
     status.textContent = 'Local storage failed. Check the outbox before resending.';
   };
   let disposed = false, box, current, activeId, recording;
-  const ready = openOutbox(ctx.identity ?? ctx.state.identity).then(async store => {
+  const ready = openOutbox(ctx.identity ?? ctx.state.identity).then(store => {
     if (disposed) return store.close();
     box = store;
-    silence.value = await box.silence() ?? 3;
   }).catch(storageError);
-  silence.onchange = () => {
-    if (!silence.value || !silence.checkValidity()) silence.value = '3';
-    box.setSilence(silence.valueAsNumber).catch(storageError);
-  };
   const session = () => ctx.state.current?.id ?? null;
   const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
   function controls() {
     const disabled = !current.draft || current.pending || locked();
-    input.disabled = clock.disabled = mode.disabled = when.disabled = !!disabled;
+    input.disabled = more.disabled = clock.disabled = mode.disabled = when.disabled = !!disabled;
     $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
     mode.hidden = !ctx.state.activity.sessions[current.id]?.running;
     if (mode.hidden) mode.value = 'queue';
-    quick.disabled = silence.disabled = !!disabled || !!recording;
+    quick.disabled = !!disabled || !!recording;
     if (box && !status.dataset.error) status.textContent = locked() ? 'This chat is read-only.'
       : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
     send.title = mode.hidden ? 'Send' : mode.selectedOptions[0].textContent;
@@ -132,6 +138,7 @@ export function mountComposer(root, ctx) {
     return box.save(id, empty ? null : draft).catch(storageError);
   }
   function switchChat() {
+    showOptions(false);
     recording?.stop('cancel');
     const target = current = { id: session() };
     mode.value = 'queue';
@@ -164,8 +171,9 @@ export function mountComposer(root, ctx) {
   };
   when.oninput = () => { current.draft.when = when.value; save(); };
   clock.onclick = () => {
-    when.parentElement.hidden = !when.parentElement.hidden && !when.value;
-    if (!when.parentElement.hidden) when.focus();
+    showOptions(false);
+    when.parentElement.hidden = false;
+    when.focus();
   };
   $('.compose-options button').onclick = () => edit(draft => { delete draft.when; });
   $('.compose-add').onclick = () => picker.click();
@@ -299,11 +307,16 @@ export function mountComposer(root, ctx) {
   async function startRecording(auto = false) {
     if (disposed || recording || locked() || current.pending) return;
     const target = current;
+    let delay = 0;
     if (auto) {
       await ready;
       if (disposed || current !== target || recording || !box) return;
+      let seconds;
+      try { seconds = await box.silence(); }
+      catch { return storageError(); }
+      if (disposed || current !== target || recording || locked() || current.pending) return;
+      delay = Number.isInteger(seconds) && seconds >= 1 && seconds <= 30 ? seconds : 3;
     }
-    const delay = auto ? (silence.checkValidity() && silence.valueAsNumber || 3) : 0;
     const note = capture(meter, delay, async (outcome, file) => {
       if (disposed || recording !== note) return;
       recording = null;

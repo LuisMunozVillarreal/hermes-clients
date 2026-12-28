@@ -42,6 +42,23 @@ async function client(width) {
 }
 try {
   const desktop = await client(1200);
+  await desktop.click('#settings');
+  const silence = desktop.locator('#voice-silence');
+  await desktop.waitForFunction(() => !document.getElementById('voice-silence').disabled);
+  assert.equal(await silence.inputValue(), '3');
+  await silence.fill('31');
+  await silence.blur();
+  assert.equal(await silence.inputValue(), '3');
+  await silence.fill('5');
+  await silence.blur();
+  await desktop.waitForFunction(() => !document.getElementById('voice-silence').disabled);
+  await desktop.reload();
+  await desktop.click('#settings');
+  await desktop.waitForFunction(() => !document.getElementById('voice-silence').disabled);
+  assert.equal(await silence.inputValue(), '5');
+  await desktop.click('#preferences button[aria-label=Close]');
+  await desktop.locator('.nav-row a').first().click();
+  await desktop.locator('#transcript strong').filter({hasText:'coastal route'}).first().waitFor();
   const mobile = await client(375);
   assert.equal(await mobile.isChecked('#alerts'), true);
   await mobile.click('#back');

@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -35,6 +36,21 @@ def _part(part):
     return ""
 
 
+@lru_cache(maxsize=1)
+def _recovery_notices():
+    from session_rules import turns
+
+    # Recovery rows can lose their flags in storage. Match whole prompts only,
+    # not the broader scaffold prefixes used for model context compression.
+    names = (
+        '_CODEX_INCOMPLETE_NUDGE', '_CODEX_ACK_CONTINUATION_NUDGE',
+        '_DEGENERATE_FINAL_NUDGE', '_DROPPED_TOOLCALL_NUDGE_CONTENT',
+        '_EMPTY_TOOL_RESPONSE_NUDGE', '_LENGTH_CONTINUATION_NETWORK_STUB',
+        '_LEGACY_LENGTH_CONTINUATION_NETWORK_STUB', '_LENGTH_CONTINUATION_OUTPUT_LIMIT',
+    )
+    return frozenset(text for name in names if isinstance(text := getattr(turns, name, None), str))
+
+
 def _message(record, scrub):
     from session_rules.turns import project_compaction_message_for_display
 
@@ -49,7 +65,10 @@ def _message(record, scrub):
         return None
     content = row.get("content")
     parts = content if isinstance(content, list) else [content]
-    text = scrub("\n".join(filter(None, map(_part, parts))))
+    raw = "\n".join(filter(None, map(_part, parts)))
+    if row["role"] == "user" and not getattr(record, 'platform_message_id', None) and raw.strip() in _recovery_notices():
+        return None
+    text = scrub(raw)
     if not text.strip():
         return None
     return {"id": str(row["id"]), "role": row["role"], "text": text, "time": row.get("timestamp")}
@@ -125,6 +144,13 @@ class History:
                 continue
             state = states.get(root, {})
             item = self._session(row) | state
+            if not row.session.title and not state.get("title") and row.preview:
+                prefix = row.preview.removesuffix("...").strip()
+                if prefix and any(
+                    text == prefix or (row.preview.endswith("...") and text.startswith(prefix))
+                    for text in _recovery_notices()
+                ):
+                    item["title"] = await self._checked_preview(item["id"], prefix, item["title"])
             if (
                 state.get("_anchors")
                 or item["readId"]
@@ -262,6 +288,23 @@ class History:
             root = entry.lineage_root_id or row.session_id
             rows[root] = entry
         return rows
+
+    async def _checked_preview(self, session, prefix, preview):
+        from persistence.conversation.messages import TranscriptRead, TranscriptView
+
+        # A clipped first-user preview cannot distinguish a nudge from a quote.
+        # Check only the head of suspect sessions, never scan their whole history.
+        page = await self._store.aio.messages.read_transcript_page(session, TranscriptRead(
+            view=TranscriptView.DISPLAY, include_lineage=True, limit=100, tool_preview_chars=1,
+        ))
+        for row in page.rows:
+            message = _message(row, self._scrub)
+            if message and message["role"] == "user":
+                text = message["text"].strip().replace("\n", " ").replace("\r", " ")
+                if text.startswith(prefix):
+                    return preview
+                return text[:len(prefix)] + "..." if len(text) > len(prefix) else text
+        return session
 
     def _session(self, entry):
         row = entry.session

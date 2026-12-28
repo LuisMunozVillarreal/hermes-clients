@@ -84,7 +84,7 @@ test('connection failures give service-specific advice without exposing the resp
     const c = new BridgeClient(origin, token, async () => new Response(token, {status}));
     await assert.rejects(c.get('/hello'), error => {
       assert.match(error.message, advice);
-      assert.doesNotMatch(error.message, /Webapp|test-key/i);
+      assert.doesNotMatch(error.message, /Webapp|test-key|Hermes Bridge/i);
       return error.status === status;
     });
   }

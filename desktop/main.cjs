@@ -35,7 +35,7 @@ function show(win) {
 }
 
 function message(win, message) {
-  if (!win.isDestroyed()) dialog.showMessageBox(win, { title: 'Hermes Bridge', message, type: 'info' });
+  if (!win.isDestroyed()) dialog.showMessageBox(win, { title: 'Hermes', message, type: 'info' });
 }
 
 function target() {
@@ -283,8 +283,8 @@ function bind(win, state) {
     return trust.manage(operation, server, async fingerprint => {
       if (!valid()) return false;
       const { response } = await dialog.showMessageBox(win, {
-        title: 'Hermes Bridge', type: 'warning', message: 'Trust this server certificate?',
-        detail: `${server}\n\nUnknown issuer. Verify this SHA-256 fingerprint with the server owner before connecting:\n\n${fingerprint}\n\nOnly Hermes Bridge will remember this certificate for this address.`,
+        title: 'Hermes', type: 'warning', message: 'Trust this server certificate?',
+        detail: `${server}\n\nUnknown issuer. Verify this SHA-256 fingerprint with the server owner before connecting:\n\n${fingerprint}\n\nOnly Hermes will remember this certificate for this address.`,
         buttons: ['Cancel', 'Trust and connect'], defaultId: 0, cancelId: 0, noLink: true,
       });
       return response === 1 && valid();
@@ -314,6 +314,9 @@ function bind(win, state) {
     state.status = next;
     refreshTray();
   });
+  on('menu', () => {
+    if (win.isFocused() && !state.panel) Menu.getApplicationMenu().popup({ window: win, x: 6, y: 38 });
+  });
   on('notify', data => notify(win, data));
   on('external', value => {
     const url = external(value);
@@ -323,7 +326,9 @@ function bind(win, state) {
 
 function createWindow(floating = false, hidden = false, entry = workspace, resume = null) {
   const win = new BrowserWindow({
-    title: 'Hermes Bridge', icon, width: floating ? 430 : 1080, height: floating ? 610 : 760,
+    title: 'Hermes', icon, titleBarStyle: 'hidden', autoHideMenuBar: true,
+    titleBarOverlay: { color: '#103c40', symbolColor: '#e1fff2', height: 38 },
+    width: floating ? 430 : 1080, height: floating ? 610 : 760,
     minWidth: 340, minHeight: 360, alwaysOnTop: floating, resizable: true, show: !hidden,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
@@ -350,7 +355,7 @@ function createWindow(floating = false, hidden = false, entry = workspace, resum
     if (active === win) active = windows.keys().next().value;
     refreshTray();
   });
-  win.loadURL(entry).catch(() => message(win, 'Hermes Bridge could not load.'));
+  win.loadURL(entry).catch(() => message(win, 'Hermes could not load.'));
   refreshTray();
   return win;
 }
@@ -371,35 +376,51 @@ function commands() {
     const available = globalShortcut.isRegistered(combo);
     return { label: `${label} (${combo}${available ? '' : ', unavailable'})`, click: keys.get(key) };
   }
-  return [
-    { label: 'Show Hermes Bridge', click: () => show(target()) },
-    { label: 'Connections', id: 'connections', click: () => {
+  const appItems = [
+    { label: 'Show Hermes', click: () => show(target()) },
+    { label: 'Inbox and activity', click: () => draft(() => [{ type: 'activity' }]) },
+    { type: 'separator' },
+    { label: 'Settings…', accelerator: 'CmdOrCtrl+,', id: 'connections', click: () => {
       const win = target();
       if (!isWorkspace(win.webContents.getURL())) return createWindow();
       show(win);
       // Connection settings must remain reachable when the stream is offline.
       win.webContents.send('bridge:action', { type: 'connections' });
     } },
+  ];
+  const draftItems = [
     shortcut('New draft', 'Space'),
-    { label: 'Inbox and activity', click: () => draft(() => [{ type: 'activity' }]) },
-    { label: 'New window', click: () => createWindow() },
-    { label: 'New floating assistant', id: 'float', click: () => createWindow(true) },
-    { label: 'Toggle always on top', click: () => target().setAlwaysOnTop(!target().isAlwaysOnTop()) },
-    { label: 'Window opacity', enabled: !wayland, submenu: [100, 90, 75, 60, 45].map(percent => ({
-      label: `${percent}%`, id: `opacity-${percent}`, click: () => opacity(target(), percent),
-    })) },
     { type: 'separator' },
-    { label: !binding ? 'Voice hold unavailable: use the composer' : binding.key === 'Off'
-      ? 'Voice hold off: choose a shortcut in Settings' : `Hold Control+Alt+${binding.key} for a voice draft`, enabled: false },
-    { label: 'Stop voice hold', click: () => voice.stop() },
     shortcut('Draft clipboard text', 'T'),
     ...(x11 ? [{ label: 'Draft selected text', click: () => draft(async () => [text(await clipboard.selection.readText())]) }] : []),
     shortcut('Attach clipboard image', 'I'),
     shortcut('Attach files…', 'O'),
     shortcut('Attach screenshot of current display', 'S'),
     shortcut('Select screen region…', 'R'),
+    { type: 'separator' },
+    { label: !binding ? 'Voice hold unavailable: use the composer' : binding.key === 'Off'
+      ? 'Voice hold off: choose a shortcut in Desktop' : `Hold Control+Alt+${binding.key} for a voice draft`, enabled: false },
+    { label: 'Stop voice hold', click: () => voice.stop() },
+  ];
+  const windowItems = [
+    { label: 'New window', click: () => createWindow() },
+    { label: 'New floating assistant', id: 'float', click: () => createWindow(true) },
+    { type: 'separator' },
+    { label: 'Toggle always on top', click: () => target().setAlwaysOnTop(!target().isAlwaysOnTop()) },
+    { label: 'Window opacity', enabled: !wayland, submenu: [100, 90, 75, 60, 45].map(percent => ({
+      label: `${percent}%`, id: `opacity-${percent}`, click: () => opacity(target(), percent),
+    })) },
+    { type: 'separator' },
     { label: 'Drag downloaded files…', id: 'downloads', click: showDownloads },
   ];
+  return {
+    appItems,
+    groups: [
+      { label: 'Draft', submenu: draftItems },
+      { label: 'Window', submenu: windowItems },
+      { label: 'Desktop', submenu: options() },
+    ],
+  };
 }
 
 function options() {
@@ -428,21 +449,22 @@ function options() {
 function refreshTray() {
   if (!tray || quitting) return;
   const status = windows.get(active)?.status || report();
-  tray.setToolTip(`Hermes Bridge · ${status}`);
+  const { appItems, groups } = commands();
+  tray.setToolTip(`Hermes · ${status}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: status, enabled: false }, ...commands(),
-    { label: 'Windows', submenu: [...windows].map(([win, state], i) => ({
+    { label: status, enabled: false }, ...appItems, { type: 'separator' }, ...groups,
+    { label: 'Switch window', submenu: [...windows].map(([win, state], i) => ({
       label: `Window ${i + 1} · ${state.status}`, click: () => { if (!win.isDestroyed()) show(win); },
     })) },
-    { label: 'Settings', submenu: options() }, { label: 'Quit', click: () => app.quit() },
+    { type: 'separator' }, { label: 'Quit', click: () => app.quit() },
   ]));
 }
 
 function rebuildMenus() {
+  const { appItems, groups } = commands();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Hermes Bridge', submenu: [...commands(), { type: 'separator' }, { role: 'close' }, { role: 'quit' }] },
-    { role: 'editMenu' },
-    { label: 'Settings', submenu: options() },
+    { label: 'Hermes', submenu: [...appItems, { type: 'separator' }, { role: 'close' }, { role: 'quit' }] },
+    { role: 'editMenu' }, ...groups,
   ]));
   refreshTray();
 }
@@ -478,14 +500,14 @@ function start() {
     app: app.isPackaged ? null : app.getAppPath(), home: app.getPath('home'), env: process.env });
   for (const [key, callback] of keys) {
     if (!globalShortcut.register(`Control+Alt+${key}`, callback)) {
-      console.warn(`Hermes Bridge: Control+Alt+${key} is unavailable.`);
+      console.warn(`Hermes: Control+Alt+${key} is unavailable.`);
     }
   }
   if (binding) {
     let key;
     try { key = readFileSync(voicePreference(), 'utf8'); }
     catch (error) { key = error.code === 'ENOENT' ? 'V' : 'Off'; }
-    if (!binding.set(key)) console.warn('Hermes Bridge: voice shortcut unavailable. Choose another in Settings.');
+    if (!binding.set(key)) console.warn('Hermes: voice shortcut unavailable. Choose another in Desktop.');
   }
   try {
     tray = new Tray(icon);
@@ -504,7 +526,7 @@ else {
   app.on('will-quit', () => { globalShortcut.unregisterAll(); tray?.destroy(); });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(start).catch(() => {
-    console.error('Unable to start Hermes Bridge.');
+    console.error('Unable to start Hermes.');
     app.exit(1);
   });
 }

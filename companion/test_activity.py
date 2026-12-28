@@ -18,7 +18,7 @@ class Gateway:
             "session.active_list": {"sessions": [self.live]},
             "session.resume": self.state,
             "commands.catalog": {"pairs": []},
-            "session.stats": {}, "process.list": {"processes": []}, "subagent.list": {"subagents": []},
+            "session.info": {}, "session.stats": {}, "process.list": {"processes": []}, "subagent.list": {"subagents": []},
         }
 
     async def call(self, method, params):
@@ -63,6 +63,24 @@ class ActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row.get("started"))  # session creation is not a turn start
         for method in ("session.stats", "subagent.list", "process.list"):
             self.assertIn((method, {"session_id": "root"}), self.gateway.calls)
+
+    async def test_effort_from_session_info_keeps_requested_and_wire_levels_distinct(self):
+        self.gateway.results["session.info"] = {"reasoning_effort": "xhigh", "reasoning_effort_wire": "high",
+                                                "credential_hint": "private"}
+        row = await self.current()
+        self.assertEqual(row.get("reasoningEffort"), "xhigh")
+        self.assertEqual(row.get("reasoningEffortWire"), "high")
+        self.assertIn(("session.info", {"session_id": "root"}), self.gateway.calls)
+        self.assertNotIn("private", repr(row))
+
+    async def test_effort_none_is_explicit_and_missing_or_invalid_is_unknown(self):
+        self.gateway.results["session.info"] = {"reasoning_effort": "none", "reasoning_effort_wire": ""}
+        self.assertEqual((await self.current())["reasoningEffort"], "none")
+        for info in (RuntimeError(), {}, {"reasoning_effort": "private text", "reasoning_effort_wire": 1}):
+            self.gateway.results["session.info"] = info
+            row = await self.current()
+            self.assertFalse(row.get("reasoningEffort"))
+            self.assertFalse(row.get("reasoningEffortWire"))
 
     async def test_unbound_bot_chat_and_unknown_measurements(self):
         self.gateway.bindings.clear()

@@ -175,8 +175,20 @@ test('mobile dock restores per-chat reply and files, then flushes the chosen mod
   await page.evaluate(() => chat('a'));
   await page.waitForFunction(() => document.querySelector('textarea').value === 'original');
   await page.getByText('paste.txt', { exact: false }).first().waitFor();
-  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
-  await page.locator('[type=datetime-local]').fill('2099-04-01T08:20');
+  const schedule = page.getByRole('button', { name: 'Schedule', exact: true });
+  const more = page.getByRole('button', { name: 'More options' });
+  const delivery = page.locator('[type=datetime-local]');
+  assert.equal(await schedule.isVisible(), false);
+  await more.click();
+  await schedule.click();
+  assert.equal(await schedule.isVisible(), false);
+  assert.equal(await delivery.evaluate(el => el === document.activeElement), true);
+  await delivery.fill('2099-04-01T08:20');
+  await page.getByRole('button', { name: 'Clear time' }).click();
+  await delivery.waitFor({ state: 'hidden' });
+  await more.click();
+  await schedule.click();
+  await delivery.fill('2099-04-01T08:20');
   await page.locator('select').selectOption('interrupt');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await input.press('Enter');
@@ -237,14 +249,13 @@ test('an interrupted recording returns as an unsent draft, never an automatic se
 });
 test('quick voice waits through silence, detects sound then sends once after the saved delay', async t => {
   const page = await mounted(t);
-  const silence = page.getByRole('spinbutton', { name: /silence/i });
-  assert.equal(await silence.inputValue(), '3');
-  await silence.fill('1');
-  await silence.press('Tab');
+  assert.equal(await page.locator('#compose input[type=number]').count(), 0);
   await page.evaluate(async () => {
-    cleanup();
+    const { openOutbox } = await import('/outbox.js');
+    const settings = await openOutbox(ctx.identity);
+    await settings.setSilence(1);
+    settings.close();
     ctx.state.online = true;
-    mount();
     window.audio = new AudioContext();
     window.sink = audio.createMediaStreamDestination();
     navigator.mediaDevices.getUserMedia = async () => sink.stream;
@@ -252,8 +263,8 @@ test('quick voice waits through silence, detects sound then sends once after the
     navigator.vibrate = ms => haptics.push(ms);
   });
   await page.waitForSelector('textarea:enabled');
-  assert.equal(await silence.inputValue(), '1');
   await page.getByRole('button', { name: 'Quick voice', exact: true }).click();
+  await page.getByText('Auto-send after 1 s of silence').waitFor();
   await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:02');
   assert.equal(await page.evaluate(() => calls.length), 0);
   await page.evaluate(() => {
@@ -333,6 +344,8 @@ test('busy mobile dock leaves room for the transcript and cancels late mic permi
   });
   const bounds = await page.locator('#compose').boundingBox();
   assert.ok(bounds.height <= 120, `Dock height: ${bounds.height}`);
+  const textbox = await page.locator('textarea').boundingBox();
+  assert.ok(bounds.y + bounds.height - textbox.y - textbox.height >= 12, 'space below textbox');
   await page.evaluate(async () => {
     window.audio = new AudioContext();
     window.sink = audio.createMediaStreamDestination();

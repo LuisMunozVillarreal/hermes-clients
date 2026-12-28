@@ -47,3 +47,47 @@ test('no post while known offline and no false failure if history refresh fails 
   assert.equal((await ctx.send({session:'a',text:'x'})).status, 'accepted');
   assert.equal(count,1);
 });
+test('a visible client catches external messages without a stream event or an idle history reload', async () => {
+  let rows = [{id:'a',lastId:'first'}], reads = 0;
+  const ctx = createSession({get:async path => {
+    if (path === '/sessions') return {sessions:rows};
+    assert.equal(path, '/history');
+    reads++;
+    return page('a', rows.find(row => row.id === 'a').lastId);
+  }}, 'one', assert.fail);
+  await ctx.list();
+  await ctx.open('a');
+  await ctx.checkChanges();
+  assert.equal(reads, 1);
+  rows = [{id:'b',lastId:'new'}, {id:'a',lastId:'external'}];
+  await ctx.checkChanges();
+  assert.deepEqual(ctx.state.sessions, rows);
+  assert.equal(ctx.state.messages.at(-1).id, 'external');
+});
+test('a background check does not cancel a slow opening deep link', async () => {
+  const slow = Promise.withResolvers();
+  let reads = 0;
+  const ctx = createSession({get:async (path, query) => {
+    if (path === '/sessions') return {sessions:[{id:'a',lastId:'last'}]};
+    if (query.before) return page('a','early');
+    if (++reads === 1) await slow.promise;
+    return page('a','last','cursor');
+  }}, 'one', assert.fail);
+  await ctx.list();
+  const opening = ctx.open('a','early');
+  await ctx.checkChanges();
+  slow.resolve();
+  await opening;
+  assert.deepEqual(ctx.state.messages.map(m => m.id), ['early','last']);
+});
+test('background checks leave an in-flight foreground list request intact', async () => {
+  const slow = Promise.withResolvers();
+  let reads = 0;
+  const ctx = createSession({get:async () => ++reads === 1 ? slow.promise : {sessions:[]}}, 'one', assert.fail);
+  const foreground = ctx.list();
+  await ctx.checkChanges();
+  slow.resolve({sessions});
+  await foreground;
+  assert.deepEqual(ctx.state.sessions, sessions);
+  assert.equal(reads, 1);
+});

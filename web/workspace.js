@@ -1,4 +1,5 @@
 import { BridgeClient, browserOrigin } from './client.js';
+import { openOutbox } from './outbox.js';
 import { createSession } from './session.js';
 import { mountNavigation } from './navigation.js';
 import { mountTranscript } from './transcript.js';
@@ -15,7 +16,6 @@ const browser = browserOrigin();
 const desktop = location.protocol === 'bridge:';
 const serverKey = 'bridge:hermes-server';
 if (desktop) {
-  $('settings').textContent = 'Connections';
   $('edit-server').hidden = false;
   $('disconnect-detail').textContent = 'Editing disconnects this window. You can forget the address after disconnecting.';
   $('origin').value = localStorage.getItem(serverKey) || '';
@@ -125,7 +125,7 @@ function showCounts({online, sessions, activity}) {
   $('inbox').textContent = $('global').textContent = label;
   $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
   $('connection').classList.toggle('off', !online);
-  document.title = (unread ? `(${unread}) ` : '') + 'Hermes Bridge';
+  document.title = (unread ? `(${unread}) ` : '') + 'Hermes';
   host?.update?.({connected:online, unread, running:rows.filter(r => r.running).length,
     agents:running('agents'), processes:running('processes'), approvals, questions:requests.length-approvals});
 }
@@ -147,6 +147,7 @@ function mount(ctx, hello, token) {
     host?.remember?.(null);
     stopped = true;
     clearInterval(pulse);
+    clearInterval(changeCheck);
     clearTimeout(pendingRefresh);
     clearTimeout(readingTimer);
     ac.abort();
@@ -158,7 +159,7 @@ function mount(ctx, hello, token) {
     $('desk').hidden = true;
     $('login').hidden = false;
     $('notice').hidden = true;
-    document.title = 'Hermes Bridge';
+    document.title = 'Hermes';
     active = shutdown = null;
   };
   function presence() {
@@ -191,7 +192,7 @@ function mount(ctx, hello, token) {
     const session = state.sessions.find(s => s.id === event.session);
     if (!$('alerts').checked || event.quiet || (reading() && state.current?.id === event.session) ||
         session?.snooze > Date.now() / 1000 || host?.configureAlerts) return;
-    const title = 'Hermes Bridge';
+    const title = 'Hermes';
     const body = event.type === 'done' ? 'A reply is ready.' : 'A conversation needs your attention.';
     if (host?.notify) host.notify({title,body,session:event.session});
     else if (window.Notification?.permission === 'granted') {
@@ -245,6 +246,12 @@ function mount(ctx, hello, token) {
       delay = Math.min(delay * 2, 15000);
     }
   }
+  const changeCheck = setInterval(() => {
+    if (state.online && !refreshing && !pendingRefresh && document.visibilityState === 'visible') {
+      // The full pulse reports persistent failures.
+      ctx.checkChanges().catch(() => {});
+    }
+  }, 3000);
   const pulse = setInterval(() => {
     if (!state.online) return;
     presence();
@@ -254,6 +261,40 @@ function mount(ctx, hello, token) {
   $('desk').classList.remove('reading');
   $('login').hidden = true;
   $('address').textContent = api.origin;
+  const silence = $('voice-silence');
+  const voiceHelp = $('voice-help');
+  const hint = 'Quick voice waits for speech before counting the pause.';
+  silence.disabled = true;
+  silence.value = '3';
+  voiceHelp.textContent = hint;
+  openOutbox(ctx.identity).then(async box => {
+    if (stopped) return box.close();
+    disposers.push(() => box.close());
+    const saved = await box.silence();
+    if (stopped) return;
+    let seconds = Number.isInteger(saved) && saved >= 1 && saved <= 30 ? saved : 3;
+    silence.value = String(seconds);
+    silence.disabled = false;
+    on(silence, 'change', async () => {
+      if (!silence.checkValidity()) {
+        silence.value = String(seconds);
+        voiceHelp.textContent = 'Choose a whole number from 1 to 30 seconds.';
+        return;
+      }
+      const value = silence.valueAsNumber;
+      silence.disabled = true;
+      try {
+        await box.setSilence(value);
+        seconds = value;
+        if (!stopped) voiceHelp.textContent = hint;
+      } catch {
+        if (!stopped) {
+          silence.value = String(seconds);
+          voiceHelp.textContent = 'Could not save this setting.';
+        }
+      } finally { if (!stopped) silence.disabled = false; }
+    });
+  }).catch(() => { if (!stopped) voiceHelp.textContent = 'Voice settings are unavailable.'; });
   const preference = 'bridge-alerts:' + ctx.identity;
   const alerts = $('alerts');
   let alertRevision = 0, savingAlerts = false;
@@ -328,7 +369,8 @@ function mount(ctx, hello, token) {
   on($('settings'),'click', () => { ctx.syncAlerts(); $('preferences').showModal(); });
   for (const id of ['inbox','global']) on($(id),'click', () => ctx.showActivity());
   on($('transcript'),'scroll',trackRead);
-  for (const event of ['blur','focus']) on(window,event,() => { presence(); trackRead(); });
+  on(window,'blur',() => { presence(); trackRead(); });
+  on(window,'focus',() => { presence(); trackRead(); scheduleRefresh(); });
   on(document,'visibilitychange',() => { presence(); if (!document.hidden) scheduleRefresh(); });
   on(window,'hashchange',() => { const {session,message} = deepLink(); if (session) ctx.open(session,message).catch(report); });
   on(window,'offline',() => { state.online = false; ctx.publish('connection'); });

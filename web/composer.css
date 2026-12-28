@@ -6,7 +6,7 @@
   gap: .3rem;
   max-width: 52rem;
   margin-inline: auto;
-  padding: .4rem;
+  padding: .4rem .4rem .8rem;
   border: 1px solid var(--line, #adcac4);
   border-radius: 1.25rem;
   background: var(--paper, white);
@@ -56,7 +56,7 @@
 #compose .compose-mic[aria-pressed=true] { color: white; background: #ae432d; }
 #compose canvas { flex: 1 1 4rem; width: 8rem; height: 2rem; color: var(--teal, #06675c); }
 #compose time { font-variant-numeric: tabular-nums; }
-#compose input[type=number] { width: 4.3rem; }
+#compose .compose-more svg { stroke-width: 3; }
 #compose .compose-tools { justify-content: flex-end; }
 #compose .compose-tools select { margin-right: auto; }
 #compose .compose-tools button { color: var(--teal); font-weight: 600; }
@@ -66,7 +66,5 @@
 #compose .compose-status[data-error] { color: var(--danger, #9b282b); }
 @container (max-width: 24rem) {
   #compose .compose-tools { font-size: .8125rem; }
-  #compose .compose-tools :is(select, button, input) { padding-inline: .25rem; }
-  #compose .compose-tools input { width: 3.25rem; }
+  #compose .compose-tools :is(select, button) { padding-inline: .25rem; }
 }
-#compose .compose-tools label { color: var(--muted); }

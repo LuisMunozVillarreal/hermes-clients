@@ -34,6 +34,70 @@ function playbackSpeed(player) {
   return label;
 }
 
+function messageMenu(node, menu) {
+  const trigger = element('button', 'turn-button turn-trigger', '⋯');
+  trigger.type = 'button';
+  trigger.title = 'Message actions';
+  trigger.setAttribute('aria-label', trigger.title);
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+  menu.popover = 'auto';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', trigger.title);
+  for (const item of menu.querySelectorAll('button')) {
+    item.setAttribute('role', 'menuitem');
+    item.tabIndex = -1;
+  }
+  const items = () => [...menu.querySelectorAll('button:not([hidden]):enabled')];
+  function open(event, last = false) {
+    const rect = trigger.getBoundingClientRect();
+    menu.showPopover();
+    const x = event?.clientX ?? rect.right - menu.offsetWidth;
+    const y = event?.clientY ?? rect.bottom;
+    menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
+    items().at(last ? -1 : 0)?.focus({preventScroll:true});
+  }
+  function close() {
+    menu.hidePopover();
+    trigger.focus({preventScroll:true});
+  }
+  menu.onbeforetoggle = event => trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
+  trigger.popoverTargetElement = menu;
+  trigger.onclick = event => {
+    event.preventDefault();
+    if (menu.matches(':popover-open')) close();
+    else open();
+  };
+  trigger.onkeydown = event => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    open(null, event.key === 'ArrowUp');
+  };
+  node.oncontextmenu = event => {
+    if (event.defaultPrevented || !getSelection().isCollapsed ||
+        event.target.closest('a, button, input, select, textarea, audio, video, img, [contenteditable], [role=menu]')) return;
+    event.preventDefault();
+    open(event);
+  };
+  // Close before actions like Reply move focus to the composer.
+  menu.addEventListener('click', event => {
+    if (event.target.closest('button') && menu.matches(':popover-open')) close();
+  }, true);
+  menu.onkeydown = event => {
+    const { key } = event;
+    if (key === 'Tab') return close();
+    if (!['Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === 'Escape') return close();
+    const buttons = items();
+    const next = buttons.indexOf(event.target) + (key === 'ArrowUp' ? -1 : 1);
+    buttons.at(key === 'Home' ? 0 : key === 'End' ? -1 : next % buttons.length)?.focus();
+  };
+  return trigger;
+}
+
 export function mountTranscript(root, ctx) {
   function button(label, action, error = 'Could not complete that action.') {
     const node = element('button', 'turn-button', label);
@@ -156,8 +220,13 @@ export function mountTranscript(root, ctx) {
       `${m.role === 'user' ? 'You' : 'Hermes'}: ${messageText(m)}`).join('\n\n');
   }
   function updateSelection() {
+    const label = `${selected.size} selected`;
+    if (count.textContent === label) return;
+    // The sticky toolbar still occupies space in normal flow and may wrap.
+    const top = list.getBoundingClientRect().top;
     selection.hidden = !selected.size;
-    count.textContent = `${selected.size} selected`;
+    count.textContent = label;
+    root.scrollTop += list.getBoundingClientRect().top - top;
   }
   selection.append(count,
     button('Copy selected', () => copy(selectionText()), 'Could not copy the selection.'),
@@ -264,26 +333,27 @@ export function mountTranscript(root, ctx) {
     const bookmark = button('Bookmark', () => ctx.meta(session, {
       bookmark: { id, on: !ctx.state.current.bookmarks?.includes(id) },
     }));
-    const more = element('details', 'turn-more');
-    const extras = element('div', 'turn-actions');
+    const toggle = button('Select message', () => check.click());
     const edit = button('Edit and resend', () => ctx.compose(message.text));
     const read = button('Read aloud', target => readAloud(target, messageText(message)),
       'Speech is unavailable on this device.');
     const link = button('Copy link', () => copy(workspaceLink(ctx.api.origin, session, id)),
       'Could not copy the message link.');
-    extras.append(edit, read, link, button('Branch here', () => ctx.newBranch(id)));
-    const reactions = element('div', 'turn-actions');
+    const reactions = element('div', 'turn-reactions');
     const emojis = ['👍', '❤️', '😂', '🎉', '👎'];
     for (const emoji of emojis) {
       reactions.append(button(emoji, target => ctx.meta(session, {
         reaction: { id, emoji, on: target.getAttribute('aria-pressed') !== 'true' },
       })));
     }
-    more.append(element('summary', '', 'More'), extras, reactions);
     const reacted = element('span', 'turn-reacted');
     actions.append(reply, button('Copy', () => copy(messageText(message)), 'Could not copy the message.'),
-      bookmark, more, reacted);
-    node.append(actions);
+      toggle, bookmark, edit, read, link, button('Branch here', () => ctx.newBranch(id)), reactions);
+    actions.addEventListener('beforetoggle', () => {
+      toggle.textContent = check.checked ? 'Deselect message' : 'Select message';
+    });
+    header.append(messageMenu(node, actions));
+    node.append(reacted, actions);
     return {
       node, key, check, text: messageText(message),
       update(current) {

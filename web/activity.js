@@ -31,12 +31,18 @@ function activeCount(items) {
   return items?.filter(item => /^(running|working|starting|waiting)$/i.test(item.status)).length;
 }
 
+function effortLabel({ reasoningEffort: requested, reasoningEffortWire: wire }) {
+  return wire && requested && wire !== requested ? `${wire} (requested ${requested})` : wire || requested;
+}
+
 function summary(work) {
+  const effort = work.reasoningEffortWire || work.reasoningEffort;
   const { tool, contextTokens, contextLimit, model, requests } = work;
   const percentage = Number.isFinite(contextTokens) && contextLimit > 0
     ? `${Math.round(100 * contextTokens / contextLimit)}% context` : '';
   const agents = activeCount(work.agents), processes = activeCount(work.processes);
   return [requests?.length ? 'Needs attention' : '', status(work), tool, percentage, model,
+    effort ? `Reasoning: ${effort}` : '',
     agents ? `Subagents: ${agents}` : '', processes ? `Processes: ${processes}` : '']
     .filter(Boolean).join(' · ');
 }
@@ -45,7 +51,7 @@ function metrics(work) {
   const facts = el('dl');
   const seconds = work.running && Number.isFinite(work.started) ? Math.max(0, Math.floor(Date.now()/1000-work.started)) : null;
   const values = {
-    Status: work.status || status(work), Tool: work.tool, Model: work.model,
+    Status: work.status || status(work), Tool: work.tool, Model: work.model, 'Reasoning effort': effortLabel(work),
     'Last outcome': work.outcome, 'Recent tools': work.recentTools?.join(', '),
     Elapsed: seconds == null ? null : `${Math.floor(seconds/60)}m ${seconds%60}s`,
     Started: Number.isFinite(work.started) ? new Date(work.started * 1000).toLocaleString('en') : null,
@@ -246,14 +252,14 @@ export function mountActivity(root, ctx) {
     return list;
   }
 
-  function settings(session) {
+  function settings(session, currentModel) {
     const model = field('Model ID');
     const level = el('select', new Option('Choose level', ''));
     level.setAttribute('aria-label', 'Reasoning level');
     for (const name of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
       level.add(new Option(name, name));
     }
-    return el('div', el('h3', 'Model and reasoning'),
+    return el('div', el('h3', 'Model and reasoning'), currentModel,
       row(model, control('Set model', () => model.value.trim()
         ? act(session, 'model', { model: model.value.trim() }) : report('Enter a model ID.'))),
       row(level, control('Set reasoning', () => level.value
@@ -267,10 +273,12 @@ export function mountActivity(root, ctx) {
       close();
       try { await ctx.open(id); } catch { ctx.notify('Could not open thread.', true); }
     });
-    panel(title(id), row(button('All activity', overview), open), el('small', id), requests, facts, settings(id));
+    const currentModel = el('small');
+    panel(title(id), row(button('All activity', overview), open), el('small', id), requests, facts, settings(id, currentModel));
     let previous;
     refresh = () => {
       const work = workFor(id);
+      currentModel.textContent = `Current: ${show(work.model)} · Reasoning: ${show(effortLabel(work))}`;
       // Repeated snapshots shouldn't reset in-progress answers.
       const signature = JSON.stringify(work.requests);
       if (signature !== previous) {

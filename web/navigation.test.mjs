@@ -147,16 +147,33 @@ async function exercise(nav, sessions) {
     return new Promise(resolve => calls.push({ path, params, resolve }));
   } };
   click('Open');
+  const input = find('input[type=search]');
+  check(input.placeholder === 'Search for titles or text' && !find('.nav-search button[type=submit]') &&
+    !find('.nav-search button:not([type])'), 'plain search box without submit button');
+  const advanced = field('Search scope').closest('details');
+  check(advanced && !advanced.open && advanced.querySelector('summary').textContent === 'Advanced search' &&
+    advanced.contains(field('Filter conversations')) && advanced.contains(field('Folder')), 'collapsed options');
   click('Options for Itinerary');
   click('Search here');
-  const input = find('input[type=search]');
-  const search = text => {
+  check(advanced.open && field('Search scope').value === 'session', 'show selected scope');
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const type = text => {
     input.value = text;
     input.dispatchEvent(new Event('input'));
+  };
+  const search = text => {
+    type(text);
     input.form.requestSubmit();
     return calls.at(-1);
   };
-  const first = search('first');
+  type('fir');
+  await wait(140);
+  type(' first ');
+  await wait(140);
+  check(!calls.length, 'debounce restarts on input');
+  await wait(300);
+  check(calls.length === 1 && document.activeElement === input, 'automatic search retains focus');
+  const first = calls[0];
   check(first.path === '/sessions' && first.params.session === 'pinned' &&
     first.params.scope === 'message' && first.params.query === 'first', 'scoped request');
   click('Clear search');
@@ -175,13 +192,45 @@ async function exercise(nav, sessions) {
     !hit.search && new URLSearchParams(hit.hash.slice(1)).get('session') === 'old', 'shareable workspace link');
   hit.click();
   check(opened[0] === 'old' && opened[1] === 'm & #4', 'target message');
-  field('Search scope').value = 'title';
-  const third = search('archive');
+  const change = (label, value) => {
+    const control = field(label);
+    check(control.offsetWidth, 'visible ' + label);
+    control.value = value;
+    control.dispatchEvent(new Event('change'));
+  };
+  change('Folder', 'Travel');
+  check(root.innerText.includes('No results'), 'folder excludes both message and title');
+  change('Folder', '');
+  change('Filter conversations', 'unread');
+  check(!find('.nav-link'), 'filter search results by activity');
+  change('Filter conversations', '');
+  check(find('.nav-snippet') && calls.length === 2, 'restore results without refetch');
+  change('Search scope', 'title');
+  await wait(400);
+  const third = calls.at(-1);
   check(third.params.scope === 'title', 'title request');
   third.resolve({ sessions: [], matches: [] });
   await Promise.resolve();
   check(root.innerText.includes('No results'), 'empty state');
+  field('Clear search').focus();
   click('Clear search');
+  check(document.activeElement === input, 'clear restores focus');
+  const pending = search('early');
+  type('later');
+  pending.resolve({ sessions: [{id: 'stale'}], matches: [] });
+  await Promise.resolve();
+  check(!find('.nav-link'), 'discard response during debounce');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await wait(400);
+  check(!input.value && calls.at(-1) === pending && find('.nav-link'), 'Escape cancels pending search');
+  input.value = 'a';
+  input.dispatchEvent(new InputEvent('input', { isComposing: true, data: 'a' }));
+  await wait(400);
+  check(calls.at(-1) === pending, 'ignore composition');
+  input.dispatchEvent(new CompositionEvent('compositionend'));
+  await wait(400);
+  check(calls.at(-1).params.query === 'a', 'search committed composition');
+  type('');
   sessions[2].title = 'International trip '.repeat(12);
   listener(state, 'sessions');
   const more = field('Options for ' + sessions[2].title);
@@ -237,7 +286,11 @@ async function exercise(nav, sessions) {
   click('Revised');
   await Promise.resolve();
   check(notified && !notified.includes('private'), 'report navigation failure safely');
+  const count = calls.length;
+  type('leaving');
   cleanup();
+  await wait(400);
+  check(calls.length === count, 'cancel on unmount');
   check(!listener && !root.childElementCount, 'cleanup');
 }
 test('new arrivals during lookup do not shift the first-unread jump', async () => {
