@@ -42,7 +42,7 @@
     <string name="status_test_vpn_unverified">Receiver unreachable through the current route. Another VPN or uncertain ownership blocks fallback. It was left unchanged; check your VPN or receiver and retry.</string>
     <string name="status_test_validation">The server rejected the configuration or payload.</string>
     <string name="status_test_retryable">The connection failed after bounded retries.</string>
-    <string name="status_sync_queued">Sync queued; waiting for network and worker startup…</string>
+    <string name="status_sync_queued">Starting sync…</string>
     <string name="status_sync_running">Sync in progress…</string>
     <string name="status_sync_checking_direct">Checking the authenticated receiver on the current route…</string>
     <string name="status_sync_requesting_wireguard">Current route unavailable. Starting the owned private connection…</string>

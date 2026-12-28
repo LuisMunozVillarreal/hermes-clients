@@ -3,7 +3,21 @@ package com.lm3labs.hermesbridge.archive
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
+data class ArchiveSnapshot(val archiveId: String, val digest: String, val ambiguousCount: Int) {
+    fun matches(archive: String, known: List<JsonObject>): Boolean {
+        if (archive != archiveId || ambiguousCount !in 0..known.size) return false
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        for (record in known.sortedBy { it.getValue("source_id").jsonPrimitive.content }) {
+            val id = record.getValue("source_id").jsonPrimitive.content
+            val revision = record.getValue("revision").jsonPrimitive.content
+            hash.update("$id\t$revision\n".toByteArray())
+        }
+        return hash.digest().joinToString("") { "%02x".format(it) } == digest
+    }
+}
+
 interface ArchiveRemote {
+    val snapshot: ArchiveSnapshot? get() = null
     suspend fun identity(): String
     suspend fun reconcileFingerprints(archiveId: String, fingerprints: List<JsonObject>): List<JsonObject> = throw ArchiveFailure(ArchiveError.UNSUPPORTED)
     suspend fun reconcile(archiveId: String, records: List<ArchiveRecord>): List<JsonObject>
@@ -34,7 +48,13 @@ class ArchiveEngine(private val remote: ArchiveRemote,
         val gaps = mutableMapOf<String, String?>()
         // Only reuse confirmations obtained in this run, never a prior local checkpoint.
         val verified = mutableMapOf<String, String>()
-        for (identities in journal.known(archive).chunked(64)) {
+        val known = journal.known(archive)
+        val snapshot = remote.snapshot
+        if (snapshot != null && snapshot.matches(archive, known)) {
+            // The authenticated receiver confirmed every revision, including any recovered writes.
+            if (snapshot.ambiguousCount > 0) event("AMBIGUOUS", snapshot.ambiguousCount)
+            for (row in known) verified[row.getValue("source_id").jsonPrimitive.content] = row.getValue("revision").jsonPrimitive.content
+        } else for (identities in known.chunked(128)) {
             currentCoroutineContext().ensureActive()
             event("RECONCILING", identities.size)
             val state = remote.reconcileFingerprints(archive, identities)

@@ -50,10 +50,13 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
         val attempt = history.beginWork(id.toString(), inputData.getString("trigger") ?: "scheduled", store.loadMeta()?.baseOrigin ?: "Not configured", inputData.getString("parent_attempt"))
         val alerts = BridgeNotifications(applicationContext, attempt)
         val diagnostics = ConnectionDiagnostics.shared.start(sync = true)
+        val live = BridgeLiveStatus.shared
+        var retryArchive: String? = null
+        var waiting = false
         try {
-            diagnostics.stage("QUEUED")
-            BridgeLiveStatus.shared.stage("QUEUED")
-            alerts.progress(id.toString(), "QUEUED")
+            live.beginSync(id.toString(), runAttemptCount > 0)
+            diagnostics.stage("CONNECTING")
+            alerts.progress(id.toString(), "CONNECTING", progress = live.state.value.progress)
             val categories = buildSet {
                 if(granted(android.Manifest.permission.READ_CALL_LOG)) add("calls")
                 if(granted(android.Manifest.permission.READ_SMS)) add("sms")
@@ -76,8 +79,12 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             var archiveIncomplete = false
             val result = ArchiveSession(applicationContext).use(config, { setProgress(workDataOf(KEY_SYNC_STAGE to it.name)) }, observeService = true, diagnostic = diagnostics::record) { client ->
                 val archive = client.identity()
-                val live = BridgeLiveStatus.shared
-                val source = ArchiveProvider(applicationContext).prepare(categories) { progress ->
+                live.stage("PREPARING")
+                diagnostics.stage("PREPARING")
+                val prior = if (runAttemptCount > 0) history.retryProgress(attempt, archive) else null
+                val source = ArchiveProvider(applicationContext).prepare(categories) { current ->
+                    val progress = current.afterRetry(prior)
+                    retryArchive = archive
                     live.progress(progress)
                     alerts.progress(id.toString(), live.state.value.stage, progress = progress)
                 }
@@ -121,9 +128,16 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             alerts.issue(e.reason, retry)
             BridgeLiveStatus.shared.stage(if(retry) "RETRY_WAITING" else "FAILED")
             history.event(attempt,if(retry) "RETRY_WAITING" else "FAILED")
+            if (retry) retryArchive?.let { archive ->
+                live.state.value.progress?.let { history.saveRetryProgress(attempt, archive, it) }
+            }
             history.finish(attempt,if(retry) "retry_waiting" else "failed")
+            waiting = retry
             return if(retry) Result.retry() else failure(if(e.reason == ArchiveError.LOCAL_STORAGE) SyncFailure.RECEIPT_PERSISTENCE else SyncFailure.UPLOAD_REJECTED)
-        } finally { BridgeLiveStatus.shared.progress(null); diagnostics.finish(); alerts.finish() }
+        } finally {
+            if (!waiting) live.progress(null)
+            diagnostics.finish(); alerts.finish()
+        }
     }
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(applicationContext,permission) == PackageManager.PERMISSION_GRANTED
     private fun failure(reason: SyncFailure) = Result.failure(workDataOf(KEY_SYNC_FAILURE to reason.name))

@@ -3,6 +3,7 @@ package com.lm3labs.hermesbridge
 import androidx.test.core.app.ApplicationProvider
 import com.lm3labs.hermesbridge.archive.*
 import com.lm3labs.hermesbridge.data.TokenProtector
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +16,132 @@ class AttemptStoreTest {
         override fun encrypt(token: String) = java.util.Base64.getEncoder().encodeToString(token.toByteArray())
         override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope))
     }
+    @Test fun `reopening thousands of known fingerprints uses bounded encrypted pages`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        var decrypts = 0
+        val counting = object : TokenProtector by protector {
+            override fun decrypt(envelope: String): String {
+                decrypts++
+                return protector.decrypt(envelope).also {
+                    assertTrue(it.toByteArray().size <= 15 * 1024)
+                    assertFalse(it.contains("private body"))
+                }
+            }
+        }
+        val records = (1..2496).map { ArchiveRecord.sms("phone:sms:$it", 1, null, null, "private body", 3, false, -1) }
+        val journal = AttemptStore(context, counting).journal("attempt")
+        records.chunked(64).forEach { journal.observed("archive", it) }
+        decrypts = 0
+        val known = AttemptStore(context, counting).known("archive")
+        assertEquals(records.size, known.size)
+        assertEquals(records.map { it.sourceId }.toSet(), known.map { it.getValue("source_id").jsonPrimitive.content }.toSet())
+        assertTrue("$decrypts decryptions", decrypts in 1..64)
+    }
+
+    @Test fun `small writes coalesce and byte limited pages do not rewrite on every retry`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        var reads = 0
+        var writes = 0
+        val counting = object : TokenProtector {
+            override fun encrypt(token: String): String {
+                assertTrue(token.toByteArray().size <= 15 * 1024)
+                writes++
+                return protector.encrypt(token)
+            }
+            override fun decrypt(envelope: String): String {
+                reads++
+                return protector.decrypt(envelope)
+            }
+        }
+        val store = AttemptStore(context, counting)
+        val archive = "界".repeat(128)
+        repeat(100) {
+            store.journal("attempt").observed(archive, listOf(ArchiveRecord.call("phone:calls:$it", 1, null, null, "in", 1)))
+        }
+        reads = 0
+        assertEquals(100, store.known(archive).size)
+        assertTrue("$reads decryptions", reads <= 5)
+        writes = 0
+        assertEquals(100, store.known(archive).size)
+        assertEquals(0, writes)
+    }
+
+    @Test fun `version four migration rolls back all pages and preserves archive isolation`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val name = "bridge_history_v2.db"
+        context.deleteDatabase(name)
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            db.version = 4
+            db.execSQL("CREATE TABLE known(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            repeat(65) { index ->
+                val identity = buildJsonObject {
+                    put("archive_id", if (index == 64) "other" else "archive")
+                    put("category", "sms"); put("source_id", "phone:sms:$index"); put("revision", "original")
+                }
+                db.execSQL("INSERT INTO known VALUES (?, ?)", arrayOf(index.toString(), protector.encrypt(identity.toString())))
+            }
+        }
+        var writes = 0
+        val failing = object : TokenProtector by protector {
+            override fun encrypt(token: String): String {
+                if (++writes == 2) error("temporarily unavailable")
+                return protector.encrypt(token)
+            }
+        }
+        val failure = assertThrows(ArchiveFailure::class.java) { AttemptStore(context, failing).known("archive") }
+        assertEquals(ArchiveError.LOCAL_STORAGE, failure.reason)
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            assertEquals(65L, android.database.DatabaseUtils.queryNumEntries(db, "known"))
+            assertEquals(0L, android.database.DatabaseUtils.queryNumEntries(db, "known_pages"))
+        }
+        val store = AttemptStore(context, protector)
+        val change = ArchiveRecord.sms("phone:sms:0", 1, null, null, "changed", 3, false, -1)
+        store.journal("attempt").observed("archive", listOf(change))
+        val known = store.known("archive")
+        assertEquals(64, known.size)
+        assertEquals(JsonPrimitive(change.revision), known.single { it["source_id"] == JsonPrimitive(change.sourceId) }["revision"])
+        assertEquals(known, AttemptStore(context, protector).known("archive"))
+        assertEquals(JsonPrimitive("phone:sms:64"), store.known("other").single()["source_id"])
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            assertEquals(0L, android.database.DatabaseUtils.queryNumEntries(db, "known"))
+            db.rawQuery("SELECT archive, envelope FROM known_pages", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    assertTrue(cursor.getString(0).matches(Regex("[a-f0-9]{64}")))
+                    assertFalse(cursor.getString(1).contains("phone:sms"))
+                }
+            }
+        }
+    }
+
+    @Test fun `failed acknowledgement restores the tail page and pending record with no detail or count`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        store.start("attempt", "manual", "https://example.com")
+        val original = ArchiveRecord.sms("phone:sms:1", 1, null, null, "old", 3, false, -1)
+        val changed = ArchiveRecord.sms(original.sourceId, 1, null, null, "new", 3, false, -1)
+        val journal = store.journal("attempt")
+        journal.observed("archive", listOf(original))
+        journal.sending("archive", listOf(changed))
+        val failing = object : TokenProtector by protector {
+            override fun encrypt(token: String): String {
+                if (token.startsWith("[")) error("page unavailable")
+                return protector.encrypt(token)
+            }
+        }
+        assertThrows(ArchiveFailure::class.java) {
+            AttemptStore(context, failing).acknowledge("attempt", "archive", listOf(changed), "2026-01-01T00:00:00Z")
+        }
+        assertEquals(JsonPrimitive(original.revision), store.known("archive").single()["revision"])
+        assertEquals(JsonPrimitive(changed.revision), journal.pending("archive").single()["revision"])
+        assertTrue(store.details("attempt").isEmpty())
+        assertEquals(JsonPrimitive(0), store.attempt("attempt")!!["sms"])
+        journal.recovered("archive", journal.pending("archive"))
+        assertTrue(journal.pending("archive").isEmpty())
+        val recovered = store.known("archive").single()
+        assertEquals(JsonPrimitive(changed.revision), recovered["revision"])
+        assertFalse(recovered.containsKey("attempt"))
+    }
+
     @Test fun `clearing history refuses to erase a running attempt needed for acknowledgement`() {
         val store = AttemptStore(ApplicationProvider.getApplicationContext(), protector)
         store.start("active", "manual", "https://example.com")

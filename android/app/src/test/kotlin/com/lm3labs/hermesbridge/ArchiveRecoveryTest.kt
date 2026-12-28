@@ -18,6 +18,18 @@ class ArchiveRecoveryTest {
         override fun encrypt(token: String) = java.util.Base64.getEncoder().encodeToString(token.toByteArray())
         override fun decrypt(envelope: String) = String(java.util.Base64.getDecoder().decode(envelope))
     }
+    @Test fun `retry counts survive reopening but never cross archive or work boundaries`() {
+        val store = AttemptStore(context, protector)
+        val id = store.beginWork("job", "manual", "destination")
+        store.saveRetryProgress(id, "archive", RecordProgress(128, 300))
+        store.finish(id, "retry_waiting")
+        val reopened = AttemptStore(context, protector)
+        val resumed = reopened.beginWork("job", "manual", "destination")
+        assertEquals(RecordProgress(128, 300), reopened.retryProgress(resumed, "archive"))
+        assertNull(reopened.retryProgress(resumed, "different"))
+        reopened.finish(resumed, "successful")
+        assertNull(reopened.retryProgress(reopened.beginWork("job", "scheduled", "destination"), "archive"))
+    }
     private val item = ArchiveRecord.sms("phone:sms:1", 1, null, null, "draft", 3, false, -1)
     private class Remote : ArchiveRemote {
         val records = mutableMapOf<String, String>()

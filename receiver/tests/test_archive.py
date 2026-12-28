@@ -28,10 +28,21 @@ def client_for(tmp_path, environment="sandbox"):
     return client
 
 
+def test_archive_identity_cross_language_digest(tmp_path):
+    client = client_for(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db, db:
+        db.execute("INSERT INTO records VALUES (?, ?, '{}', 'sms', '', 0)", ("phone:sms:1", "a" * 64))
+    identity = client.get("/archive").json()
+    assert identity["records_digest"] == "3b568d577a31630fbbd9137e95541c821850933346df9aa76b6106dbd8d53826"
+    assert identity["ambiguous_count"] == 0
+
+
 def test_durable_ack_replays_without_duplicate(tmp_path):
     client = client_for(tmp_path)
     identity = client.get("/archive").json()
-    assert set(identity) == {"archive_id", "environment", "max_batch"}
+    assert set(identity) == {"archive_id", "environment", "max_batch", "records_digest", "ambiguous_count"}
+    assert identity["records_digest"] == hashlib.sha256(b"").hexdigest()
+    assert identity["ambiguous_count"] == 0
     assert identity["max_batch"] == 128
     assert identity["environment"] == "sandbox"
     payload = {"archive_id": identity["archive_id"], "batch_id": "attempt-1:batch-1", "records": [record()]}
@@ -59,11 +70,15 @@ def test_ambiguous_changed_ids_are_preserved_and_flagged(tmp_path):
     archive_id = client.get("/archive").json()["archive_id"]
     first = record("phone:sms:1")
     second = record("phone:sms:9", state="sent")
-    for i, item in enumerate([first, second]):
+    for i, item in enumerate([second, first]):
         response = client.post("/batches", json={"archive_id": archive_id, "batch_id": str(i), "records": [item]})
         assert response.status_code == 200
     manifest = client.post("/reconcile", json={"archive_id": archive_id,
         "records": [{"source_id": r["source_id"], "revision": r["revision"]} for r in [first, second]]}).json()
+    identity = client.get("/archive").json()
+    expected = f"phone:sms:1\t{first['revision']}\nphone:sms:9\t{second['revision']}\n"
+    assert identity["records_digest"] == hashlib.sha256(expected.encode()).hexdigest()
+    assert identity["ambiguous_count"] == 2
     assert len(manifest["records"]) == 2
     assert all(r["present"] and r["ambiguous"] for r in manifest["records"])
 

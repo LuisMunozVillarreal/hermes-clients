@@ -3,13 +3,27 @@ package com.lm3labs.hermesbridge.archive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class RecordProgress(val processed: Int, val total: Int) {
-    val label get() = "$processed of $total records processed"
+data class RecordProgress(val processed: Int, val total: Int, val previous: Boolean = false) {
+    val label get() = if (previous) "$processed of $total processed on the previous attempt"
+        else "$processed of $total records processed"
+
+    fun afterRetry(prior: RecordProgress?): RecordProgress =
+        if (prior != null && prior.total == total && processed < prior.processed) prior.copy(previous = true) else this
+}
+
+fun syncStageLabel(stage: String) = when (stage) {
+    "CONNECTING", "QUEUED" -> "Connecting to receiver"
+    "PREPARING" -> "Preparing sync"
+    "RECONCILING" -> "Checking saved records"
+    "READING" -> "Reading phone records"
+    "RETRY_WAITING" -> "Waiting to retry"
+    "ACKNOWLEDGED" -> "Batch saved"
+    else -> stage.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
 data class LiveSnapshot(val vpn: String = "DISCONNECTED", val service: String = "NOT_CHECKED",
     val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED", val blocker: ArchiveError? = null,
-    val progress: RecordProgress? = null)
+    val progress: RecordProgress? = null, val workId: String? = null)
 
 /** Observations only. This model never opens a network connection or establishes a VPN. */
 class BridgeLiveStatus {
@@ -47,6 +61,11 @@ class BridgeLiveStatus {
     @Synchronized fun route(reason: ArchiveError?) {
         if (reason != null) { generation++; mutable.value = mutable.value.copy(service = "CANNOT_CONNECT", checkedAt = System.currentTimeMillis(), reason = reason) }
         mutable.value = mutable.value.copy(blocker = reason)
+    }
+    @Synchronized fun beginSync(workId: String, retry: Boolean) {
+        val old = mutable.value
+        mutable.value = old.copy(stage = "CONNECTING", workId = workId,
+            progress = old.progress?.takeIf { retry && workId == old.workId }?.copy(previous = true))
     }
     @Synchronized fun progress(value: RecordProgress?) {
         mutable.value = mutable.value.copy(progress = value)

@@ -12,20 +12,26 @@ import kotlinx.serialization.json.*
 /** Payloads are AES-GCM protected; SQL indexes hold only random IDs, hashes and pruning times. */
 class AttemptStore(context: Context, private val protector: TokenProtector = AndroidKeystoreTokenProtector(),
                    private val now: () -> Long = System::currentTimeMillis) {
-    private val helper = object : SQLiteOpenHelper(context, "bridge_history_v2.db", null, 4) {
+    private val helper = object : SQLiteOpenHelper(context, "bridge_history_v2.db", null, 5) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE attempts(id TEXT PRIMARY KEY, created INTEGER NOT NULL, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE details(id INTEGER PRIMARY KEY, attempt TEXT NOT NULL, envelope TEXT NOT NULL)")
+            createKnownPages(db)
             db.execSQL("CREATE TABLE known(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE pending(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
             db.execSQL("CREATE TABLE work_runs(work TEXT PRIMARY KEY, attempt TEXT NOT NULL)")
             db.execSQL("CREATE TABLE category_status(category TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
         }
+        private fun createKnownPages(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE known_pages(seq INTEGER PRIMARY KEY, archive TEXT NOT NULL, envelope TEXT NOT NULL)")
+            db.execSQL("CREATE INDEX known_archive ON known_pages(archive)")
+        }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion !in 1..3 || newVersion != 4) throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
+            if (oldVersion !in 1..4 || newVersion != 5) throw ArchiveFailure(ArchiveError.LOCAL_STORAGE)
             if (oldVersion == 1) db.execSQL("CREATE TABLE work_runs(work TEXT PRIMARY KEY, attempt TEXT NOT NULL)")
             if (oldVersion < 3) db.execSQL("CREATE TABLE category_status(category TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
-            db.execSQL("CREATE TABLE pending(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            if (oldVersion < 4) db.execSQL("CREATE TABLE pending(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
+            createKnownPages(db)
         }
     }
     private fun encode(value: JsonObject) = protector.encrypt(value.toString())
@@ -132,9 +138,9 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
                     put("source_id", record.sourceId); put("data", record.data); put("acknowledged_at", acknowledgedAt)
                 }))
             })
-            remember(db, archive, fingerprint(record))
             db.delete("pending", "id=?", arrayOf(key("$archive:${record.sourceId}:${record.revision}")))
         }
+        remember(db, archive, records.map(::fingerprint))
         update(db, id, buildJsonObject {
             old.forEach { (k,v) -> put(k,v) }
             for(category in listOf("calls", "sms")) put(category, old[category]!!.jsonPrimitive.int + records.count { it.data["category"]!!.jsonPrimitive.content == category })
@@ -149,6 +155,19 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
                 put("data", buildJsonObject { put("category", record.category) })
             }))
         })
+    }
+    // Display only. Never use a previous attempt's count to skip verification.
+    fun saveRetryProgress(id: String, archive: String, progress: RecordProgress) = transaction { db ->
+        val old = read(db, id) ?: return@transaction
+        val checkpoint = buildJsonObject {
+            put("archive", archive); put("processed", progress.processed); put("total", progress.total)
+        }
+        update(db, id, JsonObject(old + ("retry_progress" to checkpoint)))
+    }
+    fun retryProgress(id: String, archive: String): RecordProgress? = transaction { db ->
+        val checkpoint = read(db, id)?.get("retry_progress")?.jsonObject ?: return@transaction null
+        if (checkpoint["archive"] != JsonPrimitive(archive)) return@transaction null
+        RecordProgress(checkpoint.getValue("processed").jsonPrimitive.int, checkpoint.getValue("total").jsonPrimitive.int)
     }
     fun finish(id: String, outcome: String, completeCategories: Set<String> = emptySet()) = transaction { db ->
         val old = read(db,id) ?: return@transaction
@@ -200,11 +219,78 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     }
     private fun key(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
     private fun fingerprint(record: ArchiveRecord) = JsonObject(record.identity() + ("category" to record.data.getValue("category")))
-    private fun remember(db: SQLiteDatabase, archive: String, identity: JsonObject) {
-        db.insertWithOnConflict("known", null, ContentValues().apply {
-            put("id", key("$archive:${identity.getValue("source_id").jsonPrimitive.content}"))
-            put("envelope", encode(JsonObject(identity + ("archive_id" to JsonPrimitive(archive)))))
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+    // Migrate lazily, never while opening unrelated history. The enclosing transaction
+    // rolls back both the new pages and legacy deletion on any Keystore failure.
+    private fun migrateKnown(db: SQLiteDatabase) {
+        db.rawQuery("SELECT envelope FROM known", null).use { cursor ->
+            if (cursor.count == 0) return
+            val batch = mutableListOf<JsonObject>()
+            fun flush() {
+                batch.groupBy { it.getValue("archive_id").jsonPrimitive.content }.forEach { (archive, items) ->
+                    appendPages(db, archive, items)
+                }
+                batch.clear()
+            }
+            while (cursor.moveToNext()) {
+                batch.add(decode(cursor.getString(0)))
+                if (batch.size == PAGE_RECORDS) flush()
+            }
+            flush()
+        }
+        db.delete("known", null, null)
+    }
+
+    private fun remember(db: SQLiteDatabase, archive: String, identities: List<JsonObject>) {
+        if (identities.isEmpty()) return
+        migrateKnown(db)
+        // Acknowledgements may arrive one at a time. Fill the tail rather than
+        // forcing one Keystore operation per record on the next reconciliation.
+        if (identities.size < PAGE_RECORDS) {
+            val tail = db.rawQuery("SELECT seq, envelope FROM known_pages WHERE archive=? ORDER BY seq DESC LIMIT 1",
+                arrayOf(key(archive))).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) to readPage(cursor.getString(1), archive) else null
+            }
+            if (tail != null && tail.second.size < PAGE_RECORDS) {
+                db.delete("known_pages", "seq=?", arrayOf(tail.first))
+                appendPages(db, archive, tail.second + identities)
+                return
+            }
+        }
+        appendPages(db, archive, identities)
+    }
+
+    private fun readPage(envelope: String, archive: String): List<JsonObject> {
+        val raw = protector.decrypt(envelope)
+        require(raw.toByteArray().size <= PAGE_BYTES)
+        val page = Json.parseToJsonElement(raw).jsonArray
+        require(page.size in 1..PAGE_RECORDS)
+        return page.map { entry ->
+            entry.jsonObject.also { require(it["archive_id"] == JsonPrimitive(archive)) }
+        }
+    }
+
+    private fun appendPages(db: SQLiteDatabase, archive: String, identities: Collection<JsonObject>) {
+        val archiveKey = key(archive)
+        val page = mutableListOf<JsonObject>()
+        var bytes = 2 // JSON array brackets
+        fun flush() {
+            if (page.isEmpty()) return
+            db.insertOrThrow("known_pages", null, ContentValues().apply {
+                put("archive", archiveKey)
+                put("envelope", protector.encrypt(JsonArray(page).toString()))
+            })
+            page.clear()
+            bytes = 2
+        }
+        for (identity in identities) {
+            val item = JsonObject(identity + ("archive_id" to JsonPrimitive(archive)))
+            val size = item.toString().toByteArray().size
+            require(size + 2 <= PAGE_BYTES)
+            if (page.size == PAGE_RECORDS || bytes + size + 1 > PAGE_BYTES) flush()
+            bytes += size + if (page.isEmpty()) 0 else 1
+            page.add(item)
+        }
+        flush()
     }
     fun journal(attempt: String): ArchiveJournal = object : ArchiveJournal {
         override fun known(archive: String) = this@AttemptStore.known(archive)
@@ -220,11 +306,11 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             }, SQLiteDatabase.CONFLICT_IGNORE) }
         } }
         override fun observed(archive: String, records: List<ArchiveRecord>) { transaction { db ->
-            records.forEach { remember(db, archive, fingerprint(it)) }
+            remember(db, archive, records.map(::fingerprint))
         } }
         override fun recovered(archive: String, identities: List<JsonObject>) { transaction { db ->
+            remember(db, archive, identities.map { JsonObject(it - "attempt") })
             identities.forEach { identity ->
-                remember(db, archive, JsonObject(identity - "attempt"))
                 db.delete("pending", "id=?", arrayOf(key("$archive:${identity.getValue("source_id").jsonPrimitive.content}:${identity.getValue("revision").jsonPrimitive.content}")))
             }
             identities.groupBy { it.getValue("attempt") }.forEach { (original, recovered) ->
@@ -235,9 +321,24 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         } }
     }
     fun known(archive: String): List<JsonObject> = transaction { db ->
-        db.rawQuery("SELECT envelope FROM known",null).use { c -> buildList {
-            while(c.moveToNext()) { val item=decode(c.getString(0)); if(item["archive_id"]!!.jsonPrimitive.content == archive) add(item) }
-        } }
+        migrateKnown(db)
+        val args = arrayOf(key(archive))
+        val latest = linkedMapOf<JsonElement, JsonObject>()
+        var replaced = false
+        db.rawQuery("SELECT envelope FROM known_pages WHERE archive=? ORDER BY seq", args).use { cursor ->
+            while (cursor.moveToNext()) {
+                for (item in readPage(cursor.getString(0), archive)) {
+                    if (latest.put(item.getValue("source_id"), item) != null) replaced = true
+                }
+            }
+        }
+        // Writes append deltas. Fold superseded revisions once
+        // at reconciliation, without rewriting a clean snapshot on every retry.
+        if (replaced) {
+            db.delete("known_pages", "archive=?", args)
+            appendPages(db, archive, latest.values)
+        }
+        latest.values.toList()
     }
     fun clear() = transaction { db ->
         db.rawQuery("SELECT envelope FROM attempts", null).use { c ->
@@ -247,7 +348,10 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         db.delete("details",null,null); db.delete("attempts",null,null)
     }
     companion object {
+        // Leave room for IV, framing and authentication tag in the 16 KiB token codec.
+        private const val PAGE_BYTES = 15 * 1024
+        private const val PAGE_RECORDS = 64
         private val lock = Any()
-        val safeStages = setOf("QUEUED", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "CALLS_READ_FAILED", "SMS_READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED") + SkipReason.entries.map { "SKIP_${it.name}" }
+        val safeStages = setOf("QUEUED", "CONNECTING", "PREPARING", "READING", "RECONCILING", "UPLOADING", "ACKNOWLEDGED", "SKIPPED", "READ_FAILED", "CALLS_READ_FAILED", "SMS_READ_FAILED", "RETRY_WAITING", "CANCELLING", "STOPPING", "FAILED", "FINISHED", "RECOVERED", "AMBIGUOUS", "ARCHIVE_GAP", "UNCERTAIN", "INTERRUPTED") + SkipReason.entries.map { "SKIP_${it.name}" }
     }
 }

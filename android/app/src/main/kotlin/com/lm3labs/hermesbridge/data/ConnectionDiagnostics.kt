@@ -41,6 +41,9 @@ enum class ConnectionDiagnosticEvent(val message: String) {
     VPN_TIMEOUT("Owned private connection did not become authenticated before timeout"),
 }
 
+internal enum class ReceiverOperation { IDENTITY, RECONCILE, UPLOAD, OTHER }
+internal enum class TransportFailure { TLS, DNS, CONNECT, TIMEOUT, INTERRUPTED, EOF, SOCKET, IO }
+
 /** Process memory only: shared across destinations, no persistence or automatic export. */
 class ConnectionDiagnostics(
     private val wallClock: () -> Instant = Instant::now,
@@ -51,6 +54,9 @@ class ConnectionDiagnostics(
     private var active: Session? = null
     private val mutableText = MutableStateFlow("")
     val text = mutableText.asStateFlow()
+
+    @Synchronized
+    internal fun currentSession(): Session? = active
 
     @Synchronized
     fun start(sync: Boolean = false): Session {
@@ -81,6 +87,10 @@ class ConnectionDiagnostics(
         private var closed: Boolean = false,
     ) {
         private var firstRecord = true
+
+        internal fun networkFailure(operation: ReceiverOperation, failure: TransportFailure, reconnect: Boolean) {
+            append("${operation.name} | failure=${failure.name} | reconnect=$reconnect")
+        }
 
         fun recordReceiverOutcome(outcome: NetworkOutcome) = record(
             when (outcome) {

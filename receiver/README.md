@@ -33,7 +33,9 @@ Bind to a literal RFC 1918 IPv4 or unique local IPv6 address on the intended pri
 
 Send `Authorization: Bearer <token>` and `X-Bridge-Environment: production` or `X-Bridge-Environment: sandbox` on every request. The receiver checks the bearer token before reading the body. The body limit is 16 MiB. Send JSON for both POST requests.
 
-- `GET /archive` returns `archive_id`, `environment` and `max_batch` (128).
+- `GET /archive` returns `archive_id`, `environment` and `max_batch` (128). It also returns two optional fields from the same snapshot. If either is absent or the summary does not match, reconcile normally.
+  - `records_digest` is the lowercase SHA-256 hex digest of all records, including ambiguous ones. Sort by `source_id` using SQLite `BINARY` order. For each row, append the UTF-8 bytes of `source_id`, a tab, `revision` and a line feed, including after the last row. An empty archive hashes zero bytes.
+  - `ambiguous_count` counts records flagged as ambiguous. The flag itself is not part of the digest.
 - `POST /reconcile` takes `archive_id` and a `records` list of `source_id` and `revision` pairs. Each result reports the stored revision or `null`, whether it matches (`present`), and whether the identity is ambiguous.
 - `POST /batches` takes `archive_id`, a unique `batch_id` and a `records` list. Each record includes `source_id`, `revision`, `expected_revision` and `content`. Use the stored revision from reconciliation as `expected_revision`, or `null` for a new record. `content` is a JSON string containing a call or SMS record. `revision` is the lowercase SHA-256 hex digest of its exact UTF-8 bytes.
 

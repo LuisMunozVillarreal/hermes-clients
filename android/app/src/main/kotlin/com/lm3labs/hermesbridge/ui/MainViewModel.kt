@@ -69,6 +69,7 @@ data class MainUiState(
     val savedConfigRevision: Int = 0,
     val configLoaded: Boolean = false,
     val manualSyncActive: Boolean = false,
+    val retryWorkId: String? = null,
     val settingsFeedback: String = "",
     val savingReceiver: Boolean = false,
 )
@@ -133,7 +134,8 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                         val previous = periodicSyncWorkId
                         periodicSyncWorkId = info?.id
                         if (manualSyncWorkId == null && (info != null || previous != null)) {
-                            update { it.copy(manualSyncActive = info != null, status = when {
+                            update { it.copy(manualSyncActive = info != null,
+                                retryWorkId = info?.takeIf { work -> work.runAttemptCount > 0 }?.id?.toString(), status = when {
                                 info == null -> ""
                                 info.state == androidx.work.WorkInfo.State.RUNNING -> "Automatic sync in progress"
                                 info.runAttemptCount > 0 -> "Retry waiting"
@@ -387,6 +389,7 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 update {
                     it.copy(
                         status = appContext.getString(R.string.status_sync_queued),
+                        retryWorkId = null,
                         manualSyncActive = true,
                     )
                 }
@@ -447,13 +450,16 @@ class MainViewModel @JvmOverloads constructor(application: Application, private 
                 .takeWhile { info ->
                     val stage = SyncStage.fromWireValue(info.progress.getString(KEY_SYNC_STAGE))
                     val failure = SyncFailure.fromWireValue(info.outputData.getString(KEY_SYNC_FAILURE))
+                    val retrying = !info.state.isFinished && info.runAttemptCount > 0
                     val message = syncStatusResource(info.state, stage, failure)
                     if (info.state.isFinished) {
                         if (manualSyncWorkId == workId) manualSyncWorkId = null
                     }
                     update {
                         it.copy(
-                            status = appContext.getString(message),
+                            status = if (retrying && info.state != androidx.work.WorkInfo.State.RUNNING)
+                                "Sync paused. Waiting to retry" else appContext.getString(message),
+                            retryWorkId = if (retrying) workId.toString() else null,
                             manualSyncActive = !info.state.isFinished,
                         )
                     }

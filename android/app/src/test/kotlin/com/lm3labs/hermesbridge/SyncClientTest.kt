@@ -27,6 +27,65 @@ import org.junit.Test
 import java.util.UUID
 
 class SyncClientTest {
+    @Test fun `nested TLS failures are terminal even with a socket cause`() = runBlocking {
+        var attempts = 0
+        val http = OkHttpClient.Builder().addInterceptor {
+            attempts++
+            throw java.io.IOException(javax.net.ssl.SSLHandshakeException("private").apply {
+                initCause(java.net.SocketException())
+            })
+        }.build()
+        val transport = SyncClient("https://example.com", testToken, http.socketFactory, http)
+        val error = runCatching { transport.archiveRequest("/archive", "sandbox") }.exceptionOrNull()
+        assertTrue(error is ArchiveFailure && !error.retryable)
+        assertEquals(1, attempts)
+    }
+
+    @Test fun `cancelled read never opens a replacement connection`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val request = launch(Dispatchers.IO) { client.archiveRequest("/archive", "sandbox") }
+        withTimeout(2_000) { while (server.requestCount == 0) delay(10) }
+        withTimeout(1_000) { request.cancelAndJoin() }
+        assertTrue(request.isCancelled)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `network diagnostics bound identity reconnect and exclude exception details`() = runBlocking {
+        val diagnostics = com.lm3labs.hermesbridge.data.ConnectionDiagnostics.shared
+        diagnostics.clear()
+        val session = diagnostics.start(sync = true)
+        try {
+            var attempts = 0
+            val http = OkHttpClient.Builder().addInterceptor {
+                attempts++
+                throw java.net.SocketException("private $testToken")
+            }.build()
+            val transport = SyncClient("https://example.com", testToken, http.socketFactory, http)
+            val error = runCatching { transport.archiveRequest("/archive", "sandbox") }.exceptionOrNull()
+            assertTrue(error is ArchiveFailure && error.retryable)
+            assertEquals(2, attempts)
+            val log = diagnostics.text.value
+            assertTrue(log, log.contains("IDENTITY | failure=SOCKET | reconnect=true"))
+            assertTrue(log, log.contains("IDENTITY | failure=SOCKET | reconnect=false"))
+            assertFalse(log.contains(testToken))
+            assertFalse(log.contains("example.com"))
+            session.finish()
+            runCatching { transport.archiveRequest("/batches", "sandbox", "{}") }
+            assertEquals(3, attempts)
+        } finally {
+            session.finish()
+            diagnostics.clear()
+        }
+    }
+
+    @Test fun `uploads never replay even for an immediate server retry hint`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(MockResponse().setBody("{}"))
+        val error = runCatching { client.archiveRequest("/batches", "sandbox", "{}") }.exceptionOrNull()
+        assertEquals(1, server.requestCount)
+        assertTrue(error is ArchiveFailure && error.retryable)
+    }
+
     @Test
     fun `only successful authenticated receiver health proves route acceptance`() {
         assertTrue(indicatesReachableReceiver(NetworkOutcome.Success))

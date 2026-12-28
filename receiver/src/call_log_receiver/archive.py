@@ -98,6 +98,16 @@ class Archive:
         finally:
             db.close()
 
+    def records_summary(self):
+        digest = hashlib.sha256()
+        ambiguous_count = 0
+        with self.connect() as db:
+            rows = db.execute("SELECT source_id, revision, ambiguity FROM records ORDER BY source_id COLLATE BINARY")
+            for source_id, revision, ambiguity in rows:
+                digest.update(f"{source_id}\t{revision}\n".encode("utf-8"))
+                ambiguous_count += bool(ambiguity)
+        return {"records_digest": digest.hexdigest(), "ambiguous_count": ambiguous_count}
+
     def check_archive(self, archive_id):
         if archive_id != self.archive_id:
             raise HTTPException(409, "archive changed")
@@ -177,7 +187,8 @@ def install_archive(app: FastAPI, authorize, path: Path, environment: str):
 
     @app.get("/archive", dependencies=[Depends(environment_guard)])
     def identity():
-        return {"archive_id": archive.archive_id, "environment": environment, "max_batch": 128}
+        return {"archive_id": archive.archive_id, "environment": environment, "max_batch": 128,
+                **archive.records_summary()}
 
     @app.post("/reconcile", dependencies=[Depends(environment_guard)])
     def reconcile(manifest: Manifest):
