@@ -1,3 +1,11 @@
+#model-effort[hidden] { display: none; }
+#model-effort:not([hidden]) {
+  display: inline-flex;
+  min-width: 0;
+  white-space: pre;
+}
+#model-effort span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#model-effort span:last-child { flex: none; }
 #activity { min-width: 0; }
 :is(#activity, #activity-panel) .act-row {
   display: flex;

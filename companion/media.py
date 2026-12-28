@@ -241,6 +241,8 @@ class Media:
                 original = message["text"]
                 if _HINT.search(original):
                     message["text"] = _HINT.sub("", original).strip() or "[Attachment]"
+                if message.get("files"):
+                    continue  # Native admissions take precedence over pending caption matches.
                 key = (session, message["id"])
                 row = db.execute("SELECT files FROM links WHERE session=? AND message=?", key).fetchone()
                 if not row:
@@ -265,6 +267,46 @@ class Media:
             if message["role"] == "assistant":
                 self._artifacts(message)
         return messages
+
+    def gateway_audio(self, references):
+        """Snapshot retained native inputs only after checking the gateway's identity."""
+        from gateway.session_ingress_media import native_inputs_store
+
+        root = native_inputs_store()
+        files = []
+        with closing(self._connect()) as db:
+            for ref in references[:16]:
+                try:
+                    path = Path(ref["path"])
+                    digest, size = ref["sha256"], ref["size"]
+                    ext = path.suffix.lower()
+                    if (not root.is_absolute() or ".." in root.parts or path.parent.parent != root
+                            or path.parent.name != digest or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                            or ext not in {".wav", ".mp3", ".m4a", ".ogg", ".oga", ".opus", ".flac", ".webm"}
+                            or type(size) is not int or not 0 < size <= MAX_BYTES):
+                        continue
+                    source = hashlib.sha256(b"gateway-audio:" + digest.encode()).digest()
+                    cached = db.execute("SELECT id FROM files WHERE source=?", (source,)).fetchone()
+                    if not cached:
+                        with _open_artifact(path) as stream:
+                            info = os.fstat(stream.fileno())
+                            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
+                                continue
+                            data = stream.read(size + 1)
+                        name = "voice" + ext
+                        if (len(data) != size or hashlib.sha256(data).hexdigest() != digest
+                                or not _type(name, data, False).startswith("audio/")):
+                            continue
+                        try:
+                            files.append(self._save(name, data, False, source=source))
+                            continue
+                        except sqlite3.IntegrityError:
+                            cached = db.execute("SELECT id FROM files WHERE source=?", (source,)).fetchone()
+                    if cached:
+                        files.append(_public(self._lookup(db, cached["id"])))
+                except (KeyError, TypeError, ValueError, OSError):
+                    continue  # Expired or invalid input must not hide its transcript.
+        return files
 
     def _artifacts(self, message):
         refs = {}

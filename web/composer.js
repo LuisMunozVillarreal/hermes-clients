@@ -38,14 +38,7 @@ const dock = `<div class="composer-dock">
     <input type="datetime-local" aria-label="Delivery time (local time)">
     <button type="button">Clear time</button>
   </div>
-  <div class="compose-row compose-tools">
-    <select aria-label="While Hermes is busy" hidden>
-      <option value="queue">Queue</option><option value="steer">Steer</option><option value="interrupt">Interrupt</option>
-    </select>
-    <button type="button" class="compose-quick" title="Send a voice note after speech and silence">Quick voice</button>
-    ${icon('More options', 'M5 12h.5M12 12h.5M19 12h.5', 'compose-more')}
-    <button type="button" class="compose-clock" hidden>Schedule</button>
-  </div>
+  <div class="compose-help" role="status" hidden></div>
   <div class="compose-row compose-recording" hidden>
     <span role="status"></span><time></time><canvas width="240" height="48" aria-hidden="true"></canvas>
     <button type="button" class="compose-now">Send now</button>
@@ -65,21 +58,10 @@ const blank = () => ({ text: '', files: [] });
 export function mountComposer(root, ctx) {
   root.innerHTML = dock;
   const $ = selector => root.querySelector(selector);
-  const input = $('textarea'), mode = $('select'), clock = $('.compose-clock');
+  const input = $('textarea'), help = $('.compose-help');
+  let mode = 'queue';
   const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
   const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
-  const quick = $('.compose-quick'), more = $('.compose-more');
-  function showOptions(open) {
-    clock.hidden = !open;
-    more.setAttribute('aria-expanded', String(open));
-  }
-  more.onclick = () => showOptions(clock.hidden);
-  $('.compose-tools').onkeydown = event => {
-    if (event.key === 'Escape' && !clock.hidden) {
-      showOptions(false);
-      more.focus();
-    }
-  };
   const storageError = () => {
     if (disposed) return;
     status.dataset.error = 'storage';
@@ -94,22 +76,25 @@ export function mountComposer(root, ctx) {
   const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
   function controls() {
     const disabled = !current.draft || current.pending || locked();
-    input.disabled = more.disabled = clock.disabled = mode.disabled = when.disabled = !!disabled;
+    input.disabled = when.disabled = !!disabled;
     $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
-    mode.hidden = !ctx.state.activity.sessions[current.id]?.running;
-    if (mode.hidden) mode.value = 'queue';
-    quick.disabled = !!disabled || !!recording;
+    const busy = ctx.state.activity.sessions[current.id]?.running;
+    if (!busy) mode = 'queue';
+    help.hidden = input.value === '/' ? !!ctx.palette : mode === 'queue';
+    help.textContent = input.value === '/'
+      ? '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '')
+      : `Next message: /${mode}`;
     if (box && !status.dataset.error) status.textContent = locked() ? 'This chat is read-only.'
       : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
-    send.title = mode.hidden ? 'Send' : mode.selectedOptions[0].textContent;
+    send.title = busy ? mode : 'Send';
   }
 
   function renderDraft() {
     const draft = current.draft ?? blank();
     input.value = draft.text;
     when.value = draft.when ?? '';
-    when.parentElement.hidden = !draft.when;
+    when.parentElement.hidden = draft.when == null;
     chips.replaceChildren();
     function chip(text, remove) {
       const row = document.createElement('div');
@@ -138,10 +123,9 @@ export function mountComposer(root, ctx) {
     return box.save(id, empty ? null : draft).catch(storageError);
   }
   function switchChat() {
-    showOptions(false);
     recording?.stop('cancel');
     const target = current = { id: session() };
-    mode.value = 'queue';
+    mode = 'queue';
     renderDraft();
     target.loaded = ready.then(async () => {
       if (disposed || current !== target || !box) return;
@@ -170,11 +154,6 @@ export function mountComposer(root, ctx) {
     save();
   };
   when.oninput = () => { current.draft.when = when.value; save(); };
-  clock.onclick = () => {
-    showOptions(false);
-    when.parentElement.hidden = false;
-    when.focus();
-  };
   $('.compose-options button').onclick = () => edit(draft => { delete draft.when; });
   $('.compose-add').onclick = () => picker.click();
   picker.onchange = () => {
@@ -257,18 +236,42 @@ export function mountComposer(root, ctx) {
     if (send.disabled) return;
     const target = current;
     const { draft, id } = target;
+    const text = draft.text.trim();
+    const local = /^\/(quickvoice|schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
+    let outgoing = draft, delivery = mode;
+    if (local) {
+      const [, name, message = ''] = local;
+      if (name === 'schedule' || name === 'quickvoice') {
+        draft.text = message;
+        if (name === 'schedule') draft.when ??= '';
+        renderDraft();
+        save();
+        if (name === 'quickvoice') return ctx.quickVoice();
+        return when.focus();
+      }
+      if (!ctx.state.activity.sessions[id]?.running) return ctx.notify('This chat is not busy.', true);
+      if (!message) {
+        mode = name;
+        draft.text = '';
+        renderDraft();
+        save();
+        input.focus();
+        return;
+      }
+      outgoing = { ...draft, text: message };
+      delivery = name;
+    }
     if (draft.files.length > 16) return ctx.notify('Attach at most 16 files per message.', true);
     if (draft.text.length > 65536) return ctx.notify('Split the message into shorter parts.', true);
     const at = draft.when ? new Date(draft.when).getTime() / 1000 : undefined;
     if (draft.when && !(at > Date.now() / 1000)) return ctx.notify('Select a future time.', true);
-    const text = draft.text.trim();
-    const command = text.startsWith('/');
+    const command = !local && text.startsWith('/');
     if (command && !ctx.state.online) return ctx.notify('Commands require a connection.', true);
     if (command && (draft.files.length || draft.replyTo || at)) {
       return ctx.notify('Remove attachments, replies and scheduling before running a command.', true);
     }
     target.pending = command ? ctx.action({ session: id, action: 'command', text })
-      : box.enqueue(id, draft, mode.value, at);
+      : box.enqueue(id, outgoing, delivery, at);
     controls();
     try {
       const result = await target.pending;
@@ -280,7 +283,7 @@ export function mountComposer(root, ctx) {
       if (current === target && !disposed) {
         delete status.dataset.error;
         target.draft = blank();
-        mode.value = 'queue';
+        mode = 'queue';
         renderDraft();
       }
       ctx.flush();
@@ -294,7 +297,6 @@ export function mountComposer(root, ctx) {
     }
   }
   send.onclick = submit;
-  mode.onchange = controls;
   input.onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -302,7 +304,6 @@ export function mountComposer(root, ctx) {
     }
   };
   const mic = $('.compose-mic'), meter = $('.compose-recording');
-  quick.onclick = () => ctx.quickVoice();
   ctx.quickVoice = () => startRecording(true);
   async function startRecording(auto = false) {
     if (disposed || recording || locked() || current.pending) return;
@@ -329,7 +330,7 @@ export function mountComposer(root, ctx) {
       if (disposed || !box || current !== target) return;
       try {
         // Voice shortcuts never implicitly submit another draft, reply or upload.
-        await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, mode.value, undefined, false);
+        await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, mode, undefined, false);
         if (!disposed) ctx.flush();
       } catch { storageError(); }
     });

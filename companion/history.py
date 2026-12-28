@@ -13,6 +13,15 @@ from pathlib import Path
 _REASONING = re.compile(r"<(think|thinking|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
 
 
+# Gateway notes can also appear in truncated list previews and search excerpts.
+# Only the admission, never this text, can authorize a media read.
+_AUDIO_NOTE = re.compile(
+    r"\[(?:User sent audio:|The user sent (?:a voice message|an audio file attachment):"
+    r"|voice message could not be transcribed automatically; the audio is available at:"
+    r"|Audio attached at:|The user attached an audio file at:)[^\r\n]*", re.I,
+)
+
+
 _SECRET = re.compile(
     r"\b(?:bearer|basic)\s+\S|://[^/\s@]+@|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w.-]{8,}"
     r"|(?:password|api[_-]?key|token|secret|authorization|cookie|reasoning_content)[\"']?\s*[:=]"
@@ -59,8 +68,21 @@ def _message(record, scrub):
     row = project_compaction_message_for_display(record.as_wire_row())
     if row is None:
         return None
-    if row.get("role") not in ("user", "assistant") or row.get("tool_calls"):
+    if row.get("role") not in ("user", "assistant"):
         return None
+    names = []
+    calls = row.get("tool_calls")
+    if calls:
+        if row["role"] != "assistant" or not isinstance(calls, (list, tuple)):
+            return None
+        for call in calls:
+            if isinstance(call, dict):
+                function = call.get("function", call)
+                name = function.get("name") if isinstance(function, dict) else None
+                if isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}", name):
+                    names.append(name)
+        if not names:
+            return None
     if row.get("display_kind") not in (None, "", "chat", "final"):
         return None
     content = row.get("content")
@@ -69,9 +91,12 @@ def _message(record, scrub):
     if row["role"] == "user" and not getattr(record, 'platform_message_id', None) and raw.strip() in _recovery_notices():
         return None
     text = scrub(raw)
-    if not text.strip():
+    if not text.strip() and not names:
         return None
-    return {"id": str(row["id"]), "role": row["role"], "text": text, "time": row.get("timestamp")}
+    message = {"id": str(row["id"]), "role": row["role"], "text": text, "time": row.get("timestamp")}
+    if names:
+        message["toolCalls"] = names
+    return message
 
 
 def _validate_session(session):
@@ -88,7 +113,10 @@ def _anchor(message):
     # Only for marked rows. Never store message bodies or match by text alone.
     if not message["time"]:
         return None
-    value = json.dumps([message["time"], message["role"], message["text"]])
+    parts = [message["time"], message["role"], message["text"]]
+    if message.get("toolCalls"):
+        parts.append(message["toolCalls"])
+    value = json.dumps(parts)
     return hashlib.sha256(value.encode()).hexdigest()
 
 
@@ -107,6 +135,8 @@ class History:
         self._store = authority_persistence(authority)
         if self._store is None:
             raise RuntimeError("History unavailable.")
+        self._directory = directory
+        self._media = None
         self._search_gate = asyncio.Semaphore(4)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db = sqlite3.connect(directory / "presentation.sqlite3")
@@ -120,7 +150,7 @@ class History:
             self._since = self._db.execute("SELECT since FROM enrollment WHERE id=1").fetchone()[0]
 
     def _scrub(self, text):
-        text = _REASONING.sub("", text)
+        text = _AUDIO_NOTE.sub("[Audio]", _REASONING.sub("", text))
         if re.search(r"(?i)-----BEGIN [^\n]*PRIVATE KEY|</?(?:think|thinking|reasoning|analysis)\b", text):
             return "[redacted]"
         return "\n".join(
@@ -277,7 +307,7 @@ class History:
         # A single unbounded listing includes pins outside the recency window
         # without appending the same backfilled pins to every page.
         entries = await self._store.aio.sessions.list_sessions(
-            SessionQuery(order=SessionOrder.LAST_ACTIVE, include_pinned=True),
+            SessionQuery(order=SessionOrder.LAST_ACTIVE, include_pinned=True, include_archived=True),
             SessionWindow(limit=None), compact_rows=True,
         )
         rows = {}
@@ -329,7 +359,44 @@ class History:
             "reactions": {},
         }
 
-    async def _pages(self, session, before="", limit=100):
+    async def _gateway_message(self, row, message):
+        from .media import Media
+
+        # Native gateway admission uses the provider message ID as request ID.
+        # Bind to the original row's session, not the requested lineage tip.
+        request = str(row.platform_message_id)
+        records = await self._store.aio.call(
+            self._store.admissions.match, session_id=row.session_id, request_id=request,
+        )
+        if len(records) != 1:
+            return []
+        record = records[0]
+        if record.target_session_id != row.session_id or not record.principal_id.startswith("messaging:"):
+            return []
+        envelope = record.payload.get("native_text_v1")
+        if not isinstance(envelope, dict):
+            return []
+        event = envelope.get("event")
+        if not isinstance(event, dict) or str(event.get("message_id")) != request:
+            return []
+        source = envelope.get("source")
+        speaker = source.get("user_name") if isinstance(source, dict) else None
+        if isinstance(speaker, str) and speaker:
+            if message["text"].startswith((f"[{speaker}] ", f"[{speaker}]\n", f"[{speaker}]\r\n")):
+                message["speaker"] = speaker
+            if envelope.get("message_type") in ("voice", "audio"):
+                suffix = f"[{speaker}] (The user sent a message with no text content)"
+                message["text"] = message["text"].rstrip().removesuffix(suffix).rstrip()
+        if envelope.get("message_type") not in ("voice", "audio"):
+            return []
+        refs = envelope.get("media")
+        if not isinstance(refs, list) or not refs:
+            return []
+        if self._media is None:
+            self._media = await asyncio.to_thread(Media, self._directory)
+        return await asyncio.to_thread(self._media.gateway_audio, refs)
+
+    async def _pages(self, session, before="", limit=100, *, with_media=False):
         from persistence.conversation.messages import TranscriptCursor, TranscriptRead, TranscriptView
 
         # DISPLAY deduplicates across compaction and rotation. The store
@@ -344,14 +411,22 @@ class History:
             if page.has_more and (page.next_cursor is None or page.next_cursor == cursor):
                 raise RuntimeError("Invalid history cursor.")
             cursor = page.next_cursor
-            messages = [m for row in page.rows if (m := _message(row, self._scrub))]
+            messages = []
+            for row in page.rows:
+                message = _message(row, self._scrub)
+                if not message:
+                    continue
+                if with_media and message["role"] == "user" and row.platform_message_id:
+                    if files := await self._gateway_message(row, message):
+                        message["files"] = files
+                messages.append(message)
             if messages or not cursor:
                 yield {"session": target, "messages": messages, "before": cursor.encode() if cursor else None}
             if not cursor:
                 break
 
     async def history(self, session: str, before=""):
-        return await anext(self._pages(session, before))
+        return await anext(self._pages(session, before, with_media=True))
 
     async def meta(self, session: str, patch: dict):
         _validate_session(session)

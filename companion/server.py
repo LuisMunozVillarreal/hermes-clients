@@ -137,7 +137,8 @@ class Workspace:
                 kind = 'refresh'
                 if row.get('unread') and (row.get('snooze') or 0) <= time.time():
                     messages = (await self.history.history(sid))['messages']
-                    if messages and messages[-1]['role'] == 'assistant' and messages[-1]['id'] == tails[sid]:
+                    if (messages and messages[-1]['role'] == 'assistant' and not messages[-1].get('toolCalls')
+                            and messages[-1]['id'] == tails[sid]):
                         kind = 'done'
                 self.emit({'type': kind, 'session': sid, 'observed': True})
         self.tails = tails

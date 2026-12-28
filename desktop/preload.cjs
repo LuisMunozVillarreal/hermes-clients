@@ -11,10 +11,15 @@ if (dev) ipcRenderer.on('bridge:css', () => {
 });
 
 if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/workspace.html') {
-  // Only a real button activation can open the native menu. The renderer
-  // cannot supply menu entries, select commands or target another window.
-  document.addEventListener('click', event => {
-    if (event.isTrusted && event.target.closest?.('#desktop-menu')) ipcRenderer.send('bridge:menu');
+  // Do not expose a command API or accept IDs supplied by the page.
+  document.addEventListener('DOMContentLoaded', () => {
+    for (const id of ['settings', 'activity', 'downloads', 'pin', 'quit']) {
+      document.getElementById(`desktop-${id}`)?.addEventListener('click', event => {
+        if (event.isTrusted && event.currentTarget.closest('#desktop-actions:popover-open')) {
+          ipcRenderer.send('bridge:menu', id);
+        }
+      });
+    }
   });
   const listeners = new Set();
   let pendingNew = false;

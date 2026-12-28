@@ -155,6 +155,16 @@ async function mounted(t) {
   return page;
 }
 
+test('busy composer shows only attach, Message, mic and send, with local help on slash', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
+  assert.deepEqual(await page.locator('#compose :is(button,textarea,select):visible').evaluateAll(
+    els => els.map(el => el.placeholder || el.getAttribute('aria-label'))), ['Attach files', 'Message', 'Hold to record', 'Send']);
+  await page.getByPlaceholder('Message').fill('/');
+  const help = await page.locator('#compose').innerText();
+  for (const name of ['/schedule', '/quickvoice', '/queue', '/steer', '/interrupt']) assert.ok(help.includes(name));
+});
+
 test('mobile dock restores per-chat reply and files, then flushes the chosen mode and schedule', async t => {
   const page = await mounted(t);
   const input = page.locator('textarea');
@@ -175,21 +185,18 @@ test('mobile dock restores per-chat reply and files, then flushes the chosen mod
   await page.evaluate(() => chat('a'));
   await page.waitForFunction(() => document.querySelector('textarea').value === 'original');
   await page.getByText('paste.txt', { exact: false }).first().waitFor();
-  const schedule = page.getByRole('button', { name: 'Schedule', exact: true });
-  const more = page.getByRole('button', { name: 'More options' });
   const delivery = page.locator('[type=datetime-local]');
-  assert.equal(await schedule.isVisible(), false);
-  await more.click();
-  await schedule.click();
-  assert.equal(await schedule.isVisible(), false);
+  await input.fill('/schedule original');
+  await input.press('Enter');
+  assert.equal(await input.inputValue(), 'original');
   assert.equal(await delivery.evaluate(el => el === document.activeElement), true);
   await delivery.fill('2099-04-01T08:20');
   await page.getByRole('button', { name: 'Clear time' }).click();
   await delivery.waitFor({ state: 'hidden' });
-  await more.click();
-  await schedule.click();
+  await input.fill('/schedule');
+  await input.press('Enter');
   await delivery.fill('2099-04-01T08:20');
-  await page.locator('select').selectOption('interrupt');
+  await input.fill('/interrupt original');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await input.press('Enter');
   await page.getByText(/Outbox/).first().waitFor();
@@ -263,7 +270,10 @@ test('quick voice waits through silence, detects sound then sends once after the
     navigator.vibrate = ms => haptics.push(ms);
   });
   await page.waitForSelector('textarea:enabled');
-  await page.getByRole('button', { name: 'Quick voice', exact: true }).click();
+  await page.locator('textarea').fill('/quickvoice');
+  await page.locator('textarea').press('Enter');
+  assert.equal(await page.locator('textarea').inputValue(), '');
+  assert.deepEqual(await page.evaluate(() => actions), []);
   await page.getByText('Auto-send after 1 s of silence').waitFor();
   await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:02');
   assert.equal(await page.evaluate(() => calls.length), 0);

@@ -157,6 +157,13 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         await self.workspace.observe()
         self.assertEqual(self.workspace.events[-1]['type'], 'refresh')
 
+    async def test_tool_progress_is_not_a_finished_reply(self):
+        self.workspace.tails = {'one': 'a'}
+        self.history.sessions.return_value = {'sessions': [{'id':'one', 'lastId':'b', 'unread':1}]}
+        self.history.history.return_value = {'messages': [{'id':'b', 'role':'assistant', 'toolCalls':['lookup']}]}
+        await self.workspace.observe()
+        self.assertEqual(self.workspace.events[-1]['type'], 'refresh')
+
     async def test_stream_and_reconnect(self):
         seq = self.workspace.seq
         self.workspace.emit({'type': 'delta', 'text': 'visible', 'session': 'one', 'reasoning': 'hidden'})

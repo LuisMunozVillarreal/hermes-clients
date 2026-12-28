@@ -8,6 +8,15 @@ function element(tag, className, text) {
   return node;
 }
 
+function displayMessage(message) {
+  if (message.role !== 'user' || !message.text) return message;
+  const prefix = message.speaker && `[${message.speaker}]`;
+  if (!prefix || !message.text.startsWith(prefix)) return message;
+  const rest = message.text.slice(prefix.length);
+  const text = /^(?: |\r?\n)[\s\S]*\S/.test(rest) ? rest.replace(/^(?: |\r?\n)/, '') : message.text;
+  return text === message.text ? message : {...message, text};
+}
+
 function messageText(message) {
   return [message.text, ...(message.files || []).map(file =>
     [file.name, file.transcript].filter(Boolean).join(': '))].filter(Boolean).join('\n');
@@ -154,7 +163,11 @@ export function mountTranscript(root, ctx) {
       controls.append(previous, label, next);
       preview.replaceChildren(controls, image);
     }
-    if (kind) title.append(button('Preview', async toggle => {
+    const audio = kind === 'audio';
+    const unavailable = () => { preview.textContent = 'Audio unavailable.'; };
+    if (audio && !file.id) unavailable();
+    else if (kind) title.append(button(audio ? 'Play audio' : 'Preview', async toggle => {
+      if (audio) clear();
       if (preview.hasChildNodes()) {
         clear();
         toggle.textContent = 'Preview';
@@ -165,7 +178,13 @@ export function mountTranscript(root, ctx) {
         if (card.isConnected) toggle.textContent = 'Hide preview';
         return;
       }
-      const blob = await ctx.api.download(file.id);
+      let blob;
+      try { blob = await ctx.api.download(file.id); }
+      catch (error) {
+        if (!audio) throw error;
+        if (card.isConnected) unavailable();
+        return;
+      }
       if (!card.isConnected) return;
       if (kind === 'text') {
         const limit = 64 * 1024;
@@ -177,20 +196,31 @@ export function mountTranscript(root, ctx) {
         url = URL.createObjectURL(blob.slice(0, blob.size, file.type));
         media.src = url;
         media.onerror = () => {
-          if (preview.contains(media)) preview.append('Preview unavailable. Download to open the file.');
+          if (!preview.contains(media)) return;
+          if (audio) {
+            clear();
+            unavailable();
+            toggle.hidden = false;
+          } else preview.append('Preview unavailable. Download to open the file.');
         };
         preview.append(media);
         if (kind === 'img') media.alt = file.name;
         else {
           media.controls = true;
           media.preload = 'metadata';
-          media.setAttribute('aria-label', file.name);
+          media.setAttribute('aria-label', file.name || 'Audio');
           preview.append(playbackSpeed(media));
+          if (audio) {
+            toggle.hidden = true;
+            // If autoplay policy blocks the delayed start, native controls remain usable.
+            media.play().catch(() => {});
+            return;
+          }
         }
       }
       toggle.textContent = 'Hide preview';
     }, 'Could not preview the file.'));
-    title.append(button('Download', async () => {
+    if (file.id) title.append(button('Download', async () => {
       const blob = await ctx.api.download(file.id);
       if (card.isConnected) await ctx.download(blob, file.name);
     }, 'Could not download the file.'));
@@ -217,7 +247,7 @@ export function mountTranscript(root, ctx) {
   const copy = text => navigator.clipboard.writeText(text);
   function selectionText() {
     return ctx.state.messages.filter(m => selected.has(m.id)).map(m =>
-      `${m.role === 'user' ? 'You' : 'Hermes'}: ${messageText(m)}`).join('\n\n');
+      `${m.role === 'user' ? 'You' : 'Hermes'}: ${messageText(displayMessage(m))}`).join('\n\n');
   }
   function updateSelection() {
     const label = `${selected.size} selected`;
@@ -325,7 +355,18 @@ export function mountTranscript(root, ctx) {
     select.append(check);
     header.append(select);
     const content = element('div', 'turn-content');
-    node.append(header, content);
+    node.append(header);
+    if (message.role === 'assistant' && Array.isArray(message.toolCalls)) {
+      const names = message.toolCalls.filter(name => typeof name === 'string' && /^[\w.:-]+$/.test(name));
+      if (names.length) {
+        const details = element('details', 'turn-tools');
+        const list = element('ol');
+        for (const name of names) list.append(element('li', '', name));
+        details.append(element('summary', '', `${names.length} tool call${names.length === 1 ? '' : 's'}`), list);
+        node.append(details);
+      }
+    }
+    node.append(content);
     const cleanup = renderRich(content, message.text || '');
     const files = (message.files || []).map(file => attachment(node, file));
     const actions = element('div', 'turn-actions');
@@ -401,12 +442,12 @@ export function mountTranscript(root, ctx) {
       for (const message of state.messages) {
         if (!['user', 'assistant'].includes(message.role) || keep.has(message.id)) continue;
         keep.add(message.id);
-        const key = JSON.stringify([message.role, message.time, message.text, message.files]);
+        const key = JSON.stringify([message.role, message.time, message.text, message.files, message.toolCalls]);
         let row = rows.get(message.id);
         if (row?.key !== key) {
           if (row && next === row.node) next = next.nextSibling;
           row?.remove();
-          row = createRow(message, key);
+          row = createRow(displayMessage(message), key);
           rows.set(message.id, row);
         }
         row.update(state.current);

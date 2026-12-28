@@ -20,14 +20,17 @@ const filters = {
   questions: ['Questions', (_, a) => a.requests?.some(r => r.kind === 'clarify')],
 };
 
-export function conversations(sessions, activity, { tab = 'open', folder, filter }, now) {
-  return sessions.filter(s => {
-    if (folder && s.folder !== folder) return false;
-    if (tab === 'open' && (s.closed || s.snooze > now)) return false;
-    if (tab === 'closed' && !s.closed) return false;
-    if (tab === 'snoozed' && !(s.snooze > now)) return false;
-    return !filter || filters[filter][1](s, activity[s.id] ?? {});
-  }).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updated ?? 0) - (a.updated ?? 0));
+function matchesView(s, activity, { tab = 'open', folder, filter }, now) {
+  if (folder && s.folder !== folder) return false;
+  if (tab === 'open' && (s.closed || s.snooze > now)) return false;
+  if (tab === 'closed' && !s.closed) return false;
+  if (tab === 'snoozed' && !(s.snooze > now)) return false;
+  return !filter || filters[filter][1](s, activity[s.id] ?? {});
+}
+
+export function conversations(sessions, activity, view, now) {
+  return sessions.filter(s => matchesView(s, activity, view, now))
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updated ?? 0) - (a.updated ?? 0));
 }
 
 // Cursors and message IDs are opaque. A page may end exactly on the read marker.
@@ -79,14 +82,34 @@ const clock = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit'
 const now = () => Math.floor(Date.now() / 1000);
 const title = s => s.title || s.id;
 
+const icons = {
+  unread: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  agents: 'M4 7h16v13H4z M12 3v4 M9 12v2 M15 12v2 M1 11v5 M23 11v5',
+  processes: 'M2 4h20v16H2z M6 9l3 3-3 3 M12 15h5',
+};
+
+function indicator(kind, count, label) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', icons[kind]);
+  svg.append(path);
+  const badge = element('span', 'nav-indicator', svg, count);
+  badge.title = `${count} ${label}`;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', badge.title);
+  return badge;
+}
+
 function details(s, work) {
   const date = new Date(s.updated * 1000);
   const recent = date.toDateString() === new Date().toDateString();
   const stamp = s.updated != null && Number.isFinite(+date) && (recent ? clock : day).format(date);
   const wake = new Date(s.snooze * 1000);
-  return [work.requests?.length && 'Needs input', work.running && 'Running',
-    filters.queued[1](s, work) && 'Queued', work.agents?.length && 'Agents',
-    work.processes?.length && 'Processes', s.closed && 'Closed',
+  const waiting = filters.waiting[1](s, work);
+  return [waiting ? 'Needs input' : work.running && work.status !== 'queued' && 'Hermes is typing',
+    filters.queued[1](s, work) && 'Queued', s.closed && 'Closed',
     s.snooze > now() && `Until ${day.format(wake)} ${clock.format(wake)}`,
     s.writable === false && 'Read only', s.folder, s.source, stamp].filter(Boolean).join(' · ');
 }
@@ -112,12 +135,13 @@ export function mountNavigation(root, ctx) {
     ['message', 'Messages'], ['session', 'This conversation']]);
   const clear = button('Clear', clearSearch);
   clear.setAttribute('aria-label', 'Clear search');
-  const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), scope, controls);
+  const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), tabs, scope, controls, summary);
   const search = element('form', 'nav-search', element('div', '', input, clear), advanced);
   search.setAttribute('role', 'search');
-  root.replaceChildren(search, tabs, summary, list, dialog);
+  root.setAttribute('aria-label', 'Chats');
+  root.replaceChildren(search, list, dialog);
   let scoped, results, searchTimer, queryId = 0;
-  let tab = 'open', folders = [], limit = 60, wakeTimer;
+  let tab, folders = [], limit = 60, wakeTimer;
   let navigation = 0;
 
   function reset() {
@@ -136,7 +160,8 @@ export function mountNavigation(root, ctx) {
   }
   function clearSearch() {
     cancelSearch();
-    scoped = results = null;
+    scoped = results = tab = null;
+    folder.value = filter.value = '';
     input.value = '';
     scope.value = 'all';
     reset();
@@ -299,10 +324,19 @@ export function mountNavigation(root, ctx) {
     const work = state.activity.sessions?.[s.id] ?? {};
     const status = details(s, work);
     if (status) link.append(element('small', work.running || work.requests?.length ? 'working' : '', status));
+    const resources = element('span', 'nav-resources');
+    for (const kind of ['agents', 'processes']) {
+      const count = work[kind]?.filter(item => /^(running|working|starting|waiting)$/i.test(item.status)).length;
+      if (!count) continue;
+      const label = kind === 'agents' ? (count === 1 ? 'subagent' : 'subagents')
+        : (count === 1 ? 'process' : 'processes');
+      resources.append(indicator(kind, count, `active ${label}`));
+    }
+    if (resources.childElementCount) link.append(resources);
     const item = element('div', 'nav-row', link);
     if (s.unread > 0) {
-      const count = Number.isInteger(s.unread) ? s.unread : '';
-      const badge = button(element('span', '', count), () => open(s.id, null, s), 'nav-unread');
+      const count = s.unread === true ? 1 : s.unread;
+      const badge = button(indicator('unread', count, 'unread'), () => open(s.id, null, s), 'nav-unread');
       badge.title = 'Jump to first unread';
       badge.setAttribute('aria-label', `${count} unread in ${title(s)}. Jump to first unread`.trim());
       item.append(badge);
@@ -322,42 +356,47 @@ export function mountNavigation(root, ctx) {
       folder.replaceChildren(new Option('All folders', ''), ...names.map(name => new Option(name, name)));
       if (folders.includes(selected)) folder.value = selected;
     }
-    for (const btn of tabs.children) btn.setAttribute('aria-pressed', btn.textContent.toLowerCase() === tab);
+    // Search across all chats unless a status was chosen explicitly.
+    const status = tab ?? (results ? 'all' : 'open');
+    for (const btn of tabs.children) btn.setAttribute('aria-pressed', btn.textContent.toLowerCase() === status);
     clearTimeout(wakeTimer);
     const time = now();
     const next = state.sessions.reduce((n, s) => s.snooze > time ? Math.min(n, s.snooze) : n, Infinity);
     if (Number.isFinite(next)) wakeTimer = setTimeout(render, Math.min(2e9, (next - time) * 1000));
-    const view = { tab, filter: filter.value, folder: folder.value };
+    const view = { tab: status, filter: filter.value, folder: folder.value };
     const target = scoped ?? state.current;
     const option = scope.querySelector('[value=session]');
     option.disabled = !target;
     option.textContent = target ? `In: ${title(target)}` : 'This conversation';
     if (!target && scope.value === 'session') scope.value = 'all';
-    clear.hidden = !input.value && scope.value === 'all';
-    tabs.hidden = !!results;
+    clear.hidden = !input.value && scope.value === 'all' && !tab && !view.folder && !view.filter;
     const activity = state.activity.sessions ?? {};
     const latest = results && new Map(state.sessions.map(s => [s.id, s]));
     const rows = results ? (results.hits ?? []).filter(({ session }) => {
       const s = latest.get(session.id) ?? session;
-      return (!view.folder || s.folder === view.folder) &&
-        (!view.filter || filters[view.filter][1](s, activity[s.id] ?? {}));
+      return matchesView(s, activity, view, time);
     }) : conversations(state.sessions, activity, view, time);
     if (results) {
       summary.textContent = results.status ?? (rows.length ? `${rows.length} result${rows.length === 1 ? '' : 's'}` : 'No results');
     } else {
       const unread = rows.filter(s => s.unread > 0).length;
-      summary.textContent = `${rows.length} conversation${rows.length === 1 ? '' : 's'}${unread ? ` · ${unread} unread` : ''}`;
+      summary.textContent = `${rows.length} chat${rows.length === 1 ? '' : 's'} · ${unread} unread chat${unread === 1 ? '' : 's'}`;
     }
     const fragment = document.createDocumentFragment();
     let group;
     for (const item of rows.slice(0, limit)) {
       const { session, hit } = results ? item : { session: item };
-      const heading = results ? (hit ? 'Messages' : 'Conversations') : (session.pinned ? 'Pinned' : 'Recent');
-      if (heading !== group) fragment.append(element('h3', '', heading));
+      const heading = results ? (hit ? 'Messages' : 'Chats') : (session.pinned ? 'Pinned' : '');
+      if (heading && heading !== group) fragment.append(element('h3', '', heading));
       group = heading;
       fragment.append(row(latest?.get(session.id) ?? session, hit));
     }
-    if (!rows.length && !results) fragment.append(element('p', '', 'No conversations in this view.'));
+    if (!rows.length) {
+      const empty = view.folder || view.filter ? 'No chats match these filters. Clear to reset.'
+        : status === 'closed' ? 'No closed chats. Close a chat in its options to see it here.'
+        : 'No chats in this view.';
+      fragment.append(element('p', results ? 'nav-search-status' : '', results ? results.status ?? 'No results' : empty));
+    }
     if (rows.length > limit) fragment.append(button('Show more', () => { limit += 60; render(); }));
     const active = document.activeElement;
     const key = active?.closest('.nav-row')?.querySelector('a')?.hash;

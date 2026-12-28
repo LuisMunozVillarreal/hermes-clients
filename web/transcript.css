@@ -7,27 +7,24 @@
   min-width: 0;
   color: var(--ink);
 }
-#transcript > * { max-width: 50rem; margin-inline: auto; }
 #transcript .turn, #transcript .live-turn {
-  border-radius: 1rem;
-  padding: .8rem clamp(.6rem, 3vw, 1.15rem);
-  margin-block: .8rem;
-  background: var(--paper);
+  padding: .45rem .6rem;
   overflow-wrap: anywhere;
 }
-#transcript .turn.user { margin-inline-start: 7%; background: var(--soft); }
+#transcript .turn:hover { background: var(--soft); }
+#transcript .turn.user .turn-info { color: var(--ink); }
 #transcript .turn-info {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: .4rem;
-  margin-bottom: .4rem;
+  margin-bottom: .1rem;
   color: var(--teal);
   font-size: .875rem;
   font-weight: 650;
 }
 #transcript .turn-info time { font-size: .8rem; color: var(--muted); font-weight: 400; }
-#transcript .live-turn { white-space: pre-wrap; border-inline-start: .2rem solid var(--teal); }
+#transcript .live-turn { white-space: pre-wrap; }
 #transcript .live-turn::before { content: 'Hermes'; display: block; color: var(--teal); font-weight: 650; }
 
 #transcript [hidden] { display: none !important; }
@@ -42,7 +39,7 @@
   min-height: 2.4rem;
   cursor: pointer;
 }
-#transcript > .turn-button { display: block; margin-block: .5rem; background: var(--soft); }
+#transcript > .turn-button { display: block; margin: .15rem auto; background: var(--soft); }
 #transcript .turn-button:is(:hover,[aria-pressed=true]) {
   background: color-mix(in srgb, var(--teal) 13%, transparent);
 }
@@ -116,6 +113,10 @@
 }
 #transcript .turn-selection > span { padding-inline: .5rem; font-weight: 600; }
 
+#transcript .turn-tools { color: var(--muted); font-size: .85rem; margin-block: .2rem; }
+#transcript .turn-tools summary { cursor: pointer; }
+#transcript .turn-tools ol { margin-block: .25rem; font-family: monospace; }
+
 #transcript .turn-file {
   border: 1px solid var(--line);
   border-radius: .7rem;
@@ -171,7 +172,7 @@
 #transcript .turn-caption b { display: block; font-size: .8rem; color: var(--teal); }
 #transcript .turn:has(.turn-info input:checked) { outline: 2px solid var(--teal); }
 @media (max-width: 410px) {
-  #transcript .turn.user { margin-inline-start: 0; }
+
   #transcript .turn-button {
     padding-inline: .35rem;
     min-height: 2.75rem;

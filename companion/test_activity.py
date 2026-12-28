@@ -64,6 +64,18 @@ class ActivityTest(unittest.IsolatedAsyncioTestCase):
         for method in ("session.stats", "subagent.list", "process.list"):
             self.assertIn((method, {"session_id": "root"}), self.gateway.calls)
 
+    async def test_lazy_chat_uses_resolved_info_model_before_stored_model(self):
+        self.gateway.results["session.info"] = {"model": "selected", "reasoning_effort": "high"}
+        self.gateway.results["session.stats"] = {"model": ""}
+        row = await self.current()
+        self.assertEqual((row["model"], row["reasoningEffort"]), ("selected", "high"))
+
+    async def test_raw_message_count_is_not_a_visible_message_or_unread_count(self):
+        for count in (0, 27, -1, True, None):
+            self.gateway.live["message_count"] = count
+            self.assertEqual((await self.current()).get("rawMessageCount"),
+                             count if type(count) is int and count >= 0 else None)
+
     async def test_effort_from_session_info_keeps_requested_and_wire_levels_distinct(self):
         self.gateway.results["session.info"] = {"reasoning_effort": "xhigh", "reasoning_effort_wire": "high",
                                                 "credential_hint": "private"}

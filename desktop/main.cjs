@@ -221,7 +221,7 @@ function changeVoice(key) {
       renameSync(temp, path);
     } catch { message(target(), 'Could not save the voice shortcut. This change only applies until you quit.'); }
   }
-  rebuildMenus();
+  refreshTray();
 }
 
 function opacity(win, percent) {
@@ -314,8 +314,25 @@ function bind(win, state) {
     state.status = next;
     refreshTray();
   });
-  on('menu', () => {
-    if (win.isFocused() && !state.panel) Menu.getApplicationMenu().popup({ window: win, x: 6, y: 38 });
+  page.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.alt || input.shift || input.isAutoRepeat ||
+        !(process.platform === 'darwin' ? input.meta : input.control) ||
+        !win.isFocused() || state.panel || !isWorkspace(page.getURL())) return;
+    switch (input.key.toLowerCase()) {
+      case ',': event.preventDefault(); return page.send('bridge:action', { type: 'connections' });
+      case 'w': event.preventDefault(); return win.close();
+      case 'q': event.preventDefault(); return app.quit();
+    }
+  });
+  on('menu', id => {
+    if (!win.isFocused() || state.panel) return;
+    switch (id) {
+      case 'settings': return win.webContents.send('bridge:action', { type: 'connections' });
+      case 'activity': return draft(() => [{ type: 'activity' }], win);
+      case 'downloads': return showDownloads();
+      case 'pin': return win.setAlwaysOnTop(!win.isAlwaysOnTop());
+      case 'quit': return app.quit();
+    }
   });
   on('notify', data => notify(win, data));
   on('external', value => {
@@ -326,8 +343,8 @@ function bind(win, state) {
 
 function createWindow(floating = false, hidden = false, entry = workspace, resume = null) {
   const win = new BrowserWindow({
-    title: 'Hermes', icon, titleBarStyle: 'hidden', autoHideMenuBar: true,
-    titleBarOverlay: { color: '#103c40', symbolColor: '#e1fff2', height: 38 },
+    title: 'Hermes', icon, titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#121419', symbolColor: '#eceef6', height: 38 },
     width: floating ? 430 : 1080, height: floating ? 610 : 760,
     minWidth: 340, minHeight: 360, alwaysOnTop: floating, resizable: true, show: !hidden,
     webPreferences: {
@@ -378,7 +395,7 @@ function commands() {
   }
   const appItems = [
     { label: 'Show Hermes', click: () => show(target()) },
-    { label: 'Inbox and activity', click: () => draft(() => [{ type: 'activity' }]) },
+    { label: 'Chat activity and requests', click: () => draft(() => [{ type: 'activity' }]) },
     { type: 'separator' },
     { label: 'Settings…', accelerator: 'CmdOrCtrl+,', id: 'connections', click: () => {
       const win = target();
@@ -403,9 +420,6 @@ function commands() {
     { label: 'Stop voice hold', click: () => voice.stop() },
   ];
   const windowItems = [
-    { label: 'New window', click: () => createWindow() },
-    { label: 'New floating assistant', id: 'float', click: () => createWindow(true) },
-    { type: 'separator' },
     { label: 'Toggle always on top', click: () => target().setAlwaysOnTop(!target().isAlwaysOnTop()) },
     { label: 'Window opacity', enabled: !wayland, submenu: [100, 90, 75, 60, 45].map(percent => ({
       label: `${percent}%`, id: `opacity-${percent}`, click: () => opacity(target(), percent),
@@ -416,7 +430,7 @@ function commands() {
   return {
     appItems,
     groups: [
-      { label: 'Draft', submenu: draftItems },
+      { label: 'Capture', submenu: draftItems },
       { label: 'Window', submenu: windowItems },
       { label: 'Desktop', submenu: options() },
     ],
@@ -426,9 +440,9 @@ function commands() {
 function options() {
   const items = [
     { id: 'background', label: 'Keep running when the last window closes', type: 'checkbox', checked: background,
-      enabled: Boolean(tray), click: item => { background = item.checked; rebuildMenus(); } },
+      enabled: Boolean(tray), click: item => { background = item.checked; refreshTray(); } },
     { label: 'Desktop notifications', type: 'checkbox', checked: notifications,
-      enabled: Notification.isSupported(), click: item => { notifications = item.checked; rebuildMenus(); } },
+      enabled: Notification.isSupported(), click: item => { notifications = item.checked; refreshTray(); } },
   ];
   if (binding) items.push({ label: 'Voice hold shortcut', submenu: ['Off', ...voiceKeys].map(key => ({
     label: key === 'Off' ? key : `Control+Alt+${key}`, type: 'radio', id: `voice-${key}`,
@@ -440,7 +454,7 @@ function options() {
     items.push({ label, type: 'checkbox', checked: option.enabled(), click: item => {
       try { option.set(item.checked); }
       catch { message(target(), 'Could not change this integration. Check file permissions and conflicting shortcuts.'); }
-      rebuildMenus();
+      refreshTray();
     } });
   }
   return items;
@@ -460,14 +474,8 @@ function refreshTray() {
   ]));
 }
 
-function rebuildMenus() {
-  const { appItems, groups } = commands();
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Hermes', submenu: [...appItems, { type: 'separator' }, { role: 'close' }, { role: 'quit' }] },
-    { role: 'editMenu' }, ...groups,
-  ]));
-  refreshTray();
-}
+// Keep system integrations and capture commands in the native tray only.
+module.exports = { commands };
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'bridge', privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -513,7 +521,11 @@ function start() {
     tray = new Tray(icon);
     tray.on('click', () => show(target()));
   } catch { background = false; }
-  rebuildMenus();
+  refreshTray();
+  // macOS needs a native Edit menu for standard text shortcuts.
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
+    { label: 'Hermes', submenu: [{ role: 'close' }, { role: 'quit' }] }, { role: 'editMenu' },
+  ]) : null);
   if (dev) dev.start(windows, createWindow, refreshAssets);
   else createWindow(false, background && !initial.files.length);
   if (initial.files.length) receive(initial.files);

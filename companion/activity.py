@@ -237,10 +237,12 @@ class ActivityService:
                 requests = [card for card, _ in _requests(state)] if state.get("session_id") == runtime else None
         turn = self._turns.get(runtime, {}) if status in ("working", "waiting") else {}
         running = {"working": True, "waiting": True, "starting": True, "idle": False}.get(status)
+        count = row.get("message_count")  # Includes tool and hidden messages.
         return {"status": status, "running": running, "started": turn.get("started"),
+                "rawMessageCount": count if type(count) is int and count >= 0 else None,
                 "recentTools": turn.get('recentTools', []),
                 "tool": next(reversed(turn.get("tools", {}).values()), None),
-                "model": _display(row.get("model")), **_metrics(stats),
+                "model": _display(info.get("model")) or _display(row.get("model")), **_metrics(stats),
                 "reasoningEffort": _effort(info.get("reasoning_effort")),
                 "reasoningEffortWire": _effort(info.get("reasoning_effort_wire")),
                 "agents": _resources(agents, "subagents", "subagent_id", "goal"),
