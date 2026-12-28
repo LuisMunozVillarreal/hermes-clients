@@ -8,7 +8,6 @@ on:
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
       - '.github/workflows/hermes-clients-acceptance.yml'
-
   push:
     branches: [main]
     paths:
@@ -17,7 +16,6 @@ on:
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
       - '.github/workflows/hermes-clients-acceptance.yml'
-
 
 permissions:
   contents: read
@@ -66,8 +64,8 @@ jobs:
         with:
           name: bridge-unit-reports-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
-            apps/hermes-bridge/app/build/reports/
-            apps/hermes-bridge/app/build/test-results/
+            android/app/build/reports/
+            android/app/build/test-results/
           retention-days: 7
           if-no-files-found: error
 
@@ -99,7 +97,7 @@ jobs:
         with:
           name: bridge-receiver-reports-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
-            apps/hermes-bridge/receiver/junit.xml
-            apps/hermes-bridge/receiver/coverage.xml
+            receiver/junit.xml
+            receiver/coverage.xml
           retention-days: 7
           if-no-files-found: error

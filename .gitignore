@@ -27,3 +27,5 @@ captures/
 .cxx/
 .kotlin/
 android/app/build/
+# Disposable acceptance CA, never used for user builds.
+android/app/src/emulator/res/raw/call_log_receiver_ca.crt

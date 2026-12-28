@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Run from apps/hermes-bridge. Both APKs use the same source and public CI signer.
+# Run from android. Both APKs use the same source and public CI signer.
 python3 tools/acceptance/prepare.py
 mkdir -p build/acceptance/apk
 code=$(python3 -c 'import json; print(json.load(open("build/acceptance-private/build.json"))["version_code"])')
@@ -14,5 +14,5 @@ for target in baseline tested; do
   "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "build/acceptance/apk/$target.apk" > "build/acceptance/apk/$target-signature.txt"
 done
 ./gradlew lintEmulatorDebug -PbridgeCiVersionCode="$code" --max-workers=2
-BRIDGE_APK=build/acceptance/apk/tested.apk python3 tools/test_apk_scope.py
+HERMES_CLIENTS_APK=build/acceptance/apk/tested.apk python3 tools/test_apk_scope.py
 python3 tools/acceptance/identity.py

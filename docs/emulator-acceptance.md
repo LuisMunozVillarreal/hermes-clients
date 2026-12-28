@@ -1,7 +1,7 @@
 # Emulator acceptance and CI artifacts
 
-`hermes-bridge-acceptance` runs free Maestro CLI 2.12.0 on an API 35 Android
-emulator for Bridge pull requests, main pushes and manual runs. It installs real
+`hermes-clients-acceptance` runs free Maestro CLI 2.12.0 on an API 35 Android
+emulator for Android and receiver pull requests, main pushes and manual runs. It installs real
 APKs and talks over authenticated HTTPS to the real receiver backed by a fresh
 SQLite archive. No Maestro Cloud account or organization secret is needed.
 The disposable emulator uses a 720x1280 display at 280 dpi to bound software
@@ -47,7 +47,7 @@ The production `com.lm3labs.hermesbridge` and established sandbox
 signing secrets. PRs must not receive production/vault keys.
 
 The separate `emulator` flavor is `com.lm3labs.hermesbridge.ci`, visibly named
-Hermes Bridge Emulator. It uses the intentionally public Android AOSP test key
+Hermes Clients Emulator. It uses the intentionally public Android AOSP test key
 from a pinned source revision. Its certificate SHA-256 is
 `a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`.
 That key is NOT secure for user distribution. CI APKs are emulator fixtures, not
@@ -71,13 +71,13 @@ reports or video. Generated TLS/private files are ignored and never uploaded.
 Use a fresh, disposable API 35 x86_64 Google APIs AVD, JDK 17, Python 3.12,
 ffmpeg, Maestro CLI 2.12.0 and the SDK/NDK versions pinned in the workflow.
 Never run this against a personal phone or an existing receiver archive.
-From `apps/hermes-bridge`:
+From `android`:
 
 ```sh
-uv sync --project receiver --frozen --extra dev
+uv sync --project ../receiver --frozen --extra dev
 python3 -m unittest discover -s tools/acceptance -v
 bash tools/acceptance/build.sh
-receiver/.venv/bin/python tools/acceptance/run.py
+../receiver/.venv/bin/python tools/acceptance/run.py
 ```
 
 Keep normal `./gradlew test`, `lintProductionDebug lintSandboxDebug`,

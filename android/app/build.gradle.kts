@@ -29,8 +29,8 @@ android {
             applicationIdSuffix = ".ci"
             versionNameSuffix = "-emulator"
             versionCode = providers.gradleProperty("bridgeCiVersionCode").orElse("1").get().toInt()
-            resValue("string", "app_name", "Hermes Bridge Emulator")
-            buildConfigField("String", "BRIDGE_ENVIRONMENT", "\"sandbox\"")
+            resValue("string", "app_name", "Hermes Clients Emulator")
+            buildConfigField("String", "CLIENT_ENVIRONMENT", "\"sandbox\"")
         }
         create("sandbox") {
             dimension = "environment"

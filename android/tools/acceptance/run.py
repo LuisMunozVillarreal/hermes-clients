@@ -122,7 +122,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(24)  # disposable; no production/organization secret
     env = dict(os.environ, BRIDGE_ACCEPTANCE_STATE=str(STATE), BRIDGE_ACCEPTANCE_TOKEN=token,
-               PYTHONPATH=f'{ROOT / "receiver/src"}:{ROOT / "tools/acceptance"}')
+               PYTHONPATH=f'{ROOT.parent / "receiver/src"}:{ROOT / "tools/acceptance"}')
     results = []
     with (OUT / 'receiver.log').open('w') as log:
         server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'receiver_fixture:app',

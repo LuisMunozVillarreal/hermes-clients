@@ -1,17 +1,21 @@
-name: hermes-bridge-acceptance
+name: hermes-clients-acceptance
 
 on:
   pull_request:
     paths:
-      - 'apps/hermes-bridge/**'
-      - '.github/workflows/hermes-bridge-acceptance.yml'
-      - '.github/workflows/hermes-bridge-tests.yml'
+      - 'android/**'
+      - 'receiver/**'
+      - 'docs/emulator-acceptance.md'
+      - '.github/workflows/hermes-clients-acceptance.yml'
+      - '.github/workflows/hermes-clients-tests.yml'
   push:
     branches: [main]
     paths:
-      - 'apps/hermes-bridge/**'
-      - '.github/workflows/hermes-bridge-acceptance.yml'
-      - '.github/workflows/hermes-bridge-tests.yml'
+      - 'android/**'
+      - 'receiver/**'
+      - 'docs/emulator-acceptance.md'
+      - '.github/workflows/hermes-clients-acceptance.yml'
+      - '.github/workflows/hermes-clients-tests.yml'
   workflow_dispatch:
 
 permissions:
@@ -23,12 +27,12 @@ concurrency:
 
 jobs:
   emulator:
-    name: Hermes Bridge (installed APK acceptance)
+    name: Hermes Clients (installed APK acceptance)
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
       run:
-        working-directory: apps/hermes-bridge
+        working-directory: android
     env:
       MAESTRO_CLI_NO_ANALYTICS: '1'
       MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
@@ -69,7 +73,7 @@ jobs:
           echo 'a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e  '"$RUNNER_TEMP/maestro.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
-          uv sync --project receiver --frozen --extra dev
+          uv sync --project ../receiver --frozen --extra dev
           python3 -m unittest discover -s tools/acceptance -v
       - name: Build and identify exact APKs
         run: bash tools/acceptance/build.sh
@@ -90,16 +94,16 @@ jobs:
           emulator-boot-timeout: 240
           disk-size: 2048M
           emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          working-directory: apps/hermes-bridge
-          script: receiver/.venv/bin/python tools/acceptance/run.py
+          working-directory: android
+          script: ../receiver/.venv/bin/python tools/acceptance/run.py
       - name: Publish exact APKs and identity (seven days)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: bridge-apk-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
-            apps/hermes-bridge/build/acceptance/apk/
-            apps/hermes-bridge/build/acceptance/identity.json
+            android/build/acceptance/apk/
+            android/build/acceptance/identity.json
           retention-days: 7
           if-no-files-found: error
       - name: Publish journey MP4s and reports (seven days)
@@ -108,9 +112,9 @@ jobs:
         with:
           name: bridge-journeys-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
-            apps/hermes-bridge/build/acceptance/journeys/
-            apps/hermes-bridge/build/acceptance/*.json
-            apps/hermes-bridge/build/acceptance/*.log
-            apps/hermes-bridge/app/build/reports/lint-results-emulatorDebug.*
+            android/build/acceptance/journeys/
+            android/build/acceptance/*.json
+            android/build/acceptance/*.log
+            android/app/build/reports/lint-results-emulatorDebug.*
           retention-days: 7
           if-no-files-found: error
