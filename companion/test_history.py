@@ -11,6 +11,13 @@ from unittest.mock import patch
 from companion.history import History
 
 
+RECOVERY = (
+    "[System: Your previous response contained only internal reasoning and never produced a "
+    "visible answer or tool call. Do not keep thinking. Produce your final answer as plain text "
+    "now (or make the tool call you were planning).]"
+)
+
+
 @unittest.skipUnless(os.getenv("BRIDGE_TEST_HERMES"), "set BRIDGE_TEST_HERMES to a Hermes checkout")
 class HistoryTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -86,6 +93,52 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_id["early"]["title"], "Early notes")
         self.assertFalse(by_id["archived"]["writable"])
         self.assertTrue(by_id["archived"]["closed"])
+
+    async def test_recovery_notices_do_not_become_chat_or_advance_the_tail(self):
+        from persistence.conversation.messages import NewMessage
+
+        quote = self.append("user", RECOVERY + " Why did this appear?")
+        self.store.messages.append_batch("a", [NewMessage("user", RECOVERY) for _ in range(110)])
+        answer = self.append("assistant", "Done")
+        notice = self.append("user", [{"type": "text", "text": RECOVERY}])
+        page = await self.bridge.history("a")
+        self.assertEqual([m["id"] for m in page["messages"]], [answer])
+        self.assertTrue(page["before"])
+        self.store.messages.append_batch("a", [NewMessage("user", RECOVERY) for _ in range(100)])
+        older = await self.bridge.history("a", page["before"])
+        self.assertEqual([m["id"] for m in older["messages"]], [quote])
+        self.assertIsNone(older["before"])
+        result = await self.bridge.sessions("internal reasoning", "message")
+        self.assertEqual([m["id"] for m in result["matches"]], [quote])
+        item, = result["sessions"]
+        self.assertEqual((item["lastId"], item["unread"]), (answer, 2))
+        with self.assertRaises(ValueError):
+            await self.bridge.meta("a", {"readId": notice})
+        await self.bridge.meta("a", {"unread": False})
+        self.assertEqual((await self.bridge.sessions())["sessions"][0]["readId"], answer)
+
+    async def test_literal_recovery_message_sent_by_a_platform_user_is_kept(self):
+        from persistence.conversation.messages import NewMessage
+
+        self.store.messages.append_batch('a', [NewMessage('user', RECOVERY, platform_message_id='1234')])
+        page = await self.bridge.history('a')
+        self.assertEqual([m['text'] for m in page['messages']], [RECOVERY])
+
+    async def test_recovery_preview_checks_the_full_message_before_hiding_it(self):
+        from tests.fixtures.storage_seed import seed_session
+
+        self.append("user", RECOVERY, seed_session(self.store, "notice", "cli"))
+        self.append("user", RECOVERY + " Was this you?", seed_session(self.store, "quote", "cli"))
+        self.append("user", [{"type": "text", "text": RECOVERY}], seed_session(self.store, "parts", "cli"))
+        items = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        self.assertEqual(items["notice"]["title"], "notice")
+        self.assertEqual(items["parts"]["title"], "parts")
+        self.assertTrue(items["quote"]["title"].startswith("[System: Your previous response"))
+        found = await self.bridge.sessions("Your previous response")
+        self.assertEqual([s["id"] for s in found["sessions"]], ["quote"])
+        self.append("user", "Actual question", "notice")
+        refreshed, = (await self.bridge.sessions(session="notice"))["sessions"]
+        self.assertEqual(refreshed["title"], "Actual question")
 
     async def test_history_follows_opaque_cursors_through_non_chat_pages(self):
         from persistence.conversation.messages import NewMessage

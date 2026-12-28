@@ -105,18 +105,18 @@ export function mountNavigation(root, ctx) {
   summary.setAttribute('role', 'status');
   const input = element('input', '');
   input.type = 'search';
-  input.placeholder = 'Titles or text';
+  input.placeholder = 'Search for titles or text';
   input.setAttribute('aria-label', 'Search conversations');
   input.autocomplete = 'off';
   const scope = select('Search scope', [['all', 'Titles and messages'], ['title', 'Titles'],
     ['message', 'Messages'], ['session', 'This conversation']]);
   const clear = button('Clear', clearSearch);
   clear.setAttribute('aria-label', 'Clear search');
-  const search = element('form', 'nav-search', element('div', '', input, element('button', '', 'Search')),
-    element('div', 'nav-scope', scope, clear));
+  const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), scope, controls);
+  const search = element('form', 'nav-search', element('div', '', input, clear), advanced);
   search.setAttribute('role', 'search');
-  root.replaceChildren(search, tabs, controls, summary, list, dialog);
-  let scoped, results, queryId = 0;
+  root.replaceChildren(search, tabs, summary, list, dialog);
+  let scoped, results, searchTimer, queryId = 0;
   let tab = 'open', folders = [], limit = 60, wakeTimer;
   let navigation = 0;
 
@@ -130,32 +130,38 @@ export function mountNavigation(root, ctx) {
     tabs.append(button(label, () => { tab = label.toLowerCase(); reset(); }));
   }
 
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    queryId++;
+  }
   function clearSearch() {
+    cancelSearch();
     scoped = results = null;
     input.value = '';
     scope.value = 'all';
-    queryId++;
+    reset();
+    input.focus();
+  }
+  function scheduleSearch(event) {
+    cancelSearch();
+    results = input.value.trim() ? { status: 'Searching…' } : null;
+    if (results && !event.isComposing) searchTimer = setTimeout(runSearch, 250);
     reset();
   }
-  function showScope() {
-    search.classList.toggle('expanded', !!input.value || scope.value !== 'all');
-  }
-  input.oninput = scope.onchange = () => {
-    showScope();
-    if (!results) return;
-    results = null;
-    queryId++;
-    reset();
-  };
+  input.oninput = scope.onchange = scheduleSearch;
+  input.addEventListener('compositionend', scheduleSearch);
   input.onkeydown = event => {
-    if (event.key === 'Escape') { event.preventDefault(); clearSearch(); input.blur(); }
+    if (!event.isComposing && event.key === 'Escape') { event.preventDefault(); clearSearch(); input.blur(); }
   };
-  // Searching all message history is potentially expensive. Only submit explicitly.
-  search.onsubmit = async event => {
+  search.onsubmit = event => {
     event.preventDefault();
+    cancelSearch();
+    runSearch();
+  };
+  async function runSearch() {
     const query = input.value.trim();
     if (!query) return input.focus();
-    const id = ++queryId;
+    const id = queryId;
     const params = { query, scope: scope.value };
     if (scope.value === 'session') {
       scoped ??= state.current;
@@ -164,7 +170,6 @@ export function mountNavigation(root, ctx) {
       params.session = scoped.id;
     }
     results = { status: 'Searching…' };
-    input.blur();
     reset();
     try {
       const { sessions, matches } = await ctx.api.get('/sessions', params);
@@ -174,13 +179,13 @@ export function mountNavigation(root, ctx) {
       if (params.scope !== 'message') {
         for (const session of sessions) hits.push({ session });
       }
-      results = { hits, status: hits.length ? `${hits.length} result${hits.length === 1 ? '' : 's'}` : 'No results' };
+      results = { hits };
     } catch {
       if (queryId !== id) return;
       results = { status: 'Search unavailable. Try again.' };
     }
     reset();
-  };
+  }
 
   async function open(id, message, unread) {
     const turn = ++navigation;
@@ -246,6 +251,7 @@ export function mountNavigation(root, ctx) {
         clearSearch();
         scoped = s;
         scope.value = 'session';
+        advanced.open = true;
         render();
         input.focus();
       }),
@@ -327,12 +333,21 @@ export function mountNavigation(root, ctx) {
     option.disabled = !target;
     option.textContent = target ? `In: ${title(target)}` : 'This conversation';
     if (!target && scope.value === 'session') scope.value = 'all';
-    showScope();
-    controls.hidden = tabs.hidden = !!results;
-    const rows = results ? results.hits ?? [] : conversations(state.sessions, state.activity.sessions ?? {}, view, time);
-    const unread = rows.filter(s => s.unread > 0).length;
-    summary.textContent = results?.status ?? `${rows.length} conversation${rows.length === 1 ? '' : 's'}${unread ? ` · ${unread} unread` : ''}`;
+    clear.hidden = !input.value && scope.value === 'all';
+    tabs.hidden = !!results;
+    const activity = state.activity.sessions ?? {};
     const latest = results && new Map(state.sessions.map(s => [s.id, s]));
+    const rows = results ? (results.hits ?? []).filter(({ session }) => {
+      const s = latest.get(session.id) ?? session;
+      return (!view.folder || s.folder === view.folder) &&
+        (!view.filter || filters[view.filter][1](s, activity[s.id] ?? {}));
+    }) : conversations(state.sessions, activity, view, time);
+    if (results) {
+      summary.textContent = results.status ?? (rows.length ? `${rows.length} result${rows.length === 1 ? '' : 's'}` : 'No results');
+    } else {
+      const unread = rows.filter(s => s.unread > 0).length;
+      summary.textContent = `${rows.length} conversation${rows.length === 1 ? '' : 's'}${unread ? ` · ${unread} unread` : ''}`;
+    }
     const fragment = document.createDocumentFragment();
     let group;
     for (const item of rows.slice(0, limit)) {
@@ -360,7 +375,7 @@ export function mountNavigation(root, ctx) {
   });
   return () => {
     unsubscribe();
-    queryId++;
+    cancelSearch();
     navigation++;
     clearTimeout(wakeTimer);
     root.replaceChildren();

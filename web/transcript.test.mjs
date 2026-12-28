@@ -110,6 +110,58 @@ browser('scrolls to first unread, keeps a reading anchor on prepend, and targets
   check(root.scrollHeight - root.scrollTop <= root.clientHeight + 1, 'stream follows latest');
 });
 
+browser('compact message menu supports context click, keyboard and native text selection', () => {
+  state.messages = Array.from({length:30}, (_, i) => ({id:String(i), role:'user', text:'Message ' + i}));
+  mountTranscript(root, ctx);
+  const row = root.querySelector('[data-id="15"]');
+  row.scrollIntoView({block:'center'});
+  const text = row.querySelector('strong');
+  const context = () => text.dispatchEvent(new MouseEvent('contextmenu', {
+    bubbles:true, cancelable:true, clientX:innerWidth - 2, clientY:innerHeight - 2,
+  }));
+  const checkBox = row.querySelector('input');
+  check(!checkBox.offsetWidth && !button('Copy', row).offsetWidth, 'idle actions hidden');
+  const trigger = row.querySelector('button[aria-label="Message actions"]');
+  check(trigger?.offsetWidth && trigger.tabIndex === 0, 'accessible trigger');
+  getSelection().selectAllChildren(text);
+  check(context() && String(getSelection()) === 'Message 15', 'native text menu');
+  getSelection().removeAllRanges();
+  check(!context(), 'right click opens actions');
+  const menu = row.querySelector('[role=menu]');
+  const box = menu.getBoundingClientRect();
+  check(box.width && box.right <= innerWidth && box.bottom <= innerHeight, 'menu fits');
+  const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key,bubbles:true}));
+  const first = document.activeElement;
+  key('ArrowDown');
+  check(menu.contains(first) && menu.contains(document.activeElement) && first !== document.activeElement, 'arrow navigation');
+  key('Escape');
+  check(!menu.offsetWidth && document.activeElement === trigger, 'escape restores focus');
+  trigger.click();
+  check(button('Copy', row).offsetWidth, 'trigger shows actions');
+  button('Select message', row).click();
+  check(checkBox.checked && checkBox.offsetWidth && !menu.offsetWidth, 'selection mode');
+  checkBox.click();
+  check(!checkBox.offsetWidth, 'exit on last deselection');
+});
+
+browser('selection toolbar keeps the reading position and selected text', () => {
+  state.messages = Array.from({length:40}, (_, i) => ({id:String(i), role:'assistant', text:'Line ' + i}));
+  mountTranscript(root, ctx);
+  const row = root.querySelector('[data-id="20"]');
+  row.scrollIntoView({block:'center'});
+  const text = row.querySelector('strong');
+  const y = () => text.getBoundingClientRect().top;
+  const before = y();
+  getSelection().selectAllChildren(text);
+  row.querySelector('[aria-label="Message actions"]').click();
+  button('Select message', row).click();
+  check(Math.abs(y() - before) < 1, 'no jump entering selection');
+  row.nextElementSibling.querySelector('input').click();
+  button('Clear selection').click();
+  check(Math.abs(y() - before) < 1, 'no jump clearing selection');
+  check(String(getSelection()) === 'Line 20', 'text selection retained');
+});
+
 browser('routes explicit actions and copies or exports only selected visible content in order', async () => {
   state.messages = [
     {id:'1', role:'user', text:'Question', private:'hidden'},

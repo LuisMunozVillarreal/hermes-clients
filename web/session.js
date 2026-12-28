@@ -8,10 +8,14 @@ export function createSession(api, identity, notify) {
     if (closed) return;
     for (const listener of listeners) listener(state, reason);
   }
-  async function list() {
-    const ticket = ++listRequest;
-    const {sessions} = await api.get('/sessions');
+  let listing;
+  async function list(onlyChanges = false) {
+    const ticket = listing = ++listRequest;
+    let sessions;
+    try { ({sessions} = await api.get('/sessions')); }
+    finally { if (listing === ticket) listing = null; }
     if (ticket !== listRequest || closed) return;
+    if (onlyChanges && JSON.stringify(state.sessions) === JSON.stringify(sessions)) return;
     state.sessions = sessions;
     if (state.current) state.current = sessions.find(s => s.id === state.current.id) ?? state.current;
     publish('sessions');
@@ -24,10 +28,14 @@ export function createSession(api, identity, notify) {
       publish('activity');
     }
   }
+  let loading;
   async function history(jumpId) {
-    const current = state.current;
-    if (!current) return;
-    const ticket = ++latest;
+    if (!state.current) return;
+    const ticket = loading = ++latest;
+    try { await readHistory(state.current, ticket, jumpId); }
+    finally { if (loading === ticket) loading = null; }
+  }
+  async function readHistory(current, ticket, jumpId) {
     const valid = () => !closed && ticket === latest && state.current?.id === current.id;
     const page = await api.get('/history', {session:current.id});
     if (!valid()) return;
@@ -80,6 +88,20 @@ export function createSession(api, identity, notify) {
     publish(id ? 'open' : 'new');
     if (id) await history(jumpId);
   }
+  // External writers may have no live gateway binding. Check the list first;
+  // avoid downloading and rendering a full transcript on every idle tick.
+  let checking = false;
+  async function checkChanges() {
+    if (closed || checking || listing) return;
+    checking = true;
+    const current = state.current, ticket = latest;
+    try {
+      await list(true);
+      if (closed || !current || ticket !== latest || loading === ticket) return;
+      const {lastId, updated} = state.current;
+      if ((lastId && lastId !== state.messages.at(-1)?.id) || updated !== current.updated) await history();
+    } finally { checking = false; }
+  }
   async function refresh() {
     await Promise.all([list(), history(), activity().catch(() => notify('Activity is unavailable.', true))]);
   }
@@ -112,7 +134,7 @@ export function createSession(api, identity, notify) {
     if (result.session) await open(result.session);
   }
   function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-  const ctx = {state, identity, api, notify, subscribe, publish, refresh, activity, list, history, open,
+  const ctx = {state, identity, api, notify, subscribe, publish, refresh, checkChanges, activity, list, history, open,
     loadOlder, meta, action, send, newBranch, close() { closed = true; listeners.clear(); api.close(); }};
   return ctx;
 }

@@ -66,7 +66,7 @@ export class BridgeClient {
       const uncertain = write && (!status || status >= 500 || [408,409].includes(status) || status < 300);
       const reason = {401:this.#token ? 'Check your Hermes server access token.' : 'Sign in to Hermes in your browser and reconnect.', 403:'This action or origin is not permitted.',
         404:'Check the server address and that the Bridge plugin is enabled.', 400:'Bridge could not accept that request.',
-        503:'Hermes Bridge is unavailable (503). Check that the Bridge plugin is enabled and restart the Hermes gateway if needed.',
+        503:'Hermes is unavailable (503). Check that the Bridge plugin is enabled and restart the Hermes gateway if needed.',
         413:'The file is too large.'}[status];
       throw Object.assign(Error(uncertain ? 'Delivery is uncertain. Check the conversation before resending.' :
         reason || 'Could not reach the Hermes server.'), {status, uncertain});

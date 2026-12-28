@@ -1,0 +1,30 @@
+html.desktop-window {
+  --titlebar-height: max(38px, env(titlebar-area-height, 0px));
+}
+
+#desktop-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: var(--titlebar-height);
+  padding-left: calc(env(titlebar-area-x, 0px) + 6px);
+  background: linear-gradient(105deg, #103c40, #185154 38%, #103c40 75%);
+  color: #e1fff2;
+  font: 600 14px/1 system-ui, sans-serif;
+  letter-spacing: .025em;
+  user-select: none;
+  app-region: drag;
+}
+
+#desktop-menu {
+  app-region: no-drag;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  border-radius: 7px;
+  padding: 0;
+  outline-color: #8ae8cc;
+}
+#desktop-menu:hover { background: #ffffff20; }
+#desktop-menu:active { background: #ffffff30; }

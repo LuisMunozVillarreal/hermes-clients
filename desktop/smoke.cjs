@@ -278,14 +278,23 @@ async function checkConnections(window, evaluate) {
     const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
     observer.observe(dialog, {attributes:true, attributeFilter:['open']});
   })`);
-  assert.match(await evaluate(`field('preferences').innerText`), /Connected/);
+  assert.equal(await evaluate(`field('settings').innerText`), 'Settings');
+  const preferences = await evaluate(`field('preferences').innerText`);
+  for (const section of ['Settings', 'Quick voice', 'Notifications', 'Connections', 'Connected']) {
+    assert.ok(preferences.includes(section), section);
+  }
+  assert.equal(await evaluate(`field('voice-silence')?.value`), '3');
+  await evaluate(`field('voice-silence').value = '5';
+    field('voice-silence').dispatchEvent(new Event('change', { bubbles: true }))`);
   assert.doesNotMatch(await evaluate(`field('preferences').innerText`), /browser|Webapp/i);
   assert.equal(await evaluate(`field('edit-server').click(); document.activeElement.id`), 'origin');
   assert.equal(await evaluate(`field('key').value`), '');
   await evaluate(`joinServer('http://localhost:8012')`);
   assert.match(await evaluate(`field('problem').innerText`), /503.*plugin/i);
   await evaluate(`joinServer('http://localhost:8011');`);
-  await evaluate(`field('settings').click(); field('disconnect').click()`);
+  await evaluate(`field('settings').click()`);
+  assert.equal(await evaluate(`field('voice-silence').value`), '5', 'Quick voice delay after reconnect');
+  await evaluate(`field('disconnect').click()`);
   assert.equal(await evaluate(`field('server-status').innerText`), 'Disconnected');
   await evaluate(`joinServer('http://localhost:8012')`);
   await reload();
@@ -308,7 +317,25 @@ async function check(window) {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#connect label'), l => l.innerText)`),
     ['Server address', 'Access token']);
   assert.match(await evaluate(`document.querySelector('#connect').innerText`), /Hermes server/);
-  assert.ok(!Menu.getApplicationMenu().getMenuItemById('basic'));
+  assert.equal(await evaluate('navigator.windowControlsOverlay?.visible'), true);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-titlebar')).webkitAppRegion`), 'drag');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-menu')).webkitAppRegion`), 'no-drag');
+  const menu = Menu.getApplicationMenu();
+  const shown = once(menu, 'menu-will-show');
+  const point = await evaluate(`(() => {
+    const { x, y, width, height } = document.querySelector('#desktop-menu').getBoundingClientRect();
+    return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+  })()`);
+  for (const type of ['mouseDown', 'mouseUp']) {
+    page.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+  }
+  await shown;
+  menu.closePopup(window);
+  assert.ok(!menu.getMenuItemById('basic'));
+  assert.equal(menu.getMenuItemById('connections').label, 'Settings…');
+  for (const label of ['Hermes', 'Draft', 'Window', 'Desktop']) {
+    assert.ok(menu.items.some(item => item.label === label && item.submenu), label);
+  }
   assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
   assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['certificate', 'notify', 'onAction', 'openExternal', 'update']);
@@ -362,7 +389,7 @@ async function check(window) {
   assert.equal(assistant.webContents.getURL(), 'bridge://app/workspace.html');
   assistant.destroy();
 
-  assert.equal(await evaluate('document.title'), 'Hermes Bridge');
+  assert.equal(await evaluate('document.title'), 'Hermes');
   assert.equal(await evaluate('document.styleSheets.length > 0'), true);
   assert.ok(globalShortcut.isRegistered('Control+Alt+Space'));
   for (const asset of ['index.html', 'api.js', 'app.js', 'styles.css', 'client.test.mjs']) {

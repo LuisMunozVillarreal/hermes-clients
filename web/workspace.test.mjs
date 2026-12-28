@@ -48,6 +48,10 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
         const key = field('key');
         const check = (ok, message) => { if (!ok) throw Error(message); };
         try {
+          check(field('settings').textContent === 'Settings', 'settings entry');
+          check(field('preferences').contains(field('voice-silence')), 'voice timeout belongs in settings');
+          check(field('voice-silence').valueAsNumber === 3, 'default silence');
+          check(field('preferences').contains(field('disconnect')), 'connections belong in settings');
           check(origin.value === location.origin && !key.required, 'same-origin session');
           check(!field('connect').querySelector('a[href]'), 'Connections must only offer the plugin');
           origin.value = 'https://other.invalid';

@@ -40,8 +40,13 @@
 }
 #navigation .nav-search > div { gap: .25rem; }
 #navigation .nav-search input::placeholder { color: var(--muted); opacity: 1; }
-#navigation .nav-search:not(.expanded) .nav-scope { display: none; }
-#navigation .nav-scope { margin-top: .4rem; }
+#navigation .nav-advanced summary {
+  cursor: pointer;
+  padding: .65rem;
+  font-size: .875rem;
+  color: var(--teal);
+}
+#navigation .nav-controls { margin-top: .4rem; }
 #navigation .nav-search button { min-width: 4.5rem; background: var(--soft); color: var(--teal); }
 #navigation .nav-tabs {
   border-radius: .8rem;

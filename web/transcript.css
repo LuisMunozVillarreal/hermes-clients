@@ -56,31 +56,50 @@
 }
 #transcript .turn[aria-current] { box-shadow: inset 0 0 0 2px var(--accent); }
 
-#transcript .turn-info label {
-  margin: -.5rem -.5rem -.5rem auto;
-  padding: .5rem;
+#transcript .turn-info { position: relative; padding-inline-end: 4.8rem; }
+#transcript .turn-info label, #transcript .turn-trigger {
+  position: absolute;
+  inset-inline-end: -.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
   cursor: pointer;
 }
+#transcript .turn-trigger { color: var(--muted); font-size: 1.2rem; padding: 0; }
+#transcript .turn-info label { inset-inline-end: 2rem; }
+#transcript .turn-selection[hidden] ~ .turns .turn-info label { display: none; }
 #transcript .turn-info input {
-  vertical-align: middle;
   margin: 0;
   width: 1.2rem;
   min-height: 1.2rem;
   accent-color: var(--teal);
   cursor: pointer;
 }
-#transcript .turn-actions, #transcript .turn-selection {
+#transcript .turn-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: .3rem;
+  width: min(15rem, 100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  box-shadow: 0 .4rem 1.4rem #10353633;
+}
+#transcript .turn-actions > button { display: block; text-align: start; width: 100%; }
+#transcript .turn-reactions { display: flex; }
+#transcript .turn-reactions button { flex: 1; padding-inline: 0; }
+#transcript .turn-selection {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   margin-top: .35rem;
-}
-#transcript .turn-more[open] { flex-basis: 100%; }
-#transcript .turn-more summary {
-  cursor: pointer;
-  color: var(--muted);
-  padding: .5rem;
-  font-size: .85rem;
 }
 #transcript .turn-reacted { padding-inline: .3rem; }
 #transcript .turn-reacted:empty { display: none; }
@@ -153,9 +172,9 @@
 #transcript .turn:has(.turn-info input:checked) { outline: 2px solid var(--teal); }
 @media (max-width: 410px) {
   #transcript .turn.user { margin-inline-start: 0; }
-  #transcript .turn-button, #transcript .turn-more summary {
+  #transcript .turn-button {
     padding-inline: .35rem;
     min-height: 2.75rem;
   }
-  #transcript .turn-more summary { line-height: 1.75rem; }
+
 }

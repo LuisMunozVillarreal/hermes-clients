@@ -74,6 +74,10 @@ def _resources(reply, field, key, title):
             for item in _rows(reply, field) if isinstance(item.get(key), str) and item[key]]
 
 
+def _effort(value):
+    return value if value in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra") else ""
+
+
 def _metrics(stats):
     # Agentless session.stats includes placeholder zeros even on long stored histories.
     measured = bool(stats.get("model") or stats.get("api_calls") or stats.get("context_source"))
@@ -219,9 +223,9 @@ class ActivityService:
         return {"sessions": sessions, "commands": _commands(catalog)}
 
     async def _activity(self, runtime, session, row):
-        stats, agents, processes = await asyncio.gather(*(
+        stats, info, agents, processes = await asyncio.gather(*(
             self._optional(method, {"session_id": runtime})
-            for method in ("session.stats", "subagent.list", "process.list")))
+            for method in ("session.stats", "session.info", "subagent.list", "process.list")))
         status = row.get("status")
         requests = []
         if status == "waiting" or runtime in self._questions:
@@ -237,6 +241,8 @@ class ActivityService:
                 "recentTools": turn.get('recentTools', []),
                 "tool": next(reversed(turn.get("tools", {}).values()), None),
                 "model": _display(row.get("model")), **_metrics(stats),
+                "reasoningEffort": _effort(info.get("reasoning_effort")),
+                "reasoningEffortWire": _effort(info.get("reasoning_effort_wire")),
                 "agents": _resources(agents, "subagents", "subagent_id", "goal"),
                 "processes": _resources(processes, "processes", "session_id", "command"),
                 "requests": requests}

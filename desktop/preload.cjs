@@ -11,6 +11,11 @@ if (dev) ipcRenderer.on('bridge:css', () => {
 });
 
 if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/workspace.html') {
+  // Only a real button activation can open the native menu. The renderer
+  // cannot supply menu entries, select commands or target another window.
+  document.addEventListener('click', event => {
+    if (event.isTrusted && event.target.closest?.('#desktop-menu')) ipcRenderer.send('bridge:menu');
+  });
   const listeners = new Set();
   let pendingNew = false;
   function deliver(action) {
