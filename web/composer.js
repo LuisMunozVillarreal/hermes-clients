@@ -304,6 +304,8 @@ export function mountComposer(root, ctx) {
     }
   };
   const mic = $('.compose-mic'), meter = $('.compose-recording');
+  const modelPicker = document.getElementById('model-effort');
+  if (modelPicker) mic.before(modelPicker);
   ctx.quickVoice = () => startRecording(true);
   async function startRecording(auto = false) {
     if (disposed || recording || locked() || current.pending) return;
@@ -376,6 +378,11 @@ export function mountComposer(root, ctx) {
     unsubscribe();
     events.abort();
     box?.close();
+    // Keep the workspace-owned button available for the next connection.
+    if (modelPicker) {
+      modelPicker.hidden = true;
+      root.before(modelPicker);
+    }
     root.replaceChildren();
   };
 }

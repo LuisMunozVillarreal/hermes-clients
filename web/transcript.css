@@ -2,31 +2,75 @@
   overflow-y: auto;
   align-content: safe end;
   overflow-anchor: none;
-  padding-inline: .5rem;
+  container-type: inline-size;
   overscroll-behavior: contain;
   min-height: 0;
   min-width: 0;
   color: var(--ink);
 }
 #transcript .turn, #transcript .live-turn {
-  padding: .45rem .6rem;
+  --speaker: #b2c4ff;
+  --avatar: 42px;
+  --gap: 15px;
+  --inset: 24px;
+  position: relative;
+  padding: 8px var(--inset);
+  padding-inline-start: calc(var(--inset) + var(--avatar) + var(--gap));
   overflow-wrap: anywhere;
+  background: linear-gradient(90deg, #23293b, #202534 55%, transparent);
+  color: #e2e3ec;
+  font: 1.0625rem/1.5625rem Lato, sans-serif;
+  letter-spacing: 0;
 }
-#transcript .turn:hover { background: var(--soft); }
-#transcript .turn.user .turn-info { color: var(--ink); }
+#transcript .turn.user {
+  --speaker: #ffc491;
+  background: linear-gradient(90deg, #342a28, #2c2526 55%, transparent);
+}
+#transcript .turn + .turn, #transcript .turns:not(:empty) + .live-turn { margin-top: 5px; }
+#transcript :is(.turn, .live-turn)::before {
+  content: '';
+  position: absolute;
+  inset: 5px auto 5px 0;
+  width: 3px;
+  background: var(--speaker);
+  opacity: .72;
+  border-radius: 0 4px 4px 0;
+}
 #transcript .turn-info {
+  position: relative;
+  padding-inline-end: 4.8rem;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: .4rem;
-  margin-bottom: .1rem;
-  color: var(--teal);
-  font-size: .875rem;
-  font-weight: 650;
+  gap: 9px;
+  margin-bottom: 4px;
+  color: var(--speaker);
+  font: 700 1rem/1.375 Inter, sans-serif;
+  letter-spacing: -.35px;
 }
-#transcript .turn-info time { font-size: .8rem; color: var(--muted); font-weight: 400; }
-#transcript .live-turn { white-space: pre-wrap; }
-#transcript .live-turn::before { content: 'Hermes'; display: block; color: var(--teal); font-weight: 650; }
+#transcript .turn-info::before {
+  content: '';
+  position: absolute;
+  inset-inline-end: calc(100% + var(--gap));
+  top: 2px;
+  width: var(--avatar);
+  height: var(--avatar);
+  border-radius: 50%;
+  background: #464e8c url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'> <rect width='100' height='100' rx='24' fill='%2346518e'/> <circle cx='59' cy='30' r='10' fill='%23ffd28d'/> <g fill='none' stroke-linecap='round'> <path stroke='%23abbeff' stroke-width='4' d='M8 54Q23 49 31 35Q49 68 72 26Q78 42 95 47M42 48V59M57 46V59'/> <path stroke='%23fafaff' stroke-width='6' d='M31 31V67M72 23V67M14 59H86'/> <path stroke='%23b5adff' stroke-width='3.4' d='M40 68H59M48 76H65'/> </g> </svg>") center/cover;
+}
+#transcript .user .turn-info::before {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 42'><rect width='42' height='42' fill='%23f7a474'/><circle cx='26' cy='14' r='8' fill='%23ffebaa'/><path fill='%23bd5f4c' d='M0 26L12 12l13 15 8-9 12 10v14H0'/><path fill='%23643646' d='M0 20l15 12L29 19l14 13v12H0'/><path fill='%2336283a' d='M0 34l11-5 13 7 19-9v16H0'/></svg>");
+}
+#transcript .turn-info time { font: .75rem Inter, sans-serif; color: #a3a6b4; letter-spacing: 0; }
+#transcript .turn-content { line-height: inherit; }
+#transcript .live-content { white-space: pre-wrap; }
+@container (max-width: 32rem) {
+  #transcript .turn, #transcript .live-turn {
+    --avatar: 32px;
+    --gap: 9px;
+    --inset: 12px;
+  }
+}
 
 #transcript [hidden] { display: none !important; }
 #transcript .turn-button {
@@ -54,7 +98,6 @@
 }
 #transcript .turn[aria-current] { box-shadow: inset 0 0 0 2px var(--accent); }
 
-#transcript .turn-info { position: relative; padding-inline-end: 4.8rem; }
 #transcript .turn-info label, #transcript .turn-trigger {
   position: absolute;
   inset-inline-end: -.5rem;
@@ -171,7 +214,7 @@
 
 #transcript .turn-caption { margin-top: .5rem; }
 #transcript .turn-caption b { display: block; font-size: .8rem; color: var(--teal); }
-#transcript .turn:has(.turn-info input:checked) { outline: 2px solid var(--teal); }
+#transcript .turn:has(.turn-info input:checked) { outline: 2px solid var(--teal); outline-offset: -2px; }
 @media (max-width: 410px) {
 
   #transcript .turn-button {

@@ -9,6 +9,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from .discord_archive import DiscordArchive
+
 
 _REASONING = re.compile(r"<(think|thinking|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.I | re.S)
 
@@ -210,6 +212,7 @@ class History:
         self._store = authority_persistence(authority)
         if self._store is None:
             raise RuntimeError("History unavailable.")
+        self._discord = DiscordArchive(authority)
         self._directory = directory
         self._media = None
         self._search_gate = asyncio.Semaphore(4)
@@ -240,6 +243,7 @@ class History:
             raise ValueError("Invalid search.")
         needle = query.strip().casefold()
         rows = await self._rows()
+        archive = await self._discord.statuses({chat.thread_id for chat in rows if chat.thread_id})
         states = {
             key: json.loads(value) for key, value in self._db.execute("SELECT root, state FROM metadata")
         }
@@ -254,6 +258,8 @@ class History:
             item = self._session(row) | state
             if chat.thread_id:
                 item["threadId"] = chat.thread_id
+                if chat.thread_id in archive:
+                    item["discordArchived"] = archive[chat.thread_id]
                 name = (row.session.origin or {}).get("chat_name") or row.session.display_name
                 if isinstance(name, str) and name.strip() and not state.get("title"):
                     item["title"] = self._scrub(name.rsplit(" / ", 1)[-1]).strip() or chat.tip

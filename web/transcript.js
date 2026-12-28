@@ -250,6 +250,8 @@ export function mountTranscript(root, ctx) {
 
   const list = element('div', 'turns');
   const live = element('div', 'live-turn');
+  const liveContent = element('div', 'live-content');
+  live.append(element('div', 'turn-info', 'Hermes'), liveContent);
   live.setAttribute('aria-label', 'Hermes is replying');
   const older = button('Load older messages', () => ctx.loadOlder(), 'Could not load older messages.');
   const unread = element('div', 'turn-unread', 'First unread');
@@ -475,7 +477,7 @@ export function mountTranscript(root, ctx) {
       updateBookmarks(state.current?.bookmarks);
     }
     live.hidden = !state.delta;
-    live.textContent = state.delta || '';
+    liveContent.textContent = state.delta || '';
     if (reason === 'history' && rows.size) {
       if (ctx.jumpId != null) pending = ctx.jumpId;
       const current = state.current;

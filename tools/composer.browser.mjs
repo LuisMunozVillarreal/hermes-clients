@@ -26,7 +26,7 @@ async function fixture(t) {
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main id="compose"></main>' });
-    if (!['/composer.css', '/composer.js', '/outbox.js'].includes(path)) return route.abort();
+    if (!['/composer.css', '/composer.js', '/outbox.js', '/activity.js'].includes(path)) return route.abort();
     const asset = fileURLToPath(new URL(`../web${path}`, import.meta.url));
     return existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
@@ -180,12 +180,11 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
     const offsets = await page.evaluate(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect();
       const dock = rect('.composer-dock'), footer = rect('.lower'), input = rect('textarea');
-      const turn = document.querySelector('.turn');
       return {
         top: footer.top - dock.top, bottom: footer.bottom - dock.bottom,
         padding: (input.top - dock.top) - (dock.bottom - input.bottom),
         margin: (dock.top - rect('#transcript').bottom) - (innerHeight - dock.bottom),
-        title: rect('#desktop-title').left - rect('.turn').left - parseFloat(getComputedStyle(turn).paddingLeft),
+        title: rect('#desktop-title').left - dock.left,
         ...Object.fromEntries([...document.querySelectorAll('.compose-main button')].map(button => {
           const box = button.getBoundingClientRect();
           return [button.title, box.top + box.height / 2 - input.top - input.height / 2];
@@ -203,6 +202,42 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
   assert.equal(await input.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('.compose-mic').evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle), 'solid');
+});
+
+test('the activity picker stays beside the mic across composer remounts', async t => {
+  const page = await mounted(t);
+  await page.addStyleTag({ path: fileURLToPath(new URL('../web/activity.css', import.meta.url)) });
+  await page.evaluate(async () => {
+    cleanup();
+    document.body.insertAdjacentHTML('afterbegin', '<button id="model-effort" hidden></button><div id="activity"></div>');
+    window.originalPicker = document.querySelector('#model-effort');
+    const { mountActivity } = await import('/activity.js');
+    ctx.state.online = true;
+    ctx.state.sessions = [ctx.state.current];
+    Object.assign(ctx.state.activity.sessions.a, { model: 'long-model-name-'.repeat(10), reasoningEffortWire: 'high' });
+    window.connect = () => {
+      mount();
+      window.removeActivity = mountActivity(document.querySelector('#activity'), ctx);
+    };
+    connect();
+  });
+  const picker = page.locator('.compose-main #model-effort:has(+ .compose-mic)');
+  assert.ok(await picker.isVisible());
+  for (const width of [320, 390, 900]) {
+    await page.setViewportSize({ width, height: 560 });
+    assert.ok((await page.locator('textarea').boundingBox()).width >= 90);
+    assert.ok(await page.locator('#compose').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.match(await picker.getAttribute('aria-label'), /Reasoning: high/);
+    assert.equal(await picker.locator('span').first().isVisible(), width === 900);
+    assert.ok(await picker.locator('span').last().evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  assert.match(await picker.innerText(), /high/);
+  await page.evaluate(() => { removeActivity(); cleanup(); });
+  assert.ok(await page.evaluate(() => originalPicker.isConnected && originalPicker.hidden));
+  await page.evaluate(() => connect());
+  assert.ok(await picker.evaluate(el => el === originalPicker));
+  await picker.click();
+  assert.equal(await page.getByLabel('Reasoning level').inputValue(), 'high');
 });
 
 test('busy composer shows only attach, Message, mic and send, with local help on slash', async t => {

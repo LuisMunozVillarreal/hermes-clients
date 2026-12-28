@@ -20,13 +20,20 @@ function ids(view, activity = {}) {
 }
 
 test('open shows pins first, then recent, including elapsed snoozes', () => {
-  assert.deepEqual(ids({}), ['pinned', 'latest', 'awake']);
-  assert.deepEqual(ids({ folder: 'Travel' }), ['pinned', 'latest']);
+  assert.deepEqual(ids({}), ['closed', 'pinned', 'latest', 'asleep', 'awake']);
+  assert.deepEqual(ids({ tab: 'open' }), ['pinned', 'latest', 'awake']);
+  assert.deepEqual(ids({ tab: 'open', folder: 'Travel' }), ['pinned', 'latest']);
   assert.deepEqual(ids({ tab: 'closed' }), ['closed']);
   assert.deepEqual(ids({ tab: 'snoozed' }), ['asleep']);
   assert.deepEqual(ids({ tab: 'all', filter: 'unread' }), ['closed', 'latest']);
   assert.deepEqual(ids({ tab: 'all', filter: 'pinned' }), ['closed', 'pinned']);
   assert.equal(sessions[0].id, 'latest');
+});
+test('Discord archive state is independent of local closing', () => {
+  const rows = [{id:'old', discordArchived:true}, {id:'closed', closed:true}, {id:'unknown'}];
+  assert.deepEqual(conversations(rows, {}, {tab:'discord archived'}, 100), [rows[0]]);
+  assert.deepEqual(conversations(rows, {}, {tab:'open'}, 100), [rows[2]]);
+  assert.deepEqual(conversations(rows, {}, {}, 100), rows);
 });
 test('activity filters use the session snapshot and combine with folder and tab', () => {
   const activity = {
@@ -42,7 +49,7 @@ test('activity filters use the session snapshot and combine with folder and tab'
     queued: ['closed', 'asleep'], idle: ['awake'], waiting: ['pinned', 'latest'],
     runningAgents: ['pinned'], queuedAgents: ['closed'],
   })) assert.deepEqual(ids({ tab: 'all', filter }, activity), expected, filter);
-  assert.deepEqual(ids({ folder: 'Travel', filter: 'agents' }, activity), ['pinned']);
+  assert.deepEqual(ids({ tab: 'open', folder: 'Travel', filter: 'agents' }, activity), ['pinned']);
 });
 test('first unread crosses history page boundaries without assuming sequential IDs', async () => {
   const calls = [];
@@ -85,7 +92,7 @@ test('navigate, organise and search at sidebar width', t => {
 
 async function exercise(nav, sessions) {
   const root = document.querySelector('nav');
-  const state = { sessions, current: sessions[0], activity: { sessions: {} } };
+  const state = { online:true, sessions, current: sessions[0], activity: { sessions: {} } };
   state.current.title = '<img src=no>';
   let listener, opened;
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -110,9 +117,14 @@ async function exercise(nav, sessions) {
   check(root.scrollWidth === root.clientWidth, 'sidebar overflow');
   const panel = find('details');
   check(root.getAttribute('aria-label') === 'Chats' && !panel.open && panel.contains(find('.nav-tabs')) &&
-    panel.contains(find('.nav-count')) && !root.innerText.includes('Recent'), 'simple Chats list');
+    !find('.nav-count') && find('.nav-clear').offsetWidth > 0 && !root.innerText.includes('Recent'), 'simple Chats list');
   panel.open = true;
-  check(panel.innerText.includes('4 chats') && panel.innerText.includes('1 unread chat'), 'chat totals');
+  check(find('.nav-tabs [aria-pressed=true]').textContent === 'All', 'All by default');
+  Object.assign(state.current, {source:'discord', discordArchived:true});
+  click('Discord archived');
+  check(root.querySelectorAll('.nav-link').length === 1 && find('.nav-link').innerText.includes('Discord archived') &&
+    find('.nav-platform[aria-label=Discord] svg'), 'Discord archive label and icon');
+  state.current.discordArchived = false;
   click('Closed');
   click('closed');
   check(opened[0] === 'closed', 'open closed conversation');
@@ -128,8 +140,18 @@ async function exercise(nav, sessions) {
   click('Open');
   click('pinned');
   check(opened[0] === 'pinned', 'open conversation');
-  check(root.innerText.includes('1 unread'), 'one unread conversation');
-  click('Options for pinned');
+  check(root.querySelectorAll('.nav-unread').length === 1, 'one unread conversation');
+  const pinned = find('a[title=pinned]');
+  const options = pinned.closest('.nav-row').querySelector('.nav-more');
+  if (matchMedia('(hover:hover) and (pointer:fine)').matches && !pinned.matches(':hover')) {
+    check(getComputedStyle(options).opacity === '0', 'options hidden at rest');
+  }
+  pinned.focus();
+  check(getComputedStyle(options).opacity === '1', 'options on focus');
+  pinned.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}));
+  check(find('dialog[open]'), 'context menu opens options');
+  find('.nav-dialog [aria-label=Close]').click();
+  pinned.dispatchEvent(new KeyboardEvent('keydown', {key:'F10', shiftKey:true, bubbles:true}));
   check(find('dialog[open]'), 'options dialog');
   const field = label => find('[aria-label="' + label + '"]');
   field('Title').value = '  Itinerary  ';
@@ -211,7 +233,7 @@ async function exercise(nav, sessions) {
   click('Open');
   check(!find('.nav-link'), 'exclude archived messages and titles in open search');
   click('Closed');
-  check(find('.nav-snippet') && panel.innerText.includes('2 results'), 'closed search shows both hits');
+  check(find('.nav-snippet') && root.querySelectorAll('.nav-link').length === 2, 'closed search shows both hits');
   const hit = [...root.querySelectorAll('a')].find(a => a.textContent.includes('<img> second'));
   check(hit && new URLSearchParams(hit.hash.slice(1)).get('message') === 'm & #4', 'message link');
   check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-bridge/ui/workspace.html' &&
@@ -268,11 +290,15 @@ async function exercise(nav, sessions) {
     processes: [{status:'working'}, {status:'starting'}, {status:'exited'}] };
   listener(state, 'activity');
   const active = find('[aria-current]').closest('.nav-row');
-  check(active.innerText.includes('Hermes is typing'), 'typing during an active turn');
+  check(active.querySelector('[aria-label="Main agent working"] svg'), 'working icon');
+  check(active.querySelector('.nav-resources').getBoundingClientRect().right <=
+    active.querySelector('.nav-unread').getBoundingClientRect().left &&
+    active.querySelector('.nav-resources').getBoundingClientRect().left >=
+    active.querySelector('bdi').getBoundingClientRect().right, 'statuses to the right of title');
   check(active.querySelector('.nav-unread').textContent === '2' &&
     active.querySelector('[aria-label="1 active subagent"]')?.textContent === '1' &&
     active.querySelector('[aria-label="2 active processes"]')?.textContent === '2' &&
-    new Set([...active.querySelectorAll('svg path')].map(path => path.getAttribute('d'))).size === 3,
+    new Set([...active.querySelectorAll('.nav-indicator svg path')].map(path => path.getAttribute('d'))).size === 4,
     'distinct icons and positive counts only');
   for (const width of [256, 300, 400]) {
     root.style.width = width + 'px';
@@ -284,16 +310,49 @@ async function exercise(nav, sessions) {
   state.activity.sessions.latest = {running:true, status:'waiting', requests:[{kind:'approval'}],
     agents:[{status:'completed'}], processes:[{status:'exited'}]};
   listener(state, 'activity');
-  check(!root.innerText.includes('Hermes is typing') && root.innerText.includes('Needs input') &&
-    find('[aria-current]').closest('.nav-row').querySelectorAll('svg').length === 1,
+  check(!field('Main agent working') && field('Needs input') &&
+    find('[aria-current]').closest('.nav-row').querySelectorAll('.nav-indicator svg').length === 2,
     'waiting is not typing, finished work has no badges');
+  const idle = {running:false, status:'idle', agents:[], processes:[], requests:[]};
+  const refresh = work => {
+    state.activity = {sessions:{latest:work}};
+    listener(state, 'activity');
+  };
+  refresh(idle);
+  check(!field('Ready for review'), 'manual unread is not an incoming reply');
+  state.current.firstUnreadId = 'incoming';
+  listener(state, 'sessions');
+  check(!field('Ready for review'), 'reply newer than snapshot');
+  refresh(idle);
+  check(field('Ready for review') && find('.nav-unread'), 'fresh idle reply is ready');
+  for (const incomplete of [undefined, {}, {...idle, agents:null}, {...idle, processes:null},
+    {...idle, requests:null}, {...idle, agents:[{status:'queued'}]}, {...idle, processes:[{status:'running'}]},
+    {...idle, tool:'fetch'}, {...idle, status:'waiting'}, {...idle, stale:true}]) {
+    refresh(incomplete);
+    check(!field('Ready for review'), 'missing or busy work is not ready');
+  }
+  refresh(idle);
+  state.online = false;
+  listener(state, 'connection');
+  check(!field('Ready for review') && field('Activity stale'), 'offline status');
+  state.online = true;
+  listener(state, 'connection');
+  check(!field('Ready for review'), 'reconnect needs fresh activity');
+  refresh({...idle, running:true, status:'working'});
+  const originalNow = Date.now;
+  Date.now = () => originalNow() + 60000;
+  listener(state, 'sessions');
+  check(field('Activity stale') && !field('Main agent working'), 'expired work is not live');
+  Date.now = originalNow;
+  delete state.current.firstUnreadId;
+  refresh(idle);
   let copied;
   Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text; } } });
   click('Options for ' + sessions[2].title);
   click('Copy link');
   await Promise.resolve();
   check(copied === 'https://bridge.invalid/api/plugins/hermes-bridge/ui/workspace.html#session=pinned', 'session deep link');
-  click('Jump to first unread');
+  find('[aria-current]').closest('.nav-row').querySelector('.nav-unread').click();
   const history = calls.at(-1);
   check(history.path === '/history' && history.params.session === 'latest', 'first unread lookup');
   history.resolve({ messages: [{id: 'a'}, {id: 'b'}, {id: 'c'}] });
@@ -303,7 +362,7 @@ async function exercise(nav, sessions) {
   const beforeJump = calls.length;
   state.current.firstUnreadId = 'plugin marker';
   listener(state, 'sessions');
-  click('Jump to first unread');
+  find('[aria-current]').closest('.nav-row').querySelector('.nav-unread').click();
   await Promise.resolve();
   check(calls.length === beforeJump && opened[0] === 'latest' && opened[1] === 'plugin marker',
     'envelope opens supplied first unread without fetching history');

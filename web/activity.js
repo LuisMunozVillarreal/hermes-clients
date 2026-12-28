@@ -141,6 +141,7 @@ export function mountActivity(root, ctx) {
   const title = id => state.sessions.find(item => item.id === id)?.title || id;
   const picker = document.getElementById('model-effort');
   const modelName = el('span');
+  const separator = el('span', ' · ');
   const effort = el('span');
   if (picker) {
     picker.type = 'button';
@@ -524,10 +525,10 @@ export function mountActivity(root, ctx) {
     const work = workFor(current());
     if (picker && current()) {
       modelName.textContent = work.model || 'Model unknown';
-      effort.textContent = ` · ${work.reasoningEffortWire || effortLabel(work) || 'Effort unknown'}`;
+      effort.textContent = work.reasoningEffortWire || effortLabel(work) || 'Effort unknown';
       picker.title = `${state.online ? '' : 'Offline. Last known. '}${modelLabel(work)}`;
       picker.setAttribute('aria-label', `Change model and reasoning. ${picker.title}`);
-      if (modelName.parentNode !== picker) picker.replaceChildren(modelName, effort);
+      if (modelName.parentNode !== picker) picker.replaceChildren(modelName, separator, effort);
       picker.hidden = false;
     } else hidePicker();
     strip.classList.toggle('act-attention', !!work.requests?.length);

@@ -158,12 +158,10 @@ class ActivityService:
         payload = params.get("payload")
         payload = payload if isinstance(payload, dict) else {}
         if kind == "session.info":
-            if "reasoning_effort" in payload or "reasoning_effort_wire" in payload:
+            if "model" in payload or "reasoning_effort" in payload or "reasoning_effort_wire" in payload:
                 self._event_effort[runtime] = (_display(payload.get("model")),
                                                _effort(payload.get("reasoning_effort")),
                                                _effort(payload.get("reasoning_effort_wire")))
-            elif "model" in payload:
-                self._event_effort.pop(runtime, None)
         elif kind == "clarify":  # A command can ask a viewer even between turns.
             self._questions.setdefault(runtime, set()).add(frame.get("id"))
         elif kind == "request.cancel":
@@ -220,6 +218,12 @@ class ActivityService:
         # Bridge history may instead show a compressed segment bound to it.
         stored = {runtime: sid for sid, runtime in self.gateway.bindings.items()}
         live = {row["id"]: row for row in _rows(listing, "sessions") if isinstance(row.get("id"), str) and row["id"]}
+        # A Discord turn can compress without a viewer. Resolve the displayed
+        # segment in one profile-scoped read, never by subscribing the sidebar.
+        authority = getattr(self.gateway, "_authority", None)
+        if live and authority is not None:
+            segments = await asyncio.to_thread(authority.persistence.lineage.current_segments, tuple(live))
+            stored.update(segments)
         details = await asyncio.gather(*(
             self._activity(runtime, stored.get(runtime, runtime), row) for runtime, row in live.items()))
         sessions = {stored.get(runtime, runtime): item for runtime, item in zip(live, details)}
@@ -238,7 +242,10 @@ class ActivityService:
             for method in ("session.stats", "session.info", "subagent.list", "process.list")))
         status = row.get("status")
         requests = []
-        if status == "waiting" or runtime in self._questions:
+        pending = status == "waiting" or runtime in self._questions
+        if pending and self.gateway.bindings.get(session) != runtime:
+            requests = None  # Prompt bodies require an attached viewer.
+        elif pending:
             async with self._reads:
                 try:
                     state = await self._state(session)
@@ -251,7 +258,8 @@ class ActivityService:
         metrics = _metrics(stats)
         model = metrics.get("model") or _display(info.get("model")) or _display(row.get("model"))
         # A full read supersedes both event levels together, even for an explicit reset.
-        event_model, requested, wire = self._event_effort.get(runtime, (None, "", ""))
+        event_model, requested, wire = self._event_effort.get(runtime, ("", "", ""))
+        model = model or event_model
         if ("reasoning_effort" in info or "reasoning_effort_wire" in info
                 or (event_model and model and event_model != model)):
             self._event_effort.pop(runtime, None)

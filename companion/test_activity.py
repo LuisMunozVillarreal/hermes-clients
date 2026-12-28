@@ -7,6 +7,7 @@ from companion.activity import ActivityService
 
 class Gateway:
     def __init__(self):
+        self._authority = None
         self.listeners = []
         self.bindings = {"tip": "root"}
         self.calls = []
@@ -63,6 +64,48 @@ class ActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row.get("started"))  # session creation is not a turn start
         for method in ("session.stats", "subagent.list", "process.list"):
             self.assertIn((method, {"session_id": "root"}), self.gateway.calls)
+
+    async def test_unattached_discord_activity_follows_compression_without_binding(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        segments = Mock(return_value={"root": "new-tip"})
+        self.gateway._authority = SimpleNamespace(persistence=SimpleNamespace(
+            lineage=SimpleNamespace(current_segments=segments)))
+        self.gateway.bindings = {"selected": "another"}
+        self.gateway.live.update(source="discord", status="idle")
+        self.gateway.results.update({
+            "session.info": {"model": "route", "reasoning_effort": "ultra", "reasoning_effort_wire": "max"},
+            "subagent.list": {"subagents": [{"subagent_id": "worker", "status": "running"}]},
+            "process.list": {"processes": [{"session_id": "job", "status": "running"}]},
+        })
+        for status, running in (("idle", False), ("working", True), ("waiting", True)):
+            self.gateway.live["status"] = status
+            sessions = (await self.service.snapshot())["sessions"]
+            self.assertEqual(set(sessions), {"new-tip"})
+            row = sessions["new-tip"]
+            self.assertIs(row["running"], running)
+            self.assertEqual((row["model"], row["reasoningEffort"], row["reasoningEffortWire"]),
+                             ("route", "ultra", "max"))
+            self.assertEqual(row["agents"][0]["id"], "worker")
+            self.assertEqual(row["processes"][0]["id"], "job")
+        self.assertIsNone(row["requests"])
+        self.assertEqual(self.gateway.bindings, {"selected": "another"})
+        self.assertNotIn("session.resume", dict(self.gateway.calls))
+        for method in ("session.stats", "session.info", "subagent.list", "process.list"):
+            self.assertIn((method, {"session_id": "root"}), self.gateway.calls)
+
+    async def test_missing_model_uses_session_info_event_until_reset(self):
+        self.gateway.live.update(source="discord", model="")
+        self.gateway.results["session.info"] = RuntimeError()
+        self.event("session.info", model="current", reasoning_effort="high")
+        row = await self.current()
+        self.assertEqual((row["model"], row["reasoningEffort"]), ("current", "high"))
+        self.event("session.info", model="changed")
+        row = await self.current()
+        self.assertEqual((row["model"], row["reasoningEffort"]), ("changed", ""))
+        self.event("session.replay_gap")
+        self.assertFalse((await self.current())["model"])
 
     async def test_lazy_chat_uses_resolved_info_model_before_stored_model(self):
         self.gateway.results["session.info"] = {"model": "selected", "reasoning_effort": "high"}

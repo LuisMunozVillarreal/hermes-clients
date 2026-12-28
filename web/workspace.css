@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
-  --paper:#191b21; --soft:#121419;
-  --ink:#eceef6; --muted:#a3aabc;
-  --line:#323540; --teal:#aabaff;
+  --paper:#24252b; --soft:#1b1c22;
+  --ink:#eeeef4; --muted:#a3aabc;
+  --line:#35363d; --teal:#adbcff;
   --accent:var(--teal); --danger:#ff9caa;
   --surface:var(--paper); --panel:var(--paper); --sage:var(--soft);
   --on-accent:#111a40;
@@ -93,6 +93,11 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
 #preferences p {color:var(--muted);font-size:.92rem;overflow-wrap:anywhere}
 #disconnect {color:var(--danger);border-color:var(--line)}
 dialog::backdrop {background:#03050bad}
+body #desk dialog button[aria-label="Close"], body dialog:is(#preferences,#activity-panel) button[aria-label="Close"],
+body #desk dialog button[aria-label="Exit fullscreen"] {
+  display:grid; place-items:center; flex:none; padding:0;
+  width:2.5rem; height:2.5rem; min-height:2.5rem; font:400 1.4rem/1 system-ui,sans-serif;
+}
 #notice {position:fixed;inset:auto 1rem calc(1.2rem + env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;z-index:30;color:var(--paper);background:var(--ink);padding:.8rem 1.1rem;box-shadow:0 4px 20px #0002;border-radius:.9rem;overflow-wrap:anywhere}
 #notice.error {background:var(--danger)}
 @media(max-width: 740px){

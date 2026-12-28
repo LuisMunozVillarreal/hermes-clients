@@ -115,7 +115,18 @@ browser('compact rows share the full transcript width with streaming text', () =
   mountTranscript(root, ctx);
   for (const row of root.querySelectorAll('article,.live-turn')) {
     check(row.offsetWidth >= root.clientWidth - 32, 'full width');
-    check(row.offsetHeight <= 60, 'compact line');
+    const user = row.classList.contains('user');
+    const color = user ? 'rgb(255, 196, 145)' : 'rgb(178, 196, 255)';
+    const tint = user ? 'rgb(52, 42, 40)' : 'rgb(35, 41, 59)';
+    check(getComputedStyle(row).backgroundImage.includes(tint), 'speaker tint');
+    const stripe = getComputedStyle(row, '::before');
+    check(stripe.width === '3px' && stripe.backgroundColor === color, 'speaker stripe');
+    const header = row.querySelector('.turn-info');
+    check(getComputedStyle(header).color === color, 'speaker name');
+    const avatar = getComputedStyle(header, '::before');
+    check(avatar.width === '42px' && avatar.borderRadius === '50%', 'round avatar');
+    check(avatar.backgroundImage.includes(user ? 'f7a474' : '46518e'), 'speaker artwork');
+    check(row.offsetHeight === 67, 'single line with speaker and padding');
   }
 });
 

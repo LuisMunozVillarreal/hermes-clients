@@ -20,9 +20,10 @@ const filters = {
   questions: ['Questions', (_, a) => a.requests?.some(r => r.kind === 'clarify')],
 };
 
-function matchesView(s, activity, { tab = 'open', folder, filter }, now) {
+function matchesView(s, activity, { tab = 'all', folder, filter }, now) {
   if (folder && s.folder !== folder) return false;
-  if (tab === 'open' && (s.closed || s.snooze > now)) return false;
+  if (tab === 'discord archived' && s.discordArchived !== true) return false;
+  if (tab === 'open' && (s.discordArchived === true || s.closed || s.snooze > now)) return false;
   if (tab === 'closed' && !s.closed) return false;
   if (tab === 'snoozed' && !(s.snooze > now)) return false;
   return !filter || filters[filter][1](s, activity[s.id] ?? {});
@@ -84,20 +85,32 @@ const now = () => Math.floor(Date.now() / 1000);
 const title = s => s.title || s.id;
 
 const icons = {
+  chat: 'M4 4h16v13H9l-5 4z',
+  discord: 'M8 6l-1-2-3 1Q1 10 2 17l5 3 2-3 M16 6l1-2 3 1q3 5 2 12l-5 3-2-3 M6 7q6-3 12 0 M6 16q6 3 12 0 M9 11v2 M15 11v2',
+  telegram: 'M2 10l20-8-5 20-6-6-4 3v-6z M7 13l10-7-6 10',
+  cli: 'M4 6l6 6-6 6 M12 18h8',
+  web: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M2 12h20 M12 2q-8 10 0 20 8-10 0-20',
+  gui: 'M2 4h20v13H2z M12 17v4 M8 21h8',
+
+  ready: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M7 12l3 3 7-7',
+  stale: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M12 6v6l4 3',
+  working: 'M2 12h5l3-9 4 18 3-9h5',
+  input: 'M3 4h18v14H9l-6 4z M12 7v4 M12 14v.3',
   unread: 'M3 5h18v14H3z M3 6l9 7 9-7',
   agents: 'M4 7h16v13H4z M12 3v4 M9 12v2 M15 12v2 M1 11v5 M23 11v5',
   processes: 'M2 4h20v16H2z M6 9l3 3-3 3 M12 15h5',
 };
 
-function indicator(kind, count, label) {
+function indicator(kind, count, label, className = 'nav-indicator') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');
   path.setAttribute('d', icons[kind]);
   svg.append(path);
-  const badge = element('span', 'nav-indicator', svg, count);
-  badge.title = `${count} ${label}`;
+  const badge = element('span', className, svg, count);
+  badge.dataset.kind = kind;
+  badge.title = count ? `${count} ${label}` : label;
   badge.setAttribute('role', 'img');
   badge.setAttribute('aria-label', badge.title);
   return badge;
@@ -108,11 +121,20 @@ function details(s, work) {
   const recent = date.toDateString() === new Date().toDateString();
   const stamp = s.updated != null && Number.isFinite(+date) && (recent ? clock : day).format(date);
   const wake = new Date(s.snooze * 1000);
-  const waiting = filters.waiting[1](s, work);
-  return [waiting ? 'Needs input' : work.running && work.status !== 'queued' && 'Hermes is typing',
+  return [
     filters.queued[1](s, work) && 'Queued', s.closed && 'Closed',
     s.snooze > now() && `Until ${day.format(wake)} ${clock.format(wake)}`,
-    s.writable === false && 'Read only', s.folder, s.source, stamp].filter(Boolean).join(' · ');
+    s.writable === false && 'Read only', s.folder, s.discordArchived === true && 'Discord archived', stamp].filter(Boolean).join(' · ');
+}
+
+// A manual unread marker has no firstUnreadId. Null resource lists mean
+// the gateway could not verify their state, not that the lists were empty.
+function readyForReview(s, work, snapshot) {
+  const finished = items => Array.isArray(items) && items.every(item =>
+    /^(completed|finished|failed|exited|stopped|cancelled|killed|done)$/i.test(item.status));
+  return s.unread > 0 && s.firstUnreadId && snapshot?.first === s.firstUnreadId && snapshot.last === s.lastId &&
+    work.running === false && work.status === 'idle' && !work.tool &&
+    Array.isArray(work.requests) && !work.requests.length && finished(work.agents) && finished(work.processes);
 }
 
 export function mountNavigation(root, ctx) {
@@ -123,10 +145,8 @@ export function mountNavigation(root, ctx) {
     ...Object.entries(filters).map(([key, [label]]) => [key, label])]);
   const controls = element('div', 'nav-controls', folder, filter);
   const list = element('div', 'nav-list');
-  const summary = element('div', 'nav-count');
   const dialog = element('dialog', 'nav-dialog');
   dialog.setAttribute('aria-labelledby', 'nav-name');
-  summary.setAttribute('role', 'status');
   const input = element('input', '');
   input.type = 'search';
   input.placeholder = 'Search for titles or text';
@@ -136,7 +156,7 @@ export function mountNavigation(root, ctx) {
     ['message', 'Messages'], ['session', 'This conversation']]);
   const clear = button('×', clearSearch, 'nav-clear');
   clear.setAttribute('aria-label', 'Clear search');
-  const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), tabs, scope, controls, summary);
+  const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), tabs, scope, controls);
   const search = element('form', 'nav-search', element('div', '', input, clear), advanced);
   search.setAttribute('role', 'search');
   root.setAttribute('aria-label', 'Chats');
@@ -144,6 +164,18 @@ export function mountNavigation(root, ctx) {
   let scoped, results, searchTimer, queryId = 0;
   let tab, folders = [], limit = 60, wakeTimer;
   let navigation = 0;
+  // Presence refreshes activity every 20 seconds. Never restore expired work
+  // on reconnect until a successful activity response has been published.
+  let expires = 0;
+  const replies = new Map();
+  function snapshot() {
+    expires = state.online ? now() + 45 : 0;
+    replies.clear();
+    for (const s of state.sessions) {
+      if (s.firstUnreadId) replies.set(s.id, {first:s.firstUnreadId, last:s.lastId});
+    }
+  }
+  snapshot();
 
   function reset() {
     list.scrollTop = 0;
@@ -151,7 +183,7 @@ export function mountNavigation(root, ctx) {
     render();
   }
   folder.onchange = filter.onchange = reset;
-  for (const label of ['Open', 'Closed', 'Snoozed', 'All']) {
+  for (const label of ['All', 'Open', 'Closed', 'Snoozed', 'Discord archived']) {
     tabs.append(button(label, () => { tab = label.toLowerCase(); reset(); }));
   }
 
@@ -308,8 +340,12 @@ export function mountNavigation(root, ctx) {
     dialog.showModal();
   }
 
-  function row(s, hit) {
-    const link = element('a', 'nav-link', element('bdi', '', title(s)));
+  function row(s, hit, activity) {
+    const source = s.source?.toLowerCase();
+    const platform = ['discord', 'telegram', 'cli', 'gui', 'web'].includes(source) ? source : 'chat';
+    const icon = indicator(platform, '', source === 'discord' ? 'Discord' : s.source || 'Chat', 'nav-platform');
+    const text = element('span', 'nav-text', element('bdi', '', title(s)));
+    const link = element('a', 'nav-link', icon, text);
     link.title = title(s);
     link.href = workspaceLink(ctx.api.origin, s.id, hit?.id);
     link.onclick = event => { event.preventDefault(); open(s.id, hit?.id); };
@@ -321,13 +357,18 @@ export function mountNavigation(root, ctx) {
         const end = at + input.value.trim().length;
         snippet.replaceChildren(hit.text.slice(0, at), element('mark', '', hit.text.slice(at, end)), hit.text.slice(end));
       }
-      link.append(snippet);
+      text.append(snippet);
       return element('div', 'nav-row', link);
     }
-    const work = state.activity.sessions?.[s.id] ?? {};
+    const work = activity[s.id] ?? {};
+    const stale = !activity[s.id] && state.activity.sessions?.[s.id];
     const status = details(s, work);
-    if (status) link.append(element('small', work.running || work.requests?.length ? 'working' : '', status));
+    if (status) text.append(element('small', '', status));
     const resources = element('span', 'nav-resources');
+    if (stale) resources.append(indicator('stale', '', 'Activity stale'));
+    else if (readyForReview(s, work, replies.get(s.id))) resources.append(indicator('ready', '', 'Ready for review'));
+    else if (filters.waiting[1](s, work)) resources.append(indicator('input', '', 'Needs input'));
+    else if (work.running && work.status !== 'queued') resources.append(indicator('working', '', 'Main agent working'));
     for (const kind of ['agents', 'processes']) {
       const count = work[kind]?.filter(item => /^(running|working|starting|waiting)$/i.test(item.status)).length;
       if (!count) continue;
@@ -344,6 +385,13 @@ export function mountNavigation(root, ctx) {
       badge.setAttribute('aria-label', `${count} unread in ${title(s)}. Jump to first unread`.trim());
       item.append(badge);
     }
+    item.oncontextmenu = event => {
+      event.preventDefault();
+      options(s);
+    };
+    item.onkeydown = event => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) item.oncontextmenu(event);
+    };
     const more = button('•••', () => options(s), 'nav-more');
     more.setAttribute('aria-label', `Options for ${title(s)}`);
     more.setAttribute('aria-haspopup', 'dialog');
@@ -360,11 +408,13 @@ export function mountNavigation(root, ctx) {
       if (folders.includes(selected)) folder.value = selected;
     }
     // Search across all chats unless a status was chosen explicitly.
-    const status = tab ?? (results ? 'all' : 'open');
+    const status = tab ?? 'all';
     for (const btn of tabs.children) btn.setAttribute('aria-pressed', btn.textContent.toLowerCase() === status);
     clearTimeout(wakeTimer);
     const time = now();
-    const next = state.sessions.reduce((n, s) => s.snooze > time ? Math.min(n, s.snooze) : n, Infinity);
+    const fresh = state.online && expires > time && !state.activity.stale;
+    const next = state.sessions.reduce((n, s) => s.snooze > time ? Math.min(n, s.snooze) : n,
+      fresh ? expires : Infinity);
     if (Number.isFinite(next)) wakeTimer = setTimeout(render, Math.min(2e9, (next - time) * 1000));
     const view = { tab: status, filter: filter.value, folder: folder.value };
     const target = scoped ?? state.current;
@@ -372,19 +422,13 @@ export function mountNavigation(root, ctx) {
     option.disabled = !target;
     option.textContent = target ? `In: ${title(target)}` : 'This conversation';
     if (!target && scope.value === 'session') scope.value = 'all';
-    clear.hidden = !input.value && scope.value === 'all' && !tab && !view.folder && !view.filter;
-    const activity = state.activity.sessions ?? {};
+    const activity = fresh ? Object.fromEntries(Object.entries(state.activity.sessions ?? {})
+      .filter(([, work]) => work && !work.stale)) : {};
     const latest = results && new Map(state.sessions.map(s => [s.id, s]));
     const rows = results ? (results.hits ?? []).filter(({ session }) => {
       const s = latest.get(session.id) ?? session;
       return matchesView(s, activity, view, time);
     }) : conversations(state.sessions, activity, view, time);
-    if (results) {
-      summary.textContent = results.status ?? (rows.length ? `${rows.length} result${rows.length === 1 ? '' : 's'}` : 'No results');
-    } else {
-      const unread = rows.filter(s => s.unread > 0).length;
-      summary.textContent = `${rows.length} chat${rows.length === 1 ? '' : 's'} · ${unread} unread chat${unread === 1 ? '' : 's'}`;
-    }
     const fragment = document.createDocumentFragment();
     let group;
     for (const item of rows.slice(0, limit)) {
@@ -392,13 +436,15 @@ export function mountNavigation(root, ctx) {
       const heading = results ? (hit ? 'Messages' : 'Chats') : (session.pinned ? 'Pinned' : '');
       if (heading && heading !== group) fragment.append(element('h3', '', heading));
       group = heading;
-      fragment.append(row(latest?.get(session.id) ?? session, hit));
+      fragment.append(row(latest?.get(session.id) ?? session, hit, activity));
     }
     if (!rows.length) {
       const empty = view.folder || view.filter ? 'No chats match these filters. Clear to reset.'
         : status === 'closed' ? 'No closed chats. Close a chat in its options to see it here.'
         : 'No chats in this view.';
-      fragment.append(element('p', results ? 'nav-search-status' : '', results ? results.status ?? 'No results' : empty));
+      const message = element('p', '', results ? results.status ?? 'No results' : empty);
+      message.setAttribute('role', 'status');
+      fragment.append(message);
     }
     if (rows.length > limit) fragment.append(button('Show more', () => { limit += 60; render(); }));
     const active = document.activeElement;
@@ -413,7 +459,9 @@ export function mountNavigation(root, ctx) {
   render();
   const unsubscribe = ctx.subscribe((_, reason) => {
     if (reason === 'open' || reason === 'new') navigation++;
-    if (['sessions', 'activity', 'open', 'new'].includes(reason)) render();
+    if (reason === 'activity') snapshot();
+    if (!state.online) expires = 0;
+    if (['sessions', 'activity', 'connection', 'open', 'new'].includes(reason)) render();
   });
   return () => {
     unsubscribe();

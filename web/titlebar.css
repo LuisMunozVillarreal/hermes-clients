@@ -9,7 +9,8 @@ html.desktop-window {
   height: var(--titlebar-height);
   padding-left: calc(env(titlebar-area-x, 0px) + 6px);
   padding-right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 6px);
-  background: var(--soft);
+  background: #17181d;
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
   font: 600 14px/1 system-ui, sans-serif;
   letter-spacing: .025em;

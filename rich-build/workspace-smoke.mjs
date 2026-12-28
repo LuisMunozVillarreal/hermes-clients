@@ -43,10 +43,13 @@ async function client(width) {
 try {
   const desktop = await client(1200);
   for (const trigger of ['#settings', '.nav-row button[aria-haspopup=dialog]', '#inbox']) {
-    await desktop.locator(trigger).first().click();
+    if (trigger.startsWith('.nav-row')) await desktop.locator('.nav-row').first().hover();
+    await desktop.locator(trigger).first().click({timeout:3000});
     const modal = desktop.locator('dialog[open]');
     await modal.waitFor({timeout:3000});
     assert.equal(await modal.locator('button[aria-label=Close]').first().textContent({timeout:3000}), '×');
+    const close = await modal.locator('button[aria-label=Close]').first().boundingBox();
+    assert.equal(close.width, close.height, `Square close target in ${trigger}`);
     await modal.locator('h2,h3').first().click({timeout:3000});
     assert.equal(await modal.count(), 1);
     await desktop.mouse.click(3,3);
