@@ -1,27 +1,47 @@
-.PHONY: help hermes-bridge-test hermes-bridge-build hermes-bridge-lint hermes-bridge-install hermes-bridge-receiver-sync hermes-bridge-receiver-test
+.PHONY: help hermes-clients-test hermes-clients-build hermes-clients-lint hermes-clients-install hermes-clients-receiver-sync hermes-clients-receiver-test
 
 help:
-	@echo "  make hermes-bridge-build            Build the hermes-bridge Android debug APK"
-	@echo "  make hermes-bridge-test             Run hermes-bridge JVM tests"
-	@echo "  make hermes-bridge-lint             Lint hermes-bridge"
-	@echo "  make hermes-bridge-install          Build + adb install hermes-bridge"
-	@echo "  make hermes-bridge-receiver-sync     Sync hermes-bridge receiver dependencies"
-	@echo "  make hermes-bridge-receiver-test     Run receiver tests"
+	@echo "  make hermes-clients-build            Build the Android debug APK"
+	@echo "  make hermes-clients-test             Run Android JVM tests"
+	@echo "  make hermes-clients-lint             Lint the Android app"
+	@echo "  make hermes-clients-install          Build + adb install the Android app"
+	@echo "  make hermes-clients-receiver-sync     Sync receiver dependencies"
+	@echo "  make hermes-clients-receiver-test     Run receiver tests"
 
-hermes-bridge-test:
-	$(MAKE) -C apps/hermes-bridge test
+.PHONY: test build lint install receiver-sync receiver-test receiver-run
 
-hermes-bridge-build:
-	$(MAKE) -C apps/hermes-bridge build
+# Defaults for the development environment; override with `make JAVA_HOME=...`.
+JAVA_HOME ?= $(HOME)/.local/jdks/jdk-17.0.20.1+1
+ANDROID_HOME ?= $(HOME)/Android/Sdk
+ANDROID_SDK_ROOT ?= $(HOME)/Android/Sdk
 
-hermes-bridge-lint:
-	$(MAKE) -C apps/hermes-bridge lint
+export JAVA_HOME ANDROID_HOME ANDROID_SDK_ROOT
+export PATH := $(JAVA_HOME)/bin:$(PATH)
 
-hermes-bridge-install:
-	$(MAKE) -C apps/hermes-bridge install
+test:
+	cd android && ./gradlew test
 
-hermes-bridge-receiver-sync:
-	$(MAKE) -C apps/hermes-bridge receiver-sync
+build:
+	cd android && ./gradlew assembleDebug
 
-hermes-bridge-receiver-test:
-	$(MAKE) -C apps/hermes-bridge receiver-test
+lint:
+	cd android && ./gradlew lintProductionDebug lintSandboxDebug
+
+install: build
+	adb install -r android/app/build/outputs/apk/production/debug/app-production-debug.apk
+
+receiver-sync:
+	cd receiver && uv sync --extra dev
+
+receiver-test:
+	cd receiver && uv run pytest -q
+
+receiver-run:
+	cd receiver && uv run call-log-receiver
+
+hermes-clients-test: test
+hermes-clients-build: build
+hermes-clients-lint: lint
+hermes-clients-install: install
+hermes-clients-receiver-sync: receiver-sync
+hermes-clients-receiver-test: receiver-test
