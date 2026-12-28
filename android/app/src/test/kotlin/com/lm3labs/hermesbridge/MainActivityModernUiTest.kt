@@ -87,6 +87,27 @@ class MainActivityModernUiTest {
         }
     }
 
+    @Test fun `Home opens conversations without receiver setup or phone permissions`() {
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val content = home.get().findViewById<android.view.ViewGroup>(android.R.id.content)
+            assertFalse(content.descendants.filterIsInstance<TextView>().any { it.text.toString() == "Basic chat" })
+            val full = home.get().findViewById<Button>(R.id.open_workspace)
+            assertTrue(full.isShown)
+            assertEquals("Conversations", full.text.toString())
+            full.performClick()
+            val workspace = org.robolectric.Shadows.shadowOf(home.get()).nextStartedActivity
+            assertEquals(com.lm3labs.hermesbridge.conversations.WorkspaceActivity::class.java.name,
+                workspace.component?.className)
+            assertFalse(home.get().packageManager.getActivityInfo(workspace.component!!, 0).exported)
+            assertTrue(workspace.flags and android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
+            assertTrue(workspace.flags and android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
+        } finally {
+            home.pause().stop().destroy()
+
+        }
+    }
+
     @Test fun `Home shows automatic operation and Cancel without a manual work ID`() = kotlinx.coroutines.runBlocking {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val started = kotlinx.coroutines.CompletableDeferred<Unit>()

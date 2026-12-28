@@ -69,6 +69,11 @@
                 android:paddingEnd="@dimen/bridge_page_gutter"
                 android:paddingBottom="28dp">
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/open_workspace" style="@style/BridgeRow"
+                    android:text="@string/workspace_conversations" android:tooltipText="@string/workspace_title"
+                    app:icon="@drawable/bridge_span" />
+
                 <LinearLayout style="@style/BridgeGroup" android:background="@drawable/bridge_hero"
                     android:padding="20dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
