@@ -92,6 +92,9 @@ class ReceiverAcceptanceTest {
             override fun createSocket(h: InetAddress, p: Int, l: InetAddress, lp: Int): Socket = error("unused")
         })
         store = SyncConfigStore(app, protector)
+        // Each test uses a different TLS port. A previous origin triggers the change
+        // confirmation dialog instead of exercising first-time Save.
+        assertTrue(store.clearConfig())
         history = AttemptStore(app, protector)
     }
     @After fun cleanup() { holdReconcile.countDown(); server.shutdown(); WorkManagerTestInitHelper.closeWorkDatabase() }
@@ -104,10 +107,18 @@ class ReceiverAcceptanceTest {
         val controller = Robolectric.buildActivity(ReceiverActivity::class.java).setup()
         val model = ViewModelProvider(controller.get())[MainViewModel::class.java]
         latestModel = model
+        // The constructor launches an IO refresh with the Android Keystore. Let it finish
+        // before installing the fixture so it cannot overwrite the reopened receiver state.
+        waitFor { model.uiState.value.configLoaded }
         MainViewModel::class.java.getDeclaredField("store").apply { isAccessible = true }.set(model, store)
         MainViewModel::class.java.getDeclaredField("history").apply { isAccessible = true }.set(model, history)
+        val expected = store.loadForSync()
         model.refreshStaticState()
-        waitFor { model.uiState.value.configLoaded }
+        waitFor {
+            val state = model.uiState.value
+            state.hasStoredConfig == (expected != null) && state.baseOrigin == expected?.baseOrigin.orEmpty()
+        }
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         return controller
     }
     @Test fun `successful Save authenticates reconciles before commit and blank token survives reopen without upload`() {
