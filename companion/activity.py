@@ -136,6 +136,7 @@ class ActivityService:
         self._turns: dict[str, dict] = {}
         self._recent = {}
         self._questions = {}
+        self._event_effort = {}
         gateway.listeners.append(self._event)
 
     def _event(self, frame):
@@ -149,19 +150,28 @@ class ActivityService:
             self._turns.clear()
             self._recent.clear()
             self._questions.clear()
+            self._event_effort.clear()
             return
         runtime = params.get("session_id")
         if not isinstance(runtime, str):
             return
         payload = params.get("payload")
         payload = payload if isinstance(payload, dict) else {}
-        if kind == "clarify":  # A command can ask a viewer even between turns.
+        if kind == "session.info":
+            if "reasoning_effort" in payload or "reasoning_effort_wire" in payload:
+                self._event_effort[runtime] = (_display(payload.get("model")),
+                                               _effort(payload.get("reasoning_effort")),
+                                               _effort(payload.get("reasoning_effort_wire")))
+            elif "model" in payload:
+                self._event_effort.pop(runtime, None)
+        elif kind == "clarify":  # A command can ask a viewer even between turns.
             self._questions.setdefault(runtime, set()).add(frame.get("id"))
         elif kind == "request.cancel":
             self._questions.get(runtime, set()).discard(payload.get("id"))
             if not self._questions.get(runtime):
                 self._questions.pop(runtime, None)
         elif kind == "session.replay_gap":
+            self._event_effort.pop(runtime, None)
             self._turns.pop(runtime, None)
             self._recent.pop(runtime, None)
             self._questions.pop(runtime, None)
@@ -238,13 +248,21 @@ class ActivityService:
         turn = self._turns.get(runtime, {}) if status in ("working", "waiting") else {}
         running = {"working": True, "waiting": True, "starting": True, "idle": False}.get(status)
         count = row.get("message_count")  # Includes tool and hidden messages.
+        metrics = _metrics(stats)
+        model = metrics.get("model") or _display(info.get("model")) or _display(row.get("model"))
+        # A full read supersedes both event levels together, even for an explicit reset.
+        event_model, requested, wire = self._event_effort.get(runtime, (None, "", ""))
+        if ("reasoning_effort" in info or "reasoning_effort_wire" in info
+                or (event_model and model and event_model != model)):
+            self._event_effort.pop(runtime, None)
+            requested = _effort(info.get("reasoning_effort"))
+            wire = _effort(info.get("reasoning_effort_wire"))
         return {"status": status, "running": running, "started": turn.get("started"),
                 "rawMessageCount": count if type(count) is int and count >= 0 else None,
                 "recentTools": turn.get('recentTools', []),
                 "tool": next(reversed(turn.get("tools", {}).values()), None),
-                "model": _display(info.get("model")) or _display(row.get("model")), **_metrics(stats),
-                "reasoningEffort": _effort(info.get("reasoning_effort")),
-                "reasoningEffortWire": _effort(info.get("reasoning_effort_wire")),
+                **metrics, "model": model,
+                "reasoningEffort": requested, "reasoningEffortWire": wire,
                 "agents": _resources(agents, "subagents", "subagent_id", "goal"),
                 "processes": _resources(processes, "processes", "session_id", "command"),
                 "requests": requests}

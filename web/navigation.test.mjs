@@ -116,6 +116,15 @@ async function exercise(nav, sessions) {
   click('Closed');
   click('closed');
   check(opened[0] === 'closed', 'open closed conversation');
+  state.sessions = sessions.filter(s => !s.closed);
+  listener(state, 'sessions');
+  check(!find('.nav-link') && root.innerText.includes('No closed chats'), 'closed list emptied on refresh');
+  state.sessions = [...state.sessions, { id: 'replacement', closed: true }];
+  listener(state, 'sessions');
+  check(root.querySelectorAll('.nav-link').length === 1 && find('.nav-link').title === 'replacement',
+    'Closed stays selected when the session list changes');
+  state.sessions = sessions;
+  listener(state, 'sessions');
   click('Open');
   click('pinned');
   check(opened[0] === 'pinned', 'open conversation');
@@ -173,6 +182,13 @@ async function exercise(nav, sessions) {
     return calls.at(-1);
   };
   type('fir');
+  const clear = field('Clear search');
+  const box = input.getBoundingClientRect();
+  const cross = clear.getBoundingClientRect();
+  check(clear.textContent === '×' && cross.width >= 40 && cross.height >= 40 &&
+    cross.right <= box.right && box.right - cross.right < 5 && cross.top >= box.top &&
+    cross.bottom <= box.bottom && parseFloat(getComputedStyle(input).paddingRight) >= cross.width,
+    'clear X inside right edge with room for search text');
   await wait(140);
   type(' first ');
   await wait(140);
@@ -284,16 +300,23 @@ async function exercise(nav, sessions) {
   await Promise.resolve();
   await Promise.resolve();
   check(opened[0] === 'latest' && opened[1] === 'b', 'first unread target');
+  const beforeJump = calls.length;
+  state.current.firstUnreadId = 'plugin marker';
+  listener(state, 'sessions');
+  click('Jump to first unread');
+  await Promise.resolve();
+  check(calls.length === beforeJump && opened[0] === 'latest' && opened[1] === 'plugin marker',
+    'envelope opens supplied first unread without fetching history');
   let finish;
   ctx.meta = () => new Promise(resolve => { finish = resolve; });
   click('Options for ' + sessions[2].title);
   click('Pin');
-  click('Cancel');
+  find('.nav-dialog [aria-label=Close]').click();
   click('Options for ' + state.current.title);
   finish();
   await Promise.resolve();
   check(find('dialog[open]'), 'late save should not close another editor');
-  click('Cancel');
+  find('.nav-dialog [aria-label=Close]').click();
   const original = state.current;
   const searchHit = search('headline');
   searchHit.resolve({sessions: [original], matches: []});
@@ -305,7 +328,7 @@ async function exercise(nav, sessions) {
   field('Title').value = '    ';
   click('Save');
   check(find('[role=alert]').textContent.includes('title'), 'reject blank titles');
-  click('Cancel');
+  find('.nav-dialog [aria-label=Close]').click();
   click('Clear search');
   let notified;
   ctx.notify = message => notified = message;

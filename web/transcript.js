@@ -22,6 +22,20 @@ function messageText(message) {
     [file.name, file.transcript].filter(Boolean).join(': '))].filter(Boolean).join('\n');
 }
 
+function unreadReply(messages, {firstUnreadId, readId, unread}) {
+  const incoming = message => message.role === 'assistant' &&
+    (message.text?.trim() || message.files?.length);
+  const marked = messages.find(message => message.id === firstUnreadId && incoming(message));
+  if (marked) return marked;
+  const read = messages.findIndex(message => message.id === readId);
+  if (read >= 0) {
+    const next = messages.find((message, index) => index > read && incoming(message));
+    if (next) return next;
+  }
+  const replies = messages.filter(incoming);
+  return Number.isInteger(unread) ? replies.at(-unread) : replies[0];
+}
+
 function previewKind(type) {
   if (type === 'application/pdf') return 'pdf';
   if (/^application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)$/.test(type)) return 'office';
@@ -422,7 +436,7 @@ export function mountTranscript(root, ctx) {
   function render(state, reason) {
     if (!['history', 'sessions', 'open', 'new', 'delta'].includes(reason)) return;
     const changed = session !== state.current?.id || reason === 'open' || reason === 'new';
-    const follow = changed || root.scrollHeight - root.scrollTop - root.clientHeight < 48;
+    const follow = changed || root.scrollHeight - root.scrollTop - root.clientHeight <= 1;
     if (changed) {
       for (const row of rows.values()) row.remove();
       rows.clear();
@@ -466,10 +480,8 @@ export function mountTranscript(root, ctx) {
       if (ctx.jumpId != null) pending = ctx.jumpId;
       const current = state.current;
       if (firstPage && current?.unread) {
-        const read = rows.get(current.readId)?.node;
-        const first = read?.nextElementSibling ?? (Number.isInteger(current.unread)
-          ? list.children[rows.size - current.unread] : list.firstElementChild);
-        if (first) first.prepend(unread);
+        const first = unreadReply(state.messages, current);
+        if (first) rows.get(first.id)?.node.prepend(unread);
       }
       const hit = rows.get(pending)?.node;
       const target = hit || (firstPage && list.contains(unread) && unread.parentNode);

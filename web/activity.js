@@ -158,7 +158,10 @@ export function mountActivity(root, ctx) {
   const body = el('div');
   const result = el('pre');
   result.setAttribute('role', 'status');
-  dialog.append(row(heading, button('Close', close)), offline, result, body);
+  const closeButton = button('×', close);
+  closeButton.setAttribute('aria-label', 'Close');
+  dialog.setAttribute('closedby', 'any');
+  dialog.append(row(heading, closeButton), offline, result, body);
   const bar = row(strip);
   root.replaceChildren(bar);
   // Mobile navigation hides the entire thread, but the inbox still opens this panel.
@@ -221,7 +224,9 @@ export function mountActivity(root, ctx) {
     panel('Activity');
     refresh = () => {
       const groups = new Map([['Needs attention', []], ['Running', []], ['Recently completed', []], ['Other threads', []]]);
-      for (const [id, work] of Object.entries(state.activity.sessions ?? {})) {
+      const sessions = new Map(Object.entries(state.activity.sessions ?? {}));
+      if (current() && !sessions.has(current())) sessions.set(current(), workFor(current()));
+      for (const [id, work] of sessions) {
         const active = work.running || activeCount(work.processes) || activeCount(work.agents);
         const group = work.requests?.length || work.outcome === 'failed' ? 'Needs attention' : active ? 'Running'
           : work.outcome === 'completed' ? 'Recently completed' : 'Other threads';

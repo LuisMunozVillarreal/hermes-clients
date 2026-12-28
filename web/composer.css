@@ -4,17 +4,20 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: .3rem;
-  padding: .4rem .4rem .8rem;
+  padding: .4rem;
   border: 1px solid var(--line);
   border-radius: 1.25rem;
   background: var(--paper);
   font: .875rem/1.35 system-ui, sans-serif;
 }
-#compose .composer-dock:focus-within, #compose.dragging .composer-dock { border-color: var(--accent); }
+@media (max-width: 740px) {
+  #compose .composer-dock { padding-bottom: .8rem; }
+}
+#compose.dragging .composer-dock { border-color: var(--accent); }
 #compose .compose-row { display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; }
 #compose .compose-status:empty, #compose .compose-row:empty { display: none; }
 #compose .compose-row > * { max-width: 100%; min-width: 0; box-sizing: border-box; }
-#compose .compose-main { align-items: end; flex-wrap: nowrap; }
+#compose .compose-main { flex-wrap: nowrap; }
 #compose :is(button, input) {
   font: inherit;
   color: inherit;
@@ -35,6 +38,10 @@
   font: 1rem/1.4 system-ui, sans-serif;
   padding: .55rem .1rem;
   resize: none;
+  /* Text fields match :focus-visible on pointer clicks too. Keep the caret
+     as the field indicator and retain keyboard outlines on all buttons. */
+  outline: none;
+  caret-color: var(--ink);
   flex: 1 1 0;
   color: inherit;
   background: transparent;

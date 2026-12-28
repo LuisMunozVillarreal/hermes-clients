@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test, before, after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const { chromium } = createRequire(new URL('../rich-build/package.json', import.meta.url))('playwright-core');
@@ -154,6 +154,56 @@ async function mounted(t) {
   await page.waitForSelector('textarea:enabled');
   return page;
 }
+
+test('desktop chat aligns the title, controls and footer as the draft grows', async t => {
+  const page = await mounted(t);
+  const asset = name => readFileSync(new URL(`../web/${name}`, import.meta.url), 'utf8');
+  for (const name of ['workspace', 'navigation', 'transcript', 'titlebar']) {
+    await page.addStyleTag({ content: asset(`${name}.css`) });
+  }
+  await page.evaluate(html => {
+    const desk = new DOMParser().parseFromString(html, 'text/html').getElementById('desk');
+    desk.hidden = false;
+    document.body.append(desk);
+    desk.querySelector('#compose').replaceWith(document.querySelector('#compose'));
+    desk.querySelector('.top').hidden = true;
+    desk.querySelector('#connection').textContent = 'Connected';
+    desk.querySelector('#transcript').innerHTML = '<div class="turn">Text</div>';
+    ctx.state.online = true;
+    emit('connection');
+  }, asset('workspace.html'));
+  await page.addScriptTag({ content: asset('titlebar.js').replace("location.protocol === 'bridge:' && window.bridgeHost", 'true') });
+  const input = page.locator('textarea');
+  for (const width of [900, 1440]) {
+    await page.setViewportSize({ width, height: 720 });
+    await input.fill(width === 900 ? 'short' : 'one\ntwo\nthree');
+    const offsets = await page.evaluate(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const dock = rect('.composer-dock'), footer = rect('.lower'), input = rect('textarea');
+      const turn = document.querySelector('.turn');
+      return {
+        top: footer.top - dock.top, bottom: footer.bottom - dock.bottom,
+        padding: (input.top - dock.top) - (dock.bottom - input.bottom),
+        margin: (dock.top - rect('#transcript').bottom) - (innerHeight - dock.bottom),
+        title: rect('#desktop-title').left - rect('.turn').left - parseFloat(getComputedStyle(turn).paddingLeft),
+        ...Object.fromEntries([...document.querySelectorAll('.compose-main button')].map(button => {
+          const box = button.getBoundingClientRect();
+          return [button.title, box.top + box.height / 2 - input.top - input.height / 2];
+        })),
+      };
+    });
+    for (const [name, delta] of Object.entries(offsets)) assert.ok(Math.abs(delta) < 0.1, `${name}: ${delta}px`);
+  }
+  assert.equal(await page.locator('#transcript').evaluate(el => getComputedStyle(el).scrollbarWidth), 'thin');
+  const border = () => page.locator('.composer-dock').evaluate(el => getComputedStyle(el).borderColor);
+  await input.evaluate(el => el.blur());
+  const idleBorder = await border();
+  await input.click();
+  assert.equal(await border(), idleBorder);
+  assert.equal(await input.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('.compose-mic').evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle), 'solid');
+});
 
 test('busy composer shows only attach, Message, mic and send, with local help on slash', async t => {
   const page = await mounted(t);

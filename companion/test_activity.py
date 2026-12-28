@@ -85,6 +85,23 @@ class ActivityTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("session.info", {"session_id": "root"}), self.gateway.calls)
         self.assertNotIn("private", repr(row))
 
+    async def test_effort_uses_session_event_when_info_read_unavailable(self):
+        self.gateway.results["session.info"] = RuntimeError()
+        self.event("session.info", model="base", reasoning_effort="ultra", reasoning_effort_wire="max",
+                   system_prompt="private")
+        row = await self.current()
+        self.assertEqual((row["reasoningEffort"], row["reasoningEffortWire"]), ("ultra", "max"))
+        self.assertNotIn("private", repr(row))
+        self.gateway.results["session.info"] = {"reasoning_effort": "none"}
+        row = await self.current()
+        self.assertEqual((row["reasoningEffort"], row["reasoningEffortWire"]), ("none", ""))
+        self.gateway.results["session.info"] = {}
+        self.assertFalse((await self.current())["reasoningEffortWire"])
+        for reset in ("session.replay_gap", "gateway.ready"):
+            self.event("session.info", reasoning_effort="high")
+            self.event(reset)
+            self.assertFalse((await self.current())["reasoningEffort"])
+
     async def test_effort_none_is_explicit_and_missing_or_invalid_is_unknown(self):
         self.gateway.results["session.info"] = {"reasoning_effort": "none", "reasoning_effort_wire": ""}
         self.assertEqual((await self.current())["reasoningEffort"], "none")

@@ -18,6 +18,14 @@ html.desktop-window {
 }
 
 #desktop-titlebar > svg, #desktop-menu { flex: none; }
+@media (width > 740px) {
+  body:has(#desk:not([hidden])) #desktop-titlebar {
+    display: grid;
+    grid-template-columns: calc(var(--rail-width) + var(--chat-inset) + env(safe-area-inset-left) - env(titlebar-area-x, 0px) - 13px) minmax(0, 1fr) auto;
+  }
+  #desktop-titlebar > svg, #desktop-menu { grid-area: 1 / 1; }
+  body:has(#desk:not([hidden])) #desktop-titlebar > svg { margin-left: 41px; }
+}
 #desktop-title {
   flex: 1;
   min-width: 0;

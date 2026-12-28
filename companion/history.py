@@ -52,12 +52,36 @@ def _recovery_notices():
     # Recovery rows can lose their flags in storage. Match whole prompts only,
     # not the broader scaffold prefixes used for model context compression.
     names = (
-        '_CODEX_INCOMPLETE_NUDGE', '_CODEX_ACK_CONTINUATION_NUDGE',
+        'MAX_ITERATIONS_SUMMARY_REQUEST', 'COMPRESSION_CONTINUATION_USER_CONTENT',
+        '_LEGACY_COMPRESSION_CONTINUATION_USER_CONTENT', '_CODEX_INCOMPLETE_NUDGE', '_CODEX_ACK_CONTINUATION_NUDGE',
         '_DEGENERATE_FINAL_NUDGE', '_DROPPED_TOOLCALL_NUDGE_CONTENT',
         '_EMPTY_TOOL_RESPONSE_NUDGE', '_LENGTH_CONTINUATION_NETWORK_STUB',
         '_LEGACY_LENGTH_CONTINUATION_NETWORK_STUB', '_LENGTH_CONTINUATION_OUTPUT_LIMIT',
     )
     return frozenset(text for name in names if isinstance(text := getattr(turns, name, None), str))
+
+
+def _is_recovery(text, *, clipped=False):
+    # Only unwrap complete, known scaffolding. A clipped preview is just a
+    # candidate: _checked_preview verifies the full row and its provenance.
+    text = " ".join(text.split())
+    for _ in range(4):
+        if text in _recovery_notices() or (clipped and text and any(
+            notice.startswith(text) for notice in _recovery_notices()
+        )):
+            return True
+        speaker = re.match(r"\[[^\[\]]{1,80}\] ", text)
+        if speaker:
+            text = text[speaker.end():]
+            continue
+        for start, end in (("```", "```"), ("[System:", "]"), (">", ""),
+                           ("<system-reminder>", "</system-reminder>"), ("<system>", "</system>")):
+            if text.startswith(start) and (clipped or text.endswith(end)):
+                text = text[len(start):].removesuffix(end).strip()
+                break
+        else:
+            return False
+    return False
 
 
 def _message(record, scrub):
@@ -88,7 +112,7 @@ def _message(record, scrub):
     content = row.get("content")
     parts = content if isinstance(content, list) else [content]
     raw = "\n".join(filter(None, map(_part, parts)))
-    if row["role"] == "user" and not getattr(record, 'platform_message_id', None) and raw.strip() in _recovery_notices():
+    if row["role"] == "user" and not getattr(record, 'platform_message_id', None) and _is_recovery(raw):
         return None
     text = scrub(raw)
     if not text.strip() and not names:
@@ -125,6 +149,57 @@ def _toggle(items, item, on):
         items.append(item)
     elif not on and item in items:
         items.remove(item)
+
+
+def _thread_id(row):
+    origin = row.origin or {}
+    if origin.get("platform", "discord") != "discord":
+        return None
+    # Organic routes repeat the thread ID; older handoffs used its parent
+    # in the first slot. A group key's last component can instead be a user.
+    route = re.fullmatch(r"agent:[^:]+:discord:thread:[^:]+:(\d+)(?::[^:]+)?", row.session_key or "")
+    candidates = (row.thread_id, origin.get("thread_id"), route and route[1])
+    ids = {str(value) for value in candidates if value}
+    if not ids and (row.chat_type or origin.get("chat_type")) == "thread":
+        ids = {str(row.chat_id or origin.get("chat_id"))}
+    if len(ids) == 1:
+        value = ids.pop()
+        if re.fullmatch(r"[1-9][0-9]{0,19}", value):
+            return value
+    return None
+
+
+class _Chat:
+    """One or more independent DISPLAY lineages, newest generation first."""
+
+    def __init__(self, entries, thread_id):
+        self.entries = sorted(entries, key=lambda e: e.session.started_at, reverse=True)
+        self.thread_id = thread_id
+        self.tip = self.entries[0].session.session_id
+        self.roots = [e.lineage_root_id or e.session.session_id for e in self.entries]
+        self.aliases = {e.session.session_id for e in entries}
+        for entry in entries:
+            if entry.lineage_root_id:
+                self.aliases.update(entry.lineage_ids)
+                self.aliases.add(entry.lineage_root_id)
+
+    def state(self, states):
+        # Before grouping, each generation could have its own marks. Keep
+        # all marks and prefer the newest explicit setting for scalar fields.
+        merged = {}
+        for root in reversed(self.roots):
+            for key, value in states.get(root, {}).items():
+                if key in ("_anchors", "reactions"):
+                    merged.setdefault(key, {}).update(value)
+                elif key == "bookmarks":
+                    merged.setdefault(key, []).extend(value)
+                else:
+                    merged[key] = value
+        return merged
+
+    @property
+    def root(self):
+        return self.roots[-1]
 
 
 class History:
@@ -169,17 +244,23 @@ class History:
             key: json.loads(value) for key, value in self._db.execute("SELECT root, state FROM metadata")
         }
         sessions = []
-        for root, row in rows.items():
-            if session and session != root and not (row.lineage_root_id and session in row.lineage_ids):
+        chats = {}
+        for chat in rows:
+            if session and session not in chat.aliases:
                 continue
-            state = states.get(root, {})
+            chats[chat.tip] = chat
+            root, row = chat.root, chat.entries[0]
+            state = chat.state(states)
             item = self._session(row) | state
-            if not row.session.title and not state.get("title") and row.preview:
+            if chat.thread_id:
+                item["threadId"] = chat.thread_id
+                name = (row.session.origin or {}).get("chat_name") or row.session.display_name
+                if isinstance(name, str) and name.strip() and not state.get("title"):
+                    item["title"] = self._scrub(name.rsplit(" / ", 1)[-1]).strip() or chat.tip
+            if (not row.session.title and not state.get("title") and row.preview
+                    and item["title"] == self._scrub(row.preview).strip()):
                 prefix = row.preview.removesuffix("...").strip()
-                if prefix and any(
-                    text == prefix or (row.preview.endswith("...") and text.startswith(prefix))
-                    for text in _recovery_notices()
-                ):
+                if prefix and _is_recovery(prefix, clipped=row.preview.endswith("...")):
                     item["title"] = await self._checked_preview(item["id"], prefix, item["title"])
             if (
                 state.get("_anchors")
@@ -187,7 +268,8 @@ class History:
                 or item["unread"]
                 or (item["updated"] or 0) >= self._since
             ):
-                await self._unread(item, row.session.message_count, root, state)
+                await self._unread(item, chat, root, state)
+            item["closed"] = row.session.archived or item["closed"]
             item.pop("_anchors", None)
             sessions.append(item)
         matches = []
@@ -196,7 +278,7 @@ class History:
             # pages; don't build a second copy or index of private messages.
             for start in range(0, len(sessions), 4):
                 batch = sessions[start : start + 4]
-                for hits in await asyncio.gather(*(self._find(s["id"], needle) for s in batch)):
+                for hits in await asyncio.gather(*(self._find(chats[s["id"]], needle) for s in batch)):
                     matches.extend(hits)
         if needle:
             ids = {m["session"] for m in matches}
@@ -210,13 +292,18 @@ class History:
     async def _marked_message(self, target, mid):
         if not re.fullmatch(r"[1-9][0-9]{0,18}", mid) or int(mid) >= 2**63:
             raise ValueError("Invalid message.")
-        record = await self._store.aio.messages.read_display_message(target, int(mid), include_lineage=True)
-        return _message(record, self._scrub)
+        for entry in target.entries:
+            record = await self._store.aio.messages.read_display_message(
+                entry.session.session_id, int(mid), include_lineage=True,
+            )
+            if record is not None:
+                return _message(record, self._scrub)
+        return None
 
     async def _restore_marks(self, session, root, state):
         # In-place compaction can clone the carried tail under new row IDs.
         # Only rebind vanished IDs to a unique, exact timestamp + role +
-        # content match within this same DISPLAY lineage. Leave ambiguity alone.
+        # content match within this same chat. Leave ambiguity alone.
         anchors = state["_anchors"]
         missing = {}
         target = await self._resolve(session)
@@ -252,21 +339,23 @@ class History:
                 "UPDATE metadata SET state=? WHERE root=? AND state=?", (json.dumps(state), root, original)
             )
 
-    async def _unread(self, item, message_count, root, state):
+    async def _unread(self, item, chat, root, state):
         # Hermes list rows have activity times but no last visible message id;
         # raw message_count includes tools, hidden rows and compaction carriers.
         sid = item["id"]
+
+        message_count = tuple((e.session.session_id, e.session.message_count, e.last_active) for e in chat.entries)
 
         def version():
             return (item["updated"], message_count, item["readId"], tuple(state.get("_anchors", {})))
 
         if sid not in self._tails or self._tails[sid][0] != version():
             if state.get("_anchors"):
-                await self._restore_marks(sid, root, state)
+                await self._restore_marks(chat, root, state)
                 item.update(state)
-            last, count = await self._since_marker(sid, item["readId"])
-            self._tails[sid] = (version(), last, count)
-        _, item["lastId"], count = self._tails[sid]
+            last, count, first = await self._since_marker(chat, item["readId"])
+            self._tails[sid] = (version(), last, count, first)
+        _, item["lastId"], count, item["firstUnreadId"] = self._tails[sid]
         if item["unread"] and not count:
             # Expose the manual unread override without losing the real
             # watermark used when subsequent messages arrive.
@@ -274,14 +363,16 @@ class History:
         item["unread"] = max(count, int(item["unread"]))
 
     async def _since_marker(self, session, marker):
-        last, count = None, 0
+        last, count, first = None, 0, None
         async for page in self._pages(session):
             for message in reversed(page["messages"]):
                 last = last or message["id"]
                 if marker == message["id"] or (not marker and (message["time"] or 0) < self._since):
-                    return last, count
-                count += 1
-        return last, count
+                    return last, count, first
+                if message["role"] == "assistant" and not message.get("toolCalls"):
+                    count += 1
+                    first = message["id"]
+        return last, count, first
 
     async def _find(self, session, needle):
         hits = []
@@ -292,14 +383,17 @@ class History:
                     index = text.casefold().find(needle)
                     if index >= 0:
                         excerpt = text[max(0, index - 80) : index + len(needle) + 120]
-                        hits.append({"session": session, "id": message["id"], "text": excerpt})
+                        hits.append({"session": session.tip, "id": message["id"], "text": excerpt})
         return hits
 
     async def _resolve(self, session):
+        if isinstance(session, _Chat):
+            return session
         _validate_session(session)
-        if await self._store.aio.sessions.get(session) is None:
-            raise ValueError("Unknown conversation.")
-        return await self._store.aio.lineage.resolve_resume_target(session)
+        for chat in await self._rows():
+            if session in chat.aliases:
+                return chat
+        raise ValueError("Unknown conversation.")
 
     async def _rows(self):
         from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
@@ -310,14 +404,23 @@ class History:
             SessionQuery(order=SessionOrder.LAST_ACTIVE, include_pinned=True, include_archived=True),
             SessionWindow(limit=None), compact_rows=True,
         )
-        rows = {}
+        groups = {}
         for entry in entries:
             row = entry.session
-            if row.hidden or row.model_config.get("_delegate_from") is not None or row.source in ("kanban", "tool", "oneshot"):
+            if row.hidden or row.model_config.get("_delegate_from") is not None:
                 continue
-            root = entry.lineage_root_id or row.session_id
-            rows[root] = entry
-        return rows
+            if row.source == "discord":
+                thread = _thread_id(row)
+                if not thread or row.branched_from:
+                    continue
+                key = (thread, None)
+            else:
+                source = row.created_source if row.source == "local" else row.source
+                if source not in ("gui", "desktop", "cli", "tui"):
+                    continue
+                key = (None, row.session_id)
+            groups.setdefault(key, []).append(entry)
+        return [_Chat(group, thread) for (thread, _), group in groups.items()]
 
     async def _checked_preview(self, session, prefix, preview):
         from persistence.conversation.messages import TranscriptRead, TranscriptView
@@ -355,6 +458,7 @@ class History:
             "unread": 0,
             "snooze": None,
             "lastId": None,
+            "firstUnreadId": None,
             "bookmarks": [],
             "reactions": {},
         }
@@ -401,9 +505,23 @@ class History:
 
         # DISPLAY deduplicates across compaction and rotation. The store
         # checks the cursor's lineage and returns chronological rows.
-        target = await self._resolve(session)
-        cursor = TranscriptCursor.decode(before) if before else None
+        chat = await self._resolve(session)
+        cursor = None
+        index = 0
+        if before:
+            # A boundary token starts an older generation. Within each one
+            # retain Hermes's opaque cursor, including pre-grouping links.
+            if before.startswith("previous."):
+                tag = before.removeprefix("previous.")
+            else:
+                cursor = TranscriptCursor.decode(before)
+                tag = cursor.lineage_tag
+            tags = [TranscriptCursor.lineage_tag_for(root) for root in chat.roots]
+            if tag not in tags:
+                raise ValueError("Invalid history cursor.")
+            index = tags.index(tag)
         while True:
+            target = chat.entries[index].session.session_id
             page = await self._store.aio.messages.read_transcript_page(target, TranscriptRead(
                 view=TranscriptView.DISPLAY, latest=True, include_lineage=True,
                 limit=limit, before_cursor=cursor, tool_preview_chars=1,
@@ -420,9 +538,13 @@ class History:
                     if files := await self._gateway_message(row, message):
                         message["files"] = files
                 messages.append(message)
-            if messages or not cursor:
-                yield {"session": target, "messages": messages, "before": cursor.encode() if cursor else None}
-            if not cursor:
+            token = cursor.encode() if cursor else None
+            if not cursor and index + 1 < len(chat.entries):
+                index += 1
+                token = "previous." + TranscriptCursor.lineage_tag_for(chat.roots[index])
+            if messages or not token:
+                yield {"session": chat.tip, "messages": messages, "before": token}
+            if not token:
                 break
 
     async def history(self, session: str, before=""):
@@ -462,8 +584,7 @@ class History:
             if not valid:
                 raise ValueError("Invalid metadata field.")
         anchors = {}
-        if ids:
-            target = await self._resolve(session)
+        target = await self._resolve(session)
         for mid in ids:
             message = await self._marked_message(target, mid)
             if not message or message["id"] != mid:
@@ -471,21 +592,25 @@ class History:
             anchors[mid] = _anchor(message)
         receipt = patch.get("readId")
         if patch.get("unread") is False and "readId" not in patch:
-            page = await self.history(session)
+            page = await anext(self._pages(target))
             last = page["messages"][-1] if page["messages"] else None
             if last:
                 anchors[last["id"]] = _anchor(last)
             patch = dict(patch, readId=last["id"] if last else None)
         if "readId" in patch and "unread" not in patch:
             patch = dict(patch, unread=False)
-        # A new session can be titled before its first turn. Only merge
-        # compression continuations, never a branch sharing the same parent.
-        lineage = await self._store.aio.lineage.lineage(session)
-        root = lineage[0] if lineage else session
+        root = target.root
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
-            row = self._db.execute("SELECT state FROM metadata WHERE root=?", (root,)).fetchone()
-            state = json.loads(row[0]) if row else {}
+            states = {}
+            for key in target.roots:
+                row = self._db.execute("SELECT state FROM metadata WHERE root=?", (key,)).fetchone()
+                if row:
+                    states[key] = json.loads(row[0])
+            state = target.state(states)
+            # Consolidate legacy presentation metadata only on explicit edit,
+            # atomically with the new state so clearing a field stays cleared.
+            self._db.executemany("DELETE FROM metadata WHERE root=?", [(k,) for k in states if k != root])
             # Hermes message row IDs increase on append. Do not let a slower
             # device move the shared receipt back. A manual mark-read (no
             # supplied receipt) still resets a stale marker after a rewind.

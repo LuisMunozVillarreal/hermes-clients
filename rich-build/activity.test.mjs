@@ -69,6 +69,26 @@ test('activity groups the last observed turn and lists tool names', async t => {
   assert.match(await dialog.innerText(), /Recent tools\s+terminal/);
 });
 
+test('desktop keeps thread controls without a persistent status row', async t => {
+  const page = await fixture(t, 1024);
+  const activity = page.locator('#activity');
+  assert.equal((await activity.boundingBox()).height, 0);
+  await page.keyboard.press('Control+k');
+  await button(page, 'Thread details').click();
+  assert.ok(await button(page, 'Stop turn').isVisible());
+  await button(page, 'Close').click();
+  await page.evaluate(() => {
+    ctx.state.activity.sessions.one = { running: false, outcome: 'completed' };
+    update('activity');
+  });
+  assert.equal((await activity.boundingBox()).height, 0);
+  await page.locator('textarea').fill('/he');
+  assert.ok(await button(page, /help.*Instructions/).isVisible());
+  await page.evaluate(() => { delete ctx.state.activity.sessions.one; update('activity'); ctx.showActivity(); });
+  await button(page, /First/).click();
+  assert.ok(await button(page, 'Compress').isVisible());
+});
+
 test('thread summary distinguishes zero, unknown and stale data on a phone', async t => {
   const page = await fixture(t);
   const summary = button(page, /Running.*Search/);

@@ -197,13 +197,16 @@ function artifact(panel, bar, pre, text) {
   const expand = button('Fullscreen', () => {
     if (dialog.open) return dialog.close();
     dialog.append(panel);
-    expand.textContent = 'Exit fullscreen';
+    expand.textContent = '×';
+    expand.setAttribute('aria-label', 'Exit fullscreen');
+    dialog.setAttribute('closedby', 'any');
     dialog.showModal();
     expand.focus();
   });
   dialog.addEventListener('close', () => {
     holder.prepend(panel);
     expand.textContent = 'Fullscreen';
+    expand.removeAttribute('aria-label');
     expand.focus({preventScroll: true});
   });
   bar.append(preview, toggle, expand);

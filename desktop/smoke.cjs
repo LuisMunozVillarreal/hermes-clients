@@ -279,14 +279,25 @@ async function checkConnections(window, evaluate) {
     const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
     observer.observe(dialog, {attributes:true, attributeFilter:['open']});
   })`);
-  assert.equal(await evaluate(`field('settings').innerText`), 'Settings');
+  assert.equal(await evaluate(`field('settings').getAttribute('aria-label')`), 'Settings');
+  assert.ok(await evaluate(`field('settings').querySelector('svg').getBoundingClientRect().width > 0`));
   const preferences = await evaluate(`field('preferences').innerText`);
   for (const section of ['Settings', 'Quick voice', 'Notifications', 'Connections', 'Connected']) {
     assert.ok(preferences.includes(section), section);
   }
+  const ready = () => evaluate(`new Promise(resolve => {
+    const input = field('voice-silence');
+    if (!input.disabled) return resolve();
+    const observer = new MutationObserver(() => {
+      if (!input.disabled) { observer.disconnect(); resolve(); }
+    });
+    observer.observe(input, {attributes:true, attributeFilter:['disabled']});
+  })`);
+  await ready();
   assert.equal(await evaluate(`field('voice-silence')?.value`), '3');
   await evaluate(`field('voice-silence').value = '5';
     field('voice-silence').dispatchEvent(new Event('change', { bubbles: true }))`);
+  await ready();
   assert.doesNotMatch(await evaluate(`field('preferences').innerText`), /browser|Webapp/i);
   assert.equal(await evaluate(`field('edit-server').click(); document.activeElement.id`), 'origin');
   assert.equal(await evaluate(`field('key').value`), '');
@@ -294,6 +305,7 @@ async function checkConnections(window, evaluate) {
   assert.match(await evaluate(`field('problem').innerText`), /503.*plugin/i);
   await evaluate(`joinServer('http://localhost:8011');`);
   await evaluate(`field('settings').click()`);
+  await ready();
   assert.equal(await evaluate(`field('voice-silence').value`), '5', 'Quick voice delay after reconnect');
   await evaluate(`field('disconnect').click()`);
   assert.equal(await evaluate(`field('server-status').innerText`), 'Disconnected');
