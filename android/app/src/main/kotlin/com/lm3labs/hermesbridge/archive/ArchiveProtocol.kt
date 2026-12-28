@@ -9,8 +9,17 @@ enum class ArchiveError { AUTHENTICATION, WRONG_ENVIRONMENT, UNSUPPORTED, NETWOR
 class ArchiveFailure(val reason: ArchiveError, val retryable: Boolean = false) : Exception(reason.name)
 
 data class ArchiveRecord(val sourceId: String, val data: JsonObject) {
-    val content: String get() = data.toString()
-    val revision: String get() = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    val content: String by lazy { data.toString() }
+    val revision: String by lazy {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(content.toByteArray())
+        val hex = "0123456789abcdef"
+        buildString(64) {
+            for (byte in bytes) {
+                append(hex[(byte.toInt() ushr 4) and 15])
+                append(hex[byte.toInt() and 15])
+            }
+        }
+    }
     fun identity() = buildJsonObject { put("source_id", sourceId); put("revision", revision) }
     fun observation(expected: String?) = buildJsonObject {
         put("source_id", sourceId); put("revision", revision); put("content", content); put("expected_revision", expected)

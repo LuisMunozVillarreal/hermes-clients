@@ -30,7 +30,7 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
             .putExtra("operation", "sync:$workId").putExtra("attempt", attemptId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         cancelIntent = cancel
         val detail = progress?.label ?: "$count records in this stage"
-        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", "$safe · $detail", MainActivity::class.java)
+        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", "${syncStageLabel(safe)} · $detail", MainActivity::class.java)
             .setOngoing(true).setProgress(progress?.total ?: 0, progress?.processed ?: 0, progress == null)
             .addAction(Notification.Action.Builder(null, "Cancel", cancel).build()).build())
     }

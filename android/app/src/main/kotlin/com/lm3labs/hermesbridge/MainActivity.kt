@@ -229,10 +229,13 @@ class MainActivity : ComponentActivity() {
         scheduleStatusText.text = state.scheduleStatus
         if (activeOperation != null) statusText.text = when {
             activeOperation == "CANCELLING" -> "Cancelling; waiting for the owned connection to stop"
-            activeOperation!!.startsWith("sync:") -> "Sync: ${live.stage.lowercase().replace('_', ' ')}"
+            activeOperation!!.startsWith("sync:") -> com.lm3labs.hermesbridge.archive.syncStageLabel(live.stage)
             else -> activeOperation!!.replace('_', ' ')
         }
-        val progress = live.progress?.takeIf { activeOperation?.startsWith("sync:") == true }
+        val progress = live.progress?.takeIf {
+            activeOperation?.startsWith("sync:") == true ||
+                (activeOperation == null && state.retryWorkId != null && state.retryWorkId == live.workId)
+        }
         syncProgress.isIndeterminate = progress == null
         if (progress != null) {
             statusText.append("\n${progress.label}")

@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BridgeLiveStatusTest {
+    @Test fun `retry labels previous progress until the new scan catches up`() {
+        val prior = RecordProgress(320, 600)
+        val restored = RecordProgress(0, 600).afterRetry(prior)
+        assertEquals(320, restored.processed)
+        assertTrue(restored.label.contains("previous attempt"))
+        assertEquals(RecordProgress(384, 600), RecordProgress(384, 600).afterRetry(prior))
+        assertEquals(RecordProgress(0, 60), RecordProgress(0, 60).afterRetry(prior))
+    }
+
     @Test fun `network invalidation rejects an old check and retains distinct tunnel state`() {
         val status = BridgeLiveStatus()
         status.vpn("CONNECTED")

@@ -4,13 +4,21 @@ import com.lm3labs.hermesbridge.data.SyncClient
 import kotlinx.serialization.json.*
 
 class ArchiveClient(private val transport: SyncClient, private val environment: String) : ArchiveRemote {
+    override var snapshot: ArchiveSnapshot? = null
+        private set
+
     override suspend fun identity(): String {
+        snapshot = null
         val data = transport.archiveRequest("/archive", environment)
         if (data["max_batch"]?.jsonPrimitive?.intOrNull != 128)
             throw ArchiveFailure(ArchiveError.UNSUPPORTED)
         if (data["environment"]?.jsonPrimitive?.content != environment) throw ArchiveFailure(ArchiveError.WRONG_ENVIRONMENT)
-        return data["archive_id"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it.length <= 128 }
+        val archive = data["archive_id"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it.length <= 128 }
             ?: throw ArchiveFailure(ArchiveError.UNSUPPORTED)
+        val digest = (data["records_digest"] as? JsonPrimitive)?.contentOrNull
+        val ambiguous = (data["ambiguous_count"] as? JsonPrimitive)?.intOrNull
+        if (digest != null && ambiguous != null) snapshot = ArchiveSnapshot(archive, digest, ambiguous)
+        return archive
     }
     override suspend fun reconcile(archiveId: String, records: List<ArchiveRecord>): List<JsonObject> =
         reconcileFingerprints(archiveId, records.map { it.identity() })
