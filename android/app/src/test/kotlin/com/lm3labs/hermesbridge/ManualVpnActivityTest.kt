@@ -91,7 +91,7 @@ class ManualVpnActivityTest {
             override fun decrypt(envelope: String) = envelope
         })
         val scheduler = com.lm3labs.hermesbridge.data.SyncScheduler(app, history)
-        val queued = scheduler.scheduleManual()
+        val queued = scheduler.queueManualForTest()
         val controller = Robolectric.buildActivity(TestActivity::class.java).setup()
         try {
             val activity = controller.get()

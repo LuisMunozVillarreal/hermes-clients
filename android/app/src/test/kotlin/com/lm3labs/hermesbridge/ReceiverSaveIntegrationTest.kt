@@ -37,7 +37,7 @@ class ReceiverSaveIntegrationTest {
         try {
             val ready = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
             while (!model.uiState.value.configLoaded && System.nanoTime() < ready) Thread.sleep(10)
-            val queued = scheduler.scheduleManual()
+            val queued = scheduler.queueManualForTest()
             scheduler.reconcile(true)
             val wm = androidx.work.WorkManager.getInstance(app)
             val hourly = wm.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
@@ -65,7 +65,7 @@ class ReceiverSaveIntegrationTest {
         val owner = ViewModelStore().apply { put("model", model) }
         try {
             val scheduler = SyncScheduler(app, history)
-            val id = scheduler.scheduleManual()
+            val id = scheduler.queueManualForTest()
             model.saveConfig("", "https://candidate.example", "invalid", cancelActive = true)
             val end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
             while (model.uiState.value.settingsFeedback == app.getString(R.string.status_saving_configuration) && System.nanoTime() < end) Thread.sleep(10)
