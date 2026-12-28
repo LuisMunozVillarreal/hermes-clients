@@ -94,7 +94,7 @@ cd android
   --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process
 for flavor in production sandbox; do
   HERMES_CLIENTS_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" \
-    python3 ../tools/test_apk_scope.py || exit 1
+    python3 tools/test_apk_scope.py || exit 1
 done
 ```
 

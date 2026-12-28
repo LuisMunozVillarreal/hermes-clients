@@ -9,7 +9,7 @@ import subprocess
 import unittest
 import zipfile
 
-APK = Path(os.environ.get("HERMES_CLIENTS_APK", "android/app/build/outputs/apk/production/debug/app-production-debug.apk"))
+APK = Path(os.environ.get("HERMES_CLIENTS_APK", "app/build/outputs/apk/production/debug/app-production-debug.apk"))
 SDK = Path(os.environ["ANDROID_HOME"])
 
 

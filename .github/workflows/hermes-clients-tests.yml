@@ -5,7 +5,6 @@ on:
     paths:
       - 'android/**'
       - 'receiver/**'
-      - 'tools/test_apk_scope.py'
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
   push:
@@ -13,7 +12,6 @@ on:
     paths:
       - 'android/**'
       - 'receiver/**'
-      - 'tools/test_apk_scope.py'
       - 'Makefile'
       - '.github/workflows/hermes-clients-tests.yml'
 
@@ -54,7 +52,7 @@ jobs:
       - name: Verify calls/SMS/VPN APK scope
         run: |
           for flavor in production sandbox; do
-            HERMES_CLIENTS_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 ../tools/test_apk_scope.py || exit 1
+            HERMES_CLIENTS_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
           done
 
   receiver:
