@@ -23,14 +23,15 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
             .setContentTitle(title).setContentText(text).setVisibility(Notification.VISIBILITY_SECRET)
             .setOnlyAlertOnce(true).setContentIntent(PendingIntent.getActivity(context, target.name.hashCode(),
                 Intent(context, target).setData(android.net.Uri.Builder().scheme("bridge-destination").authority("open").appendPath(target.simpleName).appendPath(if(history) "history" else "home").build()).putExtra("history", history), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-    fun progress(workId: String, stage: String, count: Int = 0) {
+    fun progress(workId: String, stage: String, count: Int = 0, progress: RecordProgress? = null) {
         val safe = stage.takeIf { it in AttemptStore.safeStages } ?: "QUEUED"
         val cancel = PendingIntent.getBroadcast(context, 0, Intent(context, CancelBridgeOperation::class.java)
             .setData(android.net.Uri.Builder().scheme("bridge-operation").authority("cancel").appendPath(workId).appendPath(attemptId ?: occurrence).build())
             .putExtra("operation", "sync:$workId").putExtra("attempt", attemptId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         cancelIntent = cancel
-        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", "$safe · $count records in this stage", MainActivity::class.java)
-            .setOngoing(true).setProgress(0, 0, true)
+        val detail = progress?.label ?: "$count records in this stage"
+        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", "$safe · $detail", MainActivity::class.java)
+            .setOngoing(true).setProgress(progress?.total ?: 0, progress?.processed ?: 0, progress == null)
             .addAction(Notification.Action.Builder(null, "Cancel", cancel).build()).build())
     }
     fun issue(reason: ArchiveError, retrying: Boolean) {

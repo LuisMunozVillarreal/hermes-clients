@@ -114,8 +114,11 @@ class BridgeNotificationsTest {
         val alerts = BridgeNotifications(context)
         alerts.issue(ArchiveError.AUTHENTICATION, retrying = true)
         assertEquals(1, manager.activeNotifications.size)
-        alerts.progress("work-id", "UPLOADING", 12)
+        alerts.progress("work-id", "UPLOADING", 12, RecordProgress(12, 87))
         val progress = manager.activeNotifications.single { it.id == BridgeNotifications.PROGRESS_ID }.notification
+        assertEquals(87, progress.extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(12, progress.extras.getInt(android.app.Notification.EXTRA_PROGRESS))
+        assertTrue(progress.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("12 of 87"))
         assertEquals("Cancel", progress.actions.single().title.toString())
         val intent = Shadows.shadowOf(progress.actions.single().actionIntent).savedIntent
         assertEquals("sync:work-id", intent.getStringExtra("operation"))

@@ -60,13 +60,45 @@ class ArchiveProviderTest {
         assertFalse(events.toString().contains("private-message"))
     }
 
+    @Test fun `one total spans calls and SMS and unconfirmed pages never advance it`() = runBlocking {
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
+                val columns = projection!!
+                val ids = if (uri.authority == "sms") listOf(45L) else listOf(10L, 82L)
+                return MatrixCursor(columns).apply {
+                    for (id in if (order == "_id DESC") ids.reversed() else ids) {
+                        addRow(columns.map { when (it) {
+                            "_id" -> id; "date", "duration", "type", "read", "status" -> 1L; else -> null
+                        } }.toTypedArray())
+                    }
+                }
+            }
+            override fun getType(uri: Uri) = null
+            override fun insert(uri: Uri, values: ContentValues?) = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+        ShadowContentResolver.registerProviderInternal("sms", provider)
+        ShadowContentResolver.registerProviderInternal("call_log", provider)
+        val progress = mutableListOf<RecordProgress>()
+        val reader = ArchiveProvider(ApplicationProvider.getApplicationContext(), "phone")
+            .prepare(setOf("calls", "sms")) { progress.add(it) }
+        reader("calls") { assertEquals(2, it.records.size) }
+        try {
+            reader("sms") { throw ArchiveFailure(ArchiveError.NETWORK) }
+            fail("Upload failed")
+        } catch (failure: ArchiveFailure) { assertEquals(ArchiveError.NETWORK, failure.reason) }
+        assertEquals(listOf(RecordProgress(0, 3), RecordProgress(2, 3)), progress)
+    }
+
     @Test fun `all SMS pages include old recipientless drafts beyond five hundred`() = runBlocking {
         ShadowContentResolver.registerProviderInternal("sms", object : ContentProvider() {
             override fun onCreate() = true
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
                 val columns = projection!!
                 val cursor = MatrixCursor(columns)
-                val rows = if (order?.contains("DESC") == true) listOf(601L) else (1L..601L).filter { it > (args?.firstOrNull()?.toLong() ?: 0) }.take(64)
+                val rows = if (order?.contains("DESC") == true) (602L downTo 2L).toList() else (2L..602L).filter { it > (args?.firstOrNull()?.toLong() ?: 0) }.take(64)
                 rows.forEach { id -> cursor.addRow(columns.map { column -> when(column) {
                     "_id" -> id; "date" -> 1L; "address" -> null; "body" -> "draft-$id"; "type" -> 3; "read" -> 0; "status" -> -1; else -> null
                 } }.toTypedArray()) }
@@ -78,11 +110,17 @@ class ArchiveProviderTest {
             override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
         })
         var total = 0
-        ArchiveProvider(ApplicationProvider.getApplicationContext(), "phone").read("sms") { page ->
+        val progress = mutableListOf<RecordProgress>()
+        val reader = ArchiveProvider(ApplicationProvider.getApplicationContext(), "phone").prepare(setOf("sms")) { progress.add(it) }
+        assertEquals(RecordProgress(0, 601), progress.single())
+        reader("sms") { page ->
+            assertEquals(total, progress.last().processed)
             assertTrue(page.records.size <= 64)
             assertEquals(0, page.skipped)
             total += page.records.size
         }
         assertEquals(601, total)
+        assertEquals(RecordProgress(601, 601), progress.last())
+        assertEquals(RecordProgress(64, 601), progress[1])
     }
 }

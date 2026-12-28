@@ -232,6 +232,13 @@ class MainActivity : ComponentActivity() {
             activeOperation!!.startsWith("sync:") -> "Sync: ${live.stage.lowercase().replace('_', ' ')}"
             else -> activeOperation!!.replace('_', ' ')
         }
+        val progress = live.progress?.takeIf { activeOperation?.startsWith("sync:") == true }
+        syncProgress.isIndeterminate = progress == null
+        if (progress != null) {
+            statusText.append("\n${progress.label}")
+            syncProgress.max = progress.total.coerceAtLeast(1)
+            syncProgress.progress = progress.processed
+        }
         syncProgress.visibility = if (active) View.VISIBLE else View.GONE
         syncButton.isEnabled = !active
         findViewById<View>(R.id.btn_receiver_setup).isVisible = !active && needsReceiver
