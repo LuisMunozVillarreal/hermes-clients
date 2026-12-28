@@ -49,6 +49,9 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
         const check = (ok, message) => { if (!ok) throw Error(message); };
         try {
           check(field('rail').querySelector('h1').textContent === 'Chats', 'chat heading');
+          check(field('start').previousElementSibling?.matches('h1') && !field('rail').querySelector('.sunset'), 'new chat beside Chats without logo');
+          check(field('settings').closest('.lower') && field('settings').querySelector('svg') &&
+            field('settings').previousElementSibling === field('inbox'), 'activity beside settings gear');
           check(field('title').textContent === 'New chat', 'new chat');
           check(field('model-effort').hidden && field('typing').hidden, 'inactive chat');
           check(field('settings').textContent === 'Settings', 'settings entry');

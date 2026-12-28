@@ -52,6 +52,62 @@ function browser(name, exercise) {
   });
 }
 
+browser('short history sits at the bottom and follows appended replies until scrolled up', () => {
+  state.messages = [{id:'one',role:'user',text:'Hello'}];
+  mountTranscript(root, ctx);
+  const bottom = () => root.getBoundingClientRect().bottom;
+  check(Math.abs(root.querySelector('article').getBoundingClientRect().bottom - bottom()) < 1, 'bottom aligned');
+  const append = id => {
+    state.messages.push({id,role:'assistant',text:'reply '.repeat(250)});
+    emit('history');
+  };
+  append('two');
+  check(root.scrollTop > 0 && Math.abs(root.querySelector('article:last-child').getBoundingClientRect().bottom - bottom()) < 1, 'follow appended history');
+  root.scrollTop -= 30;
+  const top = root.scrollTop;
+  append('three');
+  check(root.scrollTop === top, 'preserve scroll just above bottom');
+});
+
+browser('renders a playable Ogg Opus attachment with native controls', async () => {
+  // 100 ms of mono silence encoded with ffmpeg/libopus.
+  const ogg = 'T2dnUwACAAAAAAAAAAC/ENu7AAAAALAVpJUBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAL8Q27sBAAAAcfe68wE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABPgTAAAAAAAAvxDbuwIAAAAHXMtUBgMDAwMDA/j//vj//vj//vj//vj//vj//g==';
+  const file = {id:'voice', name:'voice.ogg', type:'audio/ogg'};
+  ctx.api = {download:async () => new Blob([Uint8Array.from(atob(ogg), c => c.charCodeAt(0))])};
+  state.messages = [{id:'reply',role:'assistant',files:[file]}];
+  const dispose = mountTranscript(root, ctx);
+  await button('Play audio').onclick();
+  const player = root.querySelector('audio');
+  check(player?.controls, 'native controls');
+  const response = await fetch(player.src);
+  check(response.headers.get('Content-Type') === 'audio/ogg', 'Ogg media type');
+  const decoder = new OfflineAudioContext(1, 4800, 48000);
+  const decoded = await decoder.decodeAudioData(await response.arrayBuffer());
+  check(decoded.duration > 0, 'decodable voice note');
+  dispose();
+});
+
+browser('uses the visible firstUnreadId before readId and count', () => {
+  Object.assign(state.current, {firstUnreadId:'6',readId:'1',unread:1});
+  state.messages = Array.from({length:20}, (_,i) => ({id:String(i),role:'assistant',text:'Answer'}));
+  mountTranscript(root, ctx);
+  const target = root.querySelector('.turn-unread')?.parentNode;
+  check(target?.dataset.id === '6', 'server boundary');
+  check(Math.abs(target.getBoundingClientRect().top - root.getBoundingClientRect().top - 8) < 1, 'jump to boundary');
+});
+
+browser('no unread divider or jump for outgoing, system and tool-only history', () => {
+  Object.assign(state.current, {firstUnreadId:'1',unread:1});
+  state.messages = [
+    {id:'1',role:'user',text:'Question'},
+    {id:'2',role:'system',text:'System'},
+    {id:'3',role:'tool',text:'Output'},
+    {id:'4',role:'assistant',toolCalls:['lookup']},
+  ];
+  mountTranscript(root, ctx);
+  check(!root.querySelector('.turn-unread'), 'no incoming replies');
+});
+
 browser('compact rows share the full transcript width with streaming text', () => {
   root.style.width = '1400px';
   state.messages = ['user','assistant'].map(role => ({id:role, role, text:'Line'}));
@@ -135,6 +191,8 @@ browser('scrolls to first unread, keeps a reading anchor on prepend, and targets
   state.current.readId = '4';
   state.before = '0';
   state.messages = Array.from({length:20}, (_, i) => ({id:String(i), role:'user', text:'Line ' + i}));
+  state.messages[6] = {id:'6',role:'assistant',toolCalls:['lookup'],text:'  '};
+  state.messages[7].role = 'assistant';
   ctx.loadOlder = async () => {
     state.messages.unshift({id:'older', role:'assistant', text:'Earlier'});
     state.before = null;
@@ -143,7 +201,7 @@ browser('scrolls to first unread, keeps a reading anchor on prepend, and targets
   mountTranscript(root, ctx);
   const turn = id => root.querySelector(`[data-id="${id}"]`);
   const y = node => node.getBoundingClientRect().top - root.getBoundingClientRect().top;
-  check(y(turn(5)) >= 0 && y(turn(5)) < 100 && turn(5).innerText.includes('First unread'), 'first unread');
+  check(y(turn(7)) >= 0 && y(turn(7)) < 100 && turn(7).innerText.includes('First unread'), 'first unread');
   state.current.unread = false;
   state.current.readId = '19';
   emit('sessions');
@@ -406,10 +464,17 @@ browser('Office previews are inert text and never fetch a document for embedding
 
 browser('locates the unread boundary by count when the read marker is unavailable', () => {
   state.current.unread = 2;
-  state.messages = Array.from({length:6}, (_, i) => ({id:String(i), role:'user', text:'Item ' + i}));
+  state.messages = [
+    {id:'1',role:'assistant',text:'First'},
+    {id:'2',role:'system',text:'System'},
+    {id:'3',role:'assistant',toolCalls:['read_file']},
+    {id:'4',role:'user',text:'Question'},
+    {id:'5',role:'assistant',files:[{name:'file.txt'}]},
+    {id:'6',role:'user',text:'Thanks'},
+  ];
   mountTranscript(root, ctx);
   const unread = () => root.querySelector('.turn-unread')?.parentNode.dataset.id;
-  check(unread() === '4', 'two unread messages');
+  check(unread() === '1', 'count only visible incoming replies');
   state.current.unread = 1;
   state.current.readId = '5';
   const all = state.messages;

@@ -35,6 +35,7 @@ export function conversations(sessions, activity, view, now) {
 
 // Cursors and message IDs are opaque. A page may end exactly on the read marker.
 export async function firstUnread(api, session, cancelled = () => false) {
+  if (session.firstUnreadId) return session.firstUnreadId;
   const { id, lastId, readId, unread } = session;
   if (lastId && (unread === 1 || readId === lastId)) return lastId;
   const seen = new Set();
@@ -133,7 +134,7 @@ export function mountNavigation(root, ctx) {
   input.autocomplete = 'off';
   const scope = select('Search scope', [['all', 'Titles and messages'], ['title', 'Titles'],
     ['message', 'Messages'], ['session', 'This conversation']]);
-  const clear = button('Clear', clearSearch);
+  const clear = button('×', clearSearch, 'nav-clear');
   clear.setAttribute('aria-label', 'Clear search');
   const advanced = element('details', 'nav-advanced', element('summary', '', 'Advanced search'), tabs, scope, controls, summary);
   const search = element('form', 'nav-search', element('div', '', input, clear), advanced);
@@ -227,7 +228,9 @@ export function mountNavigation(root, ctx) {
   function options(s) {
     const heading = element('h2', '', 'Conversation options');
     heading.id = 'nav-name';
-    const cancel = button('Cancel', () => dialog.close());
+    const cancel = button('×', () => dialog.close());
+    cancel.setAttribute('aria-label', 'Close');
+    dialog.setAttribute('closedby', 'any');
     const error = element('p', '');
     error.setAttribute('role', 'alert');
     const actions = element('div', 'nav-actions');

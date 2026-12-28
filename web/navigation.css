@@ -38,7 +38,9 @@
   display: flex;
   align-items: center;
 }
-#navigation .nav-search > div { gap: .25rem; }
+#navigation .nav-search > div { position: relative; }
+#navigation .nav-search input { padding-right: 2.75rem; }
+#navigation .nav-search input::-webkit-search-cancel-button { display: none; }
 #navigation .nav-search input::placeholder { color: var(--muted); opacity: 1; }
 #navigation .nav-advanced summary {
   cursor: pointer;
@@ -47,7 +49,14 @@
   color: var(--teal);
 }
 #navigation .nav-controls { margin-top: .4rem; }
-#navigation .nav-search button { min-width: 4.5rem; background: var(--soft); color: var(--teal); }
+#navigation .nav-search .nav-clear {
+  position: absolute;
+  right: 0;
+  width: 2.75rem;
+  padding: 0;
+  font-size: 1.25rem;
+  color: var(--teal);
+}
 #navigation .nav-tabs {
   margin-bottom: .4rem;
   border-radius: .8rem;

@@ -42,6 +42,16 @@ async function client(width) {
 }
 try {
   const desktop = await client(1200);
+  for (const trigger of ['#settings', '.nav-row button[aria-haspopup=dialog]', '#inbox']) {
+    await desktop.locator(trigger).first().click();
+    const modal = desktop.locator('dialog[open]');
+    await modal.waitFor({timeout:3000});
+    assert.equal(await modal.locator('button[aria-label=Close]').first().textContent({timeout:3000}), '×');
+    await modal.locator('h2,h3').first().click({timeout:3000});
+    assert.equal(await modal.count(), 1);
+    await desktop.mouse.click(3,3);
+    assert.equal(await modal.count(), 0, trigger);
+  }
   await desktop.fill('#compose textarea', '/schedule');
   assert.equal(await desktop.locator('.act-suggestions button').first().getAttribute('data-name', {timeout:2500}), '/schedule');
   await desktop.press('#compose textarea', 'Enter');

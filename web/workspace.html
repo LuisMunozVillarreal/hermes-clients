@@ -50,32 +50,35 @@
   </main>
   <div id="desk" hidden>
     <aside id="rail">
-      <div class="bar"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg><h1>Chats</h1>
-        <button id="inbox" title="Activity and requests" aria-label="Activity and requests">Activity</button></div>
-      <button id="start" class="primary">＋ New chat</button>
-      <nav id="navigation" aria-label="Chats"></nav>
+      <div class="pane-body">
+        <div class="bar"><h1>Chats</h1><button id="start" class="primary">＋ New chat</button></div>
+        <nav id="navigation" aria-label="Chats"></nav>
+        <button id="archive" hidden>Calls &amp; SMS</button>
+      </div>
       <div class="bar lower">
         <span id="connection" role="status"></span>
-        <button id="archive" hidden>Calls &amp; SMS</button>
-        <button id="settings">Settings</button>
+        <button id="inbox" title="Activity and requests" aria-label="Activity and requests">Activity</button>
+        <button id="settings" title="Settings" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2h4l.6 2.6 2 .9L19 4l2 3.5-2 2v5l2 2L19 20l-2.4-1.5-2 .9L14 22h-4l-.6-2.6-2-.9L5 20l-2-3.5 2-2v-5l-2-2L5 4l2.4 1.5 2-.9Z"/><circle cx="12" cy="12" r="3"/></svg><span>Settings</span></button>
       </div>
     </aside>
     <main id="thread">
-      <div class="bar top">
-        <button id="back" aria-label="Back to chats">‹</button>
-        <h1 dir="auto" id="title">New chat</h1>
-        <button id="model-effort" hidden></button>
-        <button id="global" aria-label="Open activity centre">Activity</button>
-        <button id="reload" title="Refresh" aria-label="Refresh">↻</button>
-        <button id="commands" title="Command palette (Ctrl+K)" aria-label="Command palette">/</button>
+      <div class="pane-body">
+        <div class="bar top">
+          <button id="back" aria-label="Back to chats">‹</button>
+          <h1 dir="auto" id="title">New chat</h1>
+          <button id="model-effort" hidden></button>
+          <button id="global" aria-label="Open activity centre">Activity</button>
+          <button id="reload" title="Refresh" aria-label="Refresh">↻</button>
+          <button id="commands" title="Command palette (Ctrl+K)" aria-label="Command palette">/</button>
+        </div>
+        <section id="activity" aria-label="Activity"></section>
+        <section id="transcript" aria-label="Messages" tabindex="0"></section>
+        <div id="typing" role="status" hidden>Hermes is typing…</div>
       </div>
-      <section id="activity" aria-label="Activity"></section>
-      <section id="transcript" aria-label="Messages" tabindex="0"></section>
-      <div id="typing" role="status" hidden>Hermes is typing…</div>
       <section id="compose" aria-label="Compose a message"></section>
     </main>
   </div>
-  <dialog id="preferences" aria-labelledby="preferences-title">
+  <dialog closedby="any" id="preferences" aria-labelledby="preferences-title">
     <form method="dialog" class="bar"><h2 id="preferences-title">Settings</h2><button aria-label="Close">×</button></form>
     <h3>Quick voice</h3>
     <label class="pause">Send after <input id="voice-silence" aria-label="Seconds of silence before auto-send" type="number" min="1" max="30" required value="3" disabled> seconds of silence</label>

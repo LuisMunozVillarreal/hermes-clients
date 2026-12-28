@@ -1,5 +1,6 @@
 #transcript {
   overflow-y: auto;
+  align-content: safe end;
   overflow-anchor: none;
   padding-inline: .5rem;
   overscroll-behavior: contain;

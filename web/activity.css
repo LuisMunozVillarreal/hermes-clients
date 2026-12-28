@@ -13,6 +13,9 @@
   gap: .4rem;
   flex-wrap: wrap;
 }
+@media (width > 740px) {
+  #activity > .act-row { display: none; }
+}
 #activity > .act-row {
   flex-wrap: nowrap;
   padding: .2rem .7rem;
