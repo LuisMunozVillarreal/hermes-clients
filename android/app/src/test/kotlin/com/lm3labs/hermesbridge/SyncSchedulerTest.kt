@@ -20,12 +20,25 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+// Hold the request in WorkManager's queue for cancellation and replacement tests.
+internal fun SyncScheduler.queueManualForTest(parentAttempt: String? = null) =
+    scheduleManual(parentAttempt, initialDelayMillis = java.util.concurrent.TimeUnit.HOURS.toMillis(1))
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SyncSchedulerTest {
     private lateinit var context: Context
     private lateinit var workManager: WorkManager
     private lateinit var scheduler: SyncScheduler
+
+    @Test fun `manual sync can probe the receiver without Android validating internet access`() {
+        scheduler.reconcile(true)
+        val hourly = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()
+        assertEquals(androidx.work.NetworkType.CONNECTED, hourly.constraints.requiredNetworkType)
+
+        val manual = scheduler.workInfo(scheduler.queueManualForTest())!!
+        assertEquals(androidx.work.NetworkType.NOT_REQUIRED, manual.constraints.requiredNetworkType)
+    }
 
     @Test fun `due work without confirmation refuses mutation and preserves the queued request`() = kotlinx.coroutines.runBlocking {
         scheduler.reconcile(true)
@@ -120,7 +133,7 @@ class SyncSchedulerTest {
             override fun decrypt(envelope: String) = envelope
         })
         val scheduler = SyncScheduler(context, history)
-        val id = scheduler.scheduleManual("previous-attempt")
+        val id = scheduler.queueManualForTest("previous-attempt")
         scheduler.cancelManual(id)
         val attempt = history.list().single()
         assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), attempt["outcome"])
@@ -135,8 +148,8 @@ class SyncSchedulerTest {
             override fun decrypt(envelope: String) = envelope
         })
         val scheduler = SyncScheduler(context, history)
-        scheduler.scheduleManual()
-        scheduler.scheduleManual()
+        scheduler.queueManualForTest()
+        scheduler.queueManualForTest()
         assertEquals(2, history.list().size)
         assertEquals(kotlinx.serialization.json.JsonPrimitive("cancelled"), history.list().last()["outcome"])
     }
@@ -207,8 +220,8 @@ class SyncSchedulerTest {
 
     @Test
     fun `manual sync replaces previous work and returns the observable request ID`() {
-        val first = scheduler.scheduleManual()
-        val second = scheduler.scheduleManual()
+        val first = scheduler.queueManualForTest()
+        val second = scheduler.queueManualForTest()
         assertTrue(first != second)
         assertEquals(WorkInfo.State.ENQUEUED, workManager.getWorkInfoById(second).get()!!.state)
         assertEquals(second, scheduler.currentManualWorkId())
@@ -216,8 +229,8 @@ class SyncSchedulerTest {
 
     @Test
     fun `cancel manual sync cancels only the captured request and clears its ID`() {
-        val first = scheduler.scheduleManual()
-        val second = scheduler.scheduleManual()
+        val first = scheduler.queueManualForTest()
+        val second = scheduler.queueManualForTest()
 
         scheduler.cancelManual(first)
 

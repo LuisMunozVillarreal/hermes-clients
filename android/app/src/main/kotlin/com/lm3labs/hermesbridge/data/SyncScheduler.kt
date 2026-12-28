@@ -37,13 +37,15 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
         }
     }
 
-    fun scheduleManual(parentAttempt: String? = null): UUID = synchronized(scheduleLock) {
+    fun scheduleManual(parentAttempt: String? = null, initialDelayMillis: Long = 0): UUID = synchronized(scheduleLock) {
         if (com.lm3labs.hermesbridge.archive.BridgeOperation.shared.isMutating)
             throw com.lm3labs.hermesbridge.archive.ArchiveFailure(com.lm3labs.hermesbridge.archive.ArchiveError.BUSY)
         currentManualWorkId()?.let { cancelManual(it) }
+        // CONNECTED can hold work until Android validates public internet access,
+        // or stop it during VPN handoff. Let ArchiveSession probe the private route.
         val request = OneTimeWorkRequestBuilder<CallLogSyncWorker>()
+            .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
             .setInputData(androidx.work.workDataOf("trigger" to if (parentAttempt == null) "manual" else "retry_remaining", "parent_attempt" to parentAttempt))
-            .setConstraints(constraints)
             .build()
         val attempt = history.queueWork(request.id.toString(), if (parentAttempt == null) "manual" else "retry_remaining",
             SyncConfigStore(context).loadMeta()?.baseOrigin ?: "Not configured", parentAttempt)
