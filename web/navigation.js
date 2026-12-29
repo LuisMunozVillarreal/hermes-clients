@@ -27,7 +27,9 @@ const chatLabels = {all:'chats', open:'open chats', closed:'closed chats', snooz
 
 const archiveUnknown = s => s.threadId && typeof s.discordArchived !== 'boolean';
 
-function matchesView(s, activity, { tab = 'all', folder, filter }, now) {
+const defaultTab = 'open';
+
+function matchesView(s, activity, { tab = defaultTab, folder, filter }, now) {
   if (folder && s.folder !== folder) return false;
   if (tab === 'discord archived' && s.discordArchived !== true) return false;
   const closed = s.closed || s.discordArchived === true;
@@ -529,8 +531,7 @@ export function mountNavigation(root, ctx) {
       folder.replaceChildren(new Option('All folders', ''), ...names.map(name => new Option(name, name)));
       if (folders.includes(selected)) folder.value = selected;
     }
-    // Search across all chats unless a status was chosen explicitly.
-    const status = tab ?? 'all';
+    const status = tab ?? defaultTab;
     for (const btn of tabs.children) btn.setAttribute('aria-pressed', btn.textContent.toLowerCase() === status);
     clearTimeout(wakeTimer);
     const time = now();
