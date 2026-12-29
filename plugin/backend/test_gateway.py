@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from companion.gateway import Gateway
+from plugin.backend.gateway import Gateway
 
 
 def event(kind, session="root", **payload):
@@ -26,7 +26,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.connections = []
         self.snapshot = dict(session_id="root", stored_session_id="root", running=False,
                              subscription_id="watch", execution_generation=9)
-        self.enterContext(patch("companion.gateway._connect", self.connect))
+        self.enterContext(patch("plugin.backend.gateway._connect", self.connect))
         self.gateway = Gateway(self.authority, self.events.append)
         self.gateway.listeners.append(self.raw.append)
         self.addAsyncCleanup(self.gateway.close)
@@ -275,9 +275,9 @@ class InstalledAuthorityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env = {"HOME": directory, "HERMES_HOME": directory, "TMPDIR": directory,
                    "PATH": os.defpath, "HERMES_DISABLE_LAZY_INSTALLS": "1",
-                   "PYTHONPATH": os.pathsep.join((str(Path(__file__).resolve().parents[1]), str(root)))}
+                   "PYTHONPATH": os.pathsep.join((str(Path(__file__).resolve().parents[2]), str(root)))}
             result = subprocess.run([sys.executable, "-B", "-c",
-                                     "from companion.test_gateway import asyncio, _smoke; asyncio.run(_smoke())"],
+                                     "from plugin.backend.test_gateway import asyncio, _smoke; asyncio.run(_smoke())"],
                                     cwd=directory, env=env, capture_output=True, text=True, timeout=45)
             self.assertEqual(result.returncode, 0, result.stderr[-3500:])
 
@@ -302,7 +302,7 @@ async def _smoke():
     sys.addaudithook(fixture_only)
     from gateway import session_finite
     from gateway.session_authority import initialize_session_authority
-    from companion.activity import ActivityService
+    from plugin.backend.activity import ActivityService
     from persistence.core.identity import SessionId
     from persistence.conversation.lineage import CompressionChild
     from persistence.conversation.messages import NewMessage

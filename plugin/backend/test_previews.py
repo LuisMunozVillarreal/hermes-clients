@@ -10,8 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from companion.media import Media
-from companion.previews import preview
+from plugin.backend.media import Media
+from plugin.backend.previews import preview
 
 
 def two_pages():
@@ -139,7 +139,7 @@ class PreviewTest(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(shutil.which("pdftoppm"), "PDF previews need Poppler")
     async def test_pdf_timeout_and_output_cap(self):
         item = await self.item("example.pdf", two_pages())
-        with patch("companion.previews.MAX_PNG", 32), self.assertRaises(ValueError):
+        with patch("plugin.backend.previews.MAX_PNG", 32), self.assertRaises(ValueError):
             await preview(item, 1)
-        with patch("companion.previews.PDF_TIMEOUT", 0), self.assertRaises(RuntimeError):
+        with patch("plugin.backend.previews.PDF_TIMEOUT", 0), self.assertRaises(RuntimeError):
             await preview(item, 1)

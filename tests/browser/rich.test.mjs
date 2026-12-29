@@ -2,7 +2,7 @@ import {before, after, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
-import {chromium} from 'playwright-core';
+import {chromium} from './driver.mjs';
 
 const origin = 'https://appassets.androidplatform.net';
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
@@ -27,7 +27,7 @@ async function render(t, text) {
       body: '<!doctype html><link href="rich.css" rel="stylesheet"><main></main>'});
     const path = url.slice(origin.length);
     if (url.startsWith(origin + '/') && /^\/(rich\.(css|js)|vendor\/(highlight|markdown|diagram|math)\.js)$/.test(path)) {
-      const file = new URL('../web' + path, import.meta.url);
+      const file = new URL('../../web' + path, import.meta.url);
       return route.fulfill({body: existsSync(file) ? await readFile(file) : '',
         contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css'});
     }
@@ -362,8 +362,8 @@ test('standalone HTML documents use the same opt-in sandbox as fences', async t 
 });
 
 test('notices include all runtime packages, including pre-bundled dependencies', async () => {
-  const notices = await readFile(new URL('../web/vendor/NOTICES.txt', import.meta.url), 'utf8');
-  const lock = JSON.parse(await readFile(new URL('./package-lock.json', import.meta.url), 'utf8'));
+  const notices = await readFile(new URL('../../web/vendor/NOTICES.txt', import.meta.url), 'utf8');
+  const lock = JSON.parse(await readFile(new URL('../../web/build/package-lock.json', import.meta.url), 'utf8'));
   for (const [path, {dev, version}] of Object.entries(lock.packages)) {
     if (!path || dev) continue;
     const pkg = path.replace(/^node_modules\//, '');

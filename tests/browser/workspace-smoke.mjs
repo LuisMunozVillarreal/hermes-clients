@@ -1,5 +1,5 @@
 // Invoked by tools/workspace_smoke.py with an isolated disposable workspace.
-import { chromium } from 'playwright-core';
+import { chromium } from './driver.mjs';
 import assert from 'node:assert/strict';
 const origin = process.env.WEBAPP;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);

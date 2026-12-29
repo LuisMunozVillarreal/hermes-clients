@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
-from companion.discord_archive import DiscordArchive
+from plugin.backend.discord_archive import DiscordArchive
 
 try:
     from discord import ForumChannel, TextChannel
@@ -152,7 +152,7 @@ class DiscordArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.channel(88)
         self.channels[88].archived_threads = Mock(side_effect=slow)
         known = {"101", "102"}
-        with patch("companion.discord_archive._WAIT_SECONDS", 0.01):
+        with patch("plugin.backend.discord_archive._WAIT_SECONDS", 0.01):
             self.assertEqual(await self.archive.statuses(known), {"101": True})
             self.assertEqual(await self.archive.statuses(known), {"101": True})
             release.set()
@@ -173,7 +173,7 @@ class DiscordArchiveTests(unittest.IsolatedAsyncioTestCase):
 
         self.channels[88].archived_threads = slow
         self.archive._expires = 0
-        with patch("companion.discord_archive._WAIT_SECONDS", 0.01):
+        with patch("plugin.backend.discord_archive._WAIT_SECONDS", 0.01):
             self.assertEqual(await self.archive.statuses(known), {"101": True, "102": True})
             release.set()
             assert self.archive._scan is not None
@@ -193,7 +193,7 @@ class DiscordArchiveTests(unittest.IsolatedAsyncioTestCase):
 
         self.channel(89)
         self.channels[89].archived_threads = slow
-        with patch("companion.discord_archive._WAIT_SECONDS", 0.01):
+        with patch("plugin.backend.discord_archive._WAIT_SECONDS", 0.01):
             self.assertEqual(await self.archive.statuses({"101": "89", "102": None}), {"101": True})
             await self.archive.close()
             self.assertTrue(cancelled.is_set())

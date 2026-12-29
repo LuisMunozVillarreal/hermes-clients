@@ -51,12 +51,12 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
 
 ```sh
-(cd rich-build && npm ci --ignore-scripts)
+(cd web/build && npm ci --ignore-scripts)
 (cd desktop && npm ci)
-node --test --test-concurrency=2 desktop/*.test.cjs web/*.test.mjs rich-build/*.test.mjs tools/composer.browser.mjs
+node --test --test-concurrency=2 desktop/*.test.cjs web/*.test.mjs tests/browser/*.test.mjs
 (cd desktop && npm run smoke -- --xvfb)
 export HERMES_DISABLE_LAZY_INSTALLS=1 HERMES_CLIENTS_TEST_HERMES="$HERMES_REPO"
-"$HERMES_REPO/venv/bin/python" -B -m unittest discover -s companion -t .
+"$HERMES_REPO/venv/bin/python" -B -m unittest discover -s plugin/backend -t .
 "$HERMES_REPO/venv/bin/python" -B tools/workspace_smoke.py
 android/gradlew -p android --max-workers=2 test assembleDebug lintSandboxDebug lintProductionDebug
 for flavor in production sandbox; do

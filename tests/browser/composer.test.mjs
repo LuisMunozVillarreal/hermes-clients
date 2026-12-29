@@ -1,12 +1,10 @@
-// Install the pinned browser driver with npm ci in rich-build first.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import { chromium } from './driver.mjs';
 import { test, before, after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
-const { chromium } = createRequire(new URL('../rich-build/package.json', import.meta.url))('playwright-core');
 let browser;
 before(async () => {
   const chrome = execFileSync('sh', ['-c', 'command -v google-chrome || command -v chromium || true'], { encoding: 'utf8' }).trim();
@@ -27,7 +25,7 @@ async function fixture(t) {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main id="compose"></main>' });
     if (!['/composer.css', '/composer.js', '/outbox.js', '/activity.js'].includes(path)) return route.abort();
-    const asset = fileURLToPath(new URL(`../web${path}`, import.meta.url));
+    const asset = fileURLToPath(new URL(`../../web${path}`, import.meta.url));
     return existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
   await page.goto('https://clients.test/');
@@ -161,12 +159,13 @@ async function mountFixture(page) {
 
 test('desktop chat aligns the title, controls and footer as the draft grows', async t => {
   const page = await mounted(t);
-  const asset = name => readFileSync(new URL(`../web/${name}`, import.meta.url), 'utf8');
+  const asset = name => readFileSync(new URL(`../../web/${name}`, import.meta.url), 'utf8');
   for (const name of ['workspace', 'navigation', 'transcript', 'titlebar']) {
     await page.addStyleTag({ content: asset(`${name}.css`) });
   }
   await page.evaluate(html => {
     const desk = new DOMParser().parseFromString(html, 'text/html').getElementById('desk');
+    window.bridgeHost = { customWindowControls: false };
     desk.hidden = false;
     document.body.append(desk);
     desk.querySelector('#compose').replaceWith(document.querySelector('#compose'));
@@ -214,7 +213,7 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
 
 test('the activity picker stays beside the mic across composer remounts', async t => {
   const page = await mounted(t);
-  await page.addStyleTag({ path: fileURLToPath(new URL('../web/activity.css', import.meta.url)) });
+  await page.addStyleTag({ path: fileURLToPath(new URL('../../web/activity.css', import.meta.url)) });
   await page.evaluate(async () => {
     cleanup();
     document.body.insertAdjacentHTML('afterbegin', '<button id="model-effort" hidden></button><div id="activity"></div>');
@@ -414,7 +413,7 @@ test('a turn ending during voice upload downgrades that send to queue', async t 
 
 test('recording controls share the mic row at phone and desktop widths', async t => {
   const page = await mounted(t);
-  await page.addStyleTag({ path: fileURLToPath(new URL('../web/workspace.css', import.meta.url)) });
+  await page.addStyleTag({ path: fileURLToPath(new URL('../../web/workspace.css', import.meta.url)) });
   await page.evaluate(() => {
     cleanup();
     document.body.insertAdjacentHTML('afterbegin', '<button id="model-effort">long-model-name · high</button>');

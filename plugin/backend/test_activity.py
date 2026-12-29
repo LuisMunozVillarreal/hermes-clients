@@ -2,7 +2,7 @@
 
 import unittest
 
-from companion.activity import ActivityService
+from plugin.backend.activity import ActivityService
 
 
 class Gateway:

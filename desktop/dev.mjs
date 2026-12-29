@@ -35,7 +35,7 @@ export async function startDev({ entry = '.', args = [] } = {}) {
     const renderer = relative(web, file);
     let update;
     if (!local.includes(sep) && /\.(cjs|html|png)$/.test(local) && !/^(dev-fixture|smoke)\.|\.test\./.test(local)) update = 3;
-    else if (!renderer.startsWith('..') && !/\.test\.|^\./.test(renderer)) update = event === 'change' && file.endsWith('.css') ? 1 : 2;
+    else if (!renderer.startsWith('..') && !renderer.startsWith(`build${sep}`) && !/\.test\.|^\./.test(renderer)) update = event === 'change' && file.endsWith('.css') ? 1 : 2;
     else return;
     pending = Math.max(pending, update);
     clearTimeout(timer);
