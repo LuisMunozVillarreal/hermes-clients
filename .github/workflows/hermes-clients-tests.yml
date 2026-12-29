@@ -60,8 +60,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          # Only one main-branch job populates the shared Gradle cache.
-          cache-read-only: ${{ github.event_name != 'push' || matrix.task != 'testProductionDebugUnitTest' }}
+          # One writer per ref. A PR cache stays scoped to its merge ref.
+          cache-read-only: ${{ matrix.task != 'testProductionDebugUnitTest' }}
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -72,8 +72,22 @@ jobs:
           python-version: '3.12'
       - name: Install Android platform, build tools and NDK
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      # Robolectric downloads Android images itself, outside Gradle's cache.
+      - uses: actions/cache/restore@v4
+        if: startsWith(matrix.task, 'test')
+        id: images
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-images-${{ hashFiles('android/app/build.gradle.kts') }}
       - name: Run ${{ matrix.task }}
+        env:
+          JAVA_TOOL_OPTIONS: ${{ startsWith(matrix.task, 'test') && '-Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2' || '' }}
         run: ./gradlew --build-cache ${{ matrix.task }}
+      - uses: actions/cache/save@v4
+        if: matrix.task == 'testProductionDebugUnitTest' && steps.images.outputs.cache-hit != 'true'
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: ${{ steps.images.outputs.cache-primary-key }}
       - name: Verify calls/SMS/VPN APK scope
         if: startsWith(matrix.task, 'assemble')
         env:

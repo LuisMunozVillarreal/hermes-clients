@@ -105,7 +105,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' || matrix.shard != 'setup' }}
+          cache-read-only: ${{ matrix.shard != 'setup' }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
