@@ -291,6 +291,22 @@ function bind(win, state) {
       case 'q': event.preventDefault(); return app.quit();
     }
   });
+  if (linux) {
+    const syncMaximized = () => {
+      if (isWorkspace(page.getURL())) page.send('bridge:maximized', win.isMaximized());
+    };
+    page.on('did-finish-load', syncMaximized);
+    win.on('maximize', syncMaximized);
+    win.on('unmaximize', syncMaximized);
+    on('window', id => {
+      if (!win.isFocused() || state.panel) return;
+      switch (id) {
+        case 'minimize': return win.minimize();
+        case 'maximize': return win.isMaximized() ? win.unmaximize() : win.maximize();
+        case 'close': return win.close();
+      }
+    });
+  }
   on('menu', id => {
     if (!win.isFocused() || state.panel) return;
     switch (id) {
@@ -310,7 +326,7 @@ function bind(win, state) {
 function createWindow(floating = false, hidden = false, entry = workspace, resume = null) {
   const win = new BrowserWindow({
     title: 'Hermes Clients', icon, titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#121419', symbolColor: '#eceef6', height: 38 },
+    titleBarOverlay: linux ? false : { color: '#121419', symbolColor: '#eceef6', height: 38 },
     width: floating ? 430 : 1080, height: floating ? 610 : 760,
     minWidth: 340, minHeight: 360, alwaysOnTop: floating, resizable: true, show: !hidden,
     webPreferences: {

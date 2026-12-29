@@ -13,6 +13,18 @@ if (dev) ipcRenderer.on('bridge:css', () => {
 if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/workspace.html') {
   // Do not expose a command API or accept IDs supplied by the page.
   document.addEventListener('DOMContentLoaded', () => {
+    if (process.platform === 'linux') {
+      for (const id of ['minimize', 'maximize', 'close']) {
+        document.getElementById(`desktop-${id}`)?.addEventListener('click', event => {
+          if (event.isTrusted) ipcRenderer.send('bridge:window', id);
+        });
+      }
+      ipcRenderer.on('bridge:maximized', (_, maximized) => {
+        const button = document.getElementById('desktop-maximize');
+        button.title = button.ariaLabel = maximized ? 'Restore' : 'Maximize';
+        button.toggleAttribute('data-maximized', maximized);
+      });
+    }
     for (const id of ['settings', 'activity', 'pin', 'quit']) {
       document.getElementById(`desktop-${id}`)?.addEventListener('click', event => {
         if (event.isTrusted && event.currentTarget.closest('#desktop-actions:popover-open')) {
@@ -32,6 +44,7 @@ if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/work
   });
   ipcRenderer.on('bridge:action', (_, action) => deliver(action));
   contextBridge.exposeInMainWorld('bridgeHost', {
+    customWindowControls: process.platform === 'linux',
     ...(dev && {
       resume: () => ipcRenderer.invoke('bridge:resume'),
       remember: credentials => ipcRenderer.send('bridge:remember', credentials),
