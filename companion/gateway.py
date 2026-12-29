@@ -58,7 +58,7 @@ def _connect(authority, transport):
 
     # The host authenticates the workspace. Bind its owner to this instance
     # and profile only, without the dashboard's cross-profile host grant.
-    identity = {"provider": "server-internal", "user_id": "bridge",
+    identity = {"provider": "server-internal", "user_id": "bridge",  # Stable principal for prior receipts.
                 "profile_id": authority.profile_id, "instance_id": authority.instance_id,
                 "capabilities": ["session:create", "session:read", "session:submit",
                                  "session:control", "session:approve", "session:respond"]}
@@ -87,7 +87,7 @@ def _result(frame):
 
 
 def _encoded(file):
-    # Only Media.get records reach here. Never pass Bridge paths to the agent.
+    # Only Media.get records reach here. Never pass client paths to the agent.
     try:
         path = Path(file["path"])
         size = file["size"]

@@ -19,14 +19,14 @@ test('selecting Conversations goes straight to the full client in the current ta
     __HERMES_PLUGINS__: {register(name, render) { assert.equal(name, manifest.name); render(); }},
   };
   runInNewContext(asset(manifest.entry), {window});
-  assert.deepEqual(opened, ['/api/plugins/hermes-bridge/ui/workspace.html']);
+  assert.deepEqual(opened, ['/api/plugins/hermes-clients/ui/workspace.html']);
   assert.equal(manifest.label, 'Conversations');
 });
 
 test('plugin workspace loads nested assets and the browser sends its Webapp cookie and Origin', async t => {
-  const plugin = '/api/plugins/hermes-bridge';
+  const plugin = '/api/plugins/hermes-clients';
   const ui = plugin + '/ui/';
-  const profile = mkdtempSync(join(tmpdir(), 'bridge-login-'));
+  const profile = mkdtempSync(join(tmpdir(), 'clients-login-'));
   t.after(() => rmSync(profile, {recursive:true, force:true}));
   const requests = [];
   const server = createServer((req, res) => {
@@ -42,7 +42,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
       res.end(readFileSync(new URL(name, import.meta.url), 'utf8') + '<script type="module" src="./probe.js"></script>');
     } else if (name === 'probe.js') {
       res.setHeader('Content-Type', 'text/javascript');
-      res.end(`import {BridgeClient} from './client.js';
+      res.end(`import {WorkspaceClient} from './client.js';
         const field = id => document.getElementById(id);
         const origin = field('origin');
         const key = field('key');
@@ -74,7 +74,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
           });
           check(!field('login').hidden && !field('join').disabled, 'manual plugin sign-in');
           check(field('problem').textContent.includes('Sign in'), 'Webapp sign-in prompt');
-          await new BridgeClient(location.origin).post('/presence', {}).catch(() => {});
+          await new WorkspaceClient(location.origin).post('/presence', {}).catch(() => {});
           document.body.textContent = 'passed';
         } catch (error) { document.body.textContent = error.message; }`);
     } else if (/^(?:[a-z]+|vendor\/markdown)\.(?:js|css)$/.test(name)) {

@@ -1,4 +1,4 @@
-"""Read-only Webapp session history. Bridge owns only presentation metadata."""
+"""Read-only Webapp session history. Hermes Clients owns only presentation metadata."""
 
 import asyncio
 import hashlib

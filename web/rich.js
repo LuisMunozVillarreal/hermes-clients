@@ -357,12 +357,12 @@ function parse(text) {
 const mounted = new WeakMap();
 export function renderRich(element, text) {
   mounted.get(element)?.();
-  element.classList.add('bridge-rich');
+  element.classList.add('clients-rich');
   const dispose = () => {
     if (mounted.get(element) !== dispose) return;
     mounted.delete(element);
     element.replaceChildren();
-    element.classList.remove('bridge-rich');
+    element.classList.remove('clients-rich');
   };
   mounted.set(element, dispose);
   const fragment = document.createDocumentFragment();

@@ -3,7 +3,9 @@ package com.lm3labs.hermesbridge.conversations
 import java.net.URI
 
 internal object WorkspacePolicy {
-    const val API_PATH = "/api/plugins/hermes-bridge/v1"
+    private const val PLUGIN_PATH = "/api/plugins/hermes-clients"
+    const val API_PATH = "$PLUGIN_PATH/v1"
+    const val UI_PATH = "$PLUGIN_PATH/ui/workspace.html"
 
     fun external(url: String): Boolean {
         if (url.length !in 1..8192) return false

@@ -3,7 +3,27 @@
 const fs = require('node:fs');
 const { dirname, join } = require('node:path');
 
-function launchers(entries) {
+// Never register a second copy alongside a previous installation. Only an
+// explicit disable removes entries, and only when their contents still match.
+function withLegacy(current, legacy, paths) {
+  return {
+    enabled: () => current.enabled() || legacy.enabled(),
+    set(on) {
+      if (!on) {
+        current.set(false);
+        legacy.set(false);
+      } else if (!current.enabled() && !legacy.enabled()) {
+        if (paths.some(path => fs.lstatSync(path, { throwIfNoEntry: false }))) {
+          throw Error('Conflicting previous shortcut');
+        }
+        current.set(true);
+      }
+    },
+  };
+}
+
+function launchers(entries, previous) {
+  if (previous) return withLegacy(launchers(entries), launchers(previous), previous.map(([path]) => path));
   const matches = ([path, data]) => {
     try { return fs.lstatSync(path).isFile() && fs.readFileSync(path, 'utf8') === data; }
     catch { return false; }
@@ -39,10 +59,12 @@ function desktopArg(path) {
 function integrations({ platform, exe, app, env, home, shell }) {
   if (platform === 'win32') {
     const base = join(env.APPDATA || join(home, 'AppData/Roaming'), 'Microsoft/Windows');
-    function shortcut(path, flag) {
+    function shortcut(path, flag, previous) {
+      if (previous) return withLegacy(shortcut(path, flag), shortcut(previous, flag), [previous]);
       const args = (app ? `"${app}" ` : '') + flag;
       function enabled() {
         try {
+          if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
           const link = shell.readShortcutLink(path);
           return link.target === exe && link.args === args;
         } catch { return false; }
@@ -53,16 +75,18 @@ function integrations({ platform, exe, app, env, home, shell }) {
           if (enabled()) {
             if (!on) fs.unlinkSync(path);
           } else if (on) {
-            if (fs.existsSync(path) || !shell.writeShortcutLink(path, 'create', {
-              target: exe, args, appUserModelId: 'Hermes.Bridge',
+            if (fs.lstatSync(path, { throwIfNoEntry: false }) || !shell.writeShortcutLink(path, 'create', {
+              target: exe, args, appUserModelId: 'Hermes.Clients',
             })) throw new Error('Cannot create shortcut');
           }
         },
       };
     }
     return {
-      login: shortcut(join(base, 'Start Menu/Programs/Startup/Hermes Bridge.lnk'), '--background'),
-      send: shortcut(join(base, 'SendTo/Send to Hermes.lnk'), '--send-to-hermes'),
+      login: shortcut(join(base, 'Start Menu/Programs/Startup/Hermes Clients.lnk'), '--background',
+        join(base, 'Start Menu/Programs/Startup/Hermes Bridge.lnk')),
+      send: shortcut(join(base, 'SendTo/Send to Hermes Clients.lnk'), '--send-to-hermes',
+        join(base, 'SendTo/Send to Hermes.lnk')),
     };
   }
   if (platform !== 'linux') return {};
@@ -72,22 +96,30 @@ function integrations({ platform, exe, app, env, home, shell }) {
   const exec = command.map(desktopArg).join(' ');
   const script = command.map(arg => "'" + arg.replaceAll("'", "'\\''") + "'").join(' ');
   const header = '[Desktop Entry]\nType=Application\nTerminal=false\n';
-  const login = `${header}Name=Hermes Bridge\nExec=${exec} --background\n`;
-  const send = `${header}Name=Send to Hermes\nExec=${exec} --send-to-hermes %F\n`;
+  const login = `${header}Name=Hermes Clients\nExec=${exec} --background\n`;
+  const send = `${header}Name=Send to Hermes Clients\nExec=${exec} --send-to-hermes %F\n`;
   const openWith = `${send}NoDisplay=true\nMimeType=text/plain;application/pdf;image/png;image/jpeg;application/octet-stream;\n`;
-  return {
-    login: launchers([[join(config, 'autostart/hermes-bridge.desktop'), login]]),
-    send: launchers([
-      [join(data, 'applications/hermes-bridge-send.desktop'), openWith],
-      [join(data, 'Thunar/sendto/hermes-bridge-send.desktop'), send],
-      [join(data, 'nautilus/scripts/Send to Hermes'), `#!/bin/sh
+  const nautilus = `#!/bin/sh
 for path do
   shift
   case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
   set -- "$@" "$path"
 done
 exec ${script} --send-to-hermes "$@"
-`, 0o700],
+`;
+  const previousSend = entry => entry.replace('Name=Send to Hermes Clients\n', 'Name=Send to Hermes\n');
+  return {
+    login: launchers([[join(config, 'autostart/hermes-clients.desktop'), login]], [
+      [join(config, 'autostart/hermes-bridge.desktop'), login.replace('Name=Hermes Clients\n', 'Name=Hermes Bridge\n')],
+    ]),
+    send: launchers([
+      [join(data, 'applications/hermes-clients-send.desktop'), openWith],
+      [join(data, 'Thunar/sendto/hermes-clients-send.desktop'), send],
+      [join(data, 'nautilus/scripts/Send to Hermes Clients'), nautilus, 0o700],
+    ], [
+      [join(data, 'applications/hermes-bridge-send.desktop'), previousSend(openWith)],
+      [join(data, 'Thunar/sendto/hermes-bridge-send.desktop'), previousSend(send)],
+      [join(data, 'nautilus/scripts/Send to Hermes'), nautilus, 0o700],
     ]),
   };
 }

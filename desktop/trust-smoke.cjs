@@ -9,7 +9,7 @@ const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app, dialog } = require('electron');
 
-const profile = mkdtempSync(join(tmpdir(), 'bridge-trust-'));
+const profile = mkdtempSync(join(tmpdir(), 'clients-trust-'));
 app.setPath('userData', profile);
 app.setPath('sessionData', profile);
 app.once('quit', () => rmSync(profile, { recursive: true, force: true, maxRetries: 3 }));
@@ -107,7 +107,7 @@ async function check(page) {
       req.path.endsWith('/hello') && req.auth === `Bearer ${token}`), 'Missing authenticated hello');
     const echo = await evaluate(`(async () => {
       const { pin } = await bridgeHost.certificate('prepare', '${origin}');
-      const response = await fetch('bridge://app/api/plugins/hermes-bridge/v1/echo', {
+      const response = await fetch('bridge://app/api/plugins/hermes-clients/v1/echo', {
         method: 'POST', headers: { 'X-Bridge-Origin': '${origin}', 'X-Bridge-Pin': pin,
           'Content-Type': 'application/json', Authorization: 'Bearer ${token}' }, body: JSON.stringify({ sent: true }),
       });

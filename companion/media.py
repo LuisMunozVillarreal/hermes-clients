@@ -1,4 +1,4 @@
-"""Bridge-owned media and presentation links. Never open a caller-supplied file id as a path."""
+"""Client-owned media and presentation links. Never open a caller-supplied file id as a path."""
 
 import asyncio
 import hashlib
@@ -129,7 +129,7 @@ class Media:
             raise PermissionError("Media storage must be private")
         # Dedicated output directories only. No default access to home or temp.
         self.roots = {}
-        for value in os.environ.get("BRIDGE_ARTIFACT_ROOTS", "").split(os.pathsep):
+        for value in os.environ.get("HERMES_CLIENTS_ARTIFACT_ROOTS", "").split(os.pathsep):
             root = Path(value)
             if root.anchor == "/" and root != Path("/") and ".." not in root.parts:
                 self.roots[root] = hashlib.sha256(bytes(root)).digest()

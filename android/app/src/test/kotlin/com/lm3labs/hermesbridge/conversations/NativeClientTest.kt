@@ -32,7 +32,7 @@ class NativeClientTest {
         server.enqueue(MockResponse().setBody("""{"version":1}"""))
         assertEquals(1, api.get("/sessions", mapOf("query" to "a+b & #")).getInt("version"))
         val req = server.takeRequest()
-        assertEquals("/api/plugins/hermes-bridge/v1/sessions", req.requestUrl!!.encodedPath)
+        assertEquals("/api/plugins/hermes-clients/v1/sessions", req.requestUrl!!.encodedPath)
         assertEquals("a+b & #", req.requestUrl!!.queryParameter("query"))
         assertEquals("Bearer fixture", req.getHeader("Authorization"))
         assertNull(req.getHeader("Cookie"))

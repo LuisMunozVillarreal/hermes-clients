@@ -70,7 +70,7 @@ test('first unread crosses history page boundaries without assuming sequential I
 });
 // Isolated, offline page with the real sidebar, CSS and browser event loop.
 test('navigate, organise and search at sidebar width', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'bridge-nav-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clients-nav-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const read = name => readFileSync(new URL(name, import.meta.url));
   const client = 'data:text/javascript;base64,' + read('./client.js').toString('base64');
@@ -104,7 +104,7 @@ async function exercise(nav, sessions) {
     button.click();
   };
   const ctx = {
-    state, api: {origin:'https://bridge.invalid'}, subscribe(fn) { listener = fn; return () => listener = null; },
+    state, api: {origin:'https://clients.invalid'}, subscribe(fn) { listener = fn; return () => listener = null; },
     async open(...args) { opened = args; },
     async meta(id, patch) {
       Object.assign(sessions.find(s => s.id === id), patch);
@@ -179,7 +179,7 @@ async function exercise(nav, sessions) {
   await action('Reopen');
   check(!sessions[2].closed, 'reopen');
   const calls = [];
-  ctx.api = { origin: 'https://bridge.invalid', get(path, params) {
+  ctx.api = { origin: 'https://clients.invalid', get(path, params) {
     return new Promise(resolve => calls.push({ path, params, resolve }));
   } };
   click('Clear search');
@@ -236,7 +236,7 @@ async function exercise(nav, sessions) {
   check(find('.nav-snippet') && root.querySelectorAll('.nav-link').length === 2, 'closed search shows both hits');
   const hit = [...root.querySelectorAll('a')].find(a => a.textContent.includes('<img> second'));
   check(hit && new URLSearchParams(hit.hash.slice(1)).get('message') === 'm & #4', 'message link');
-  check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-bridge/ui/workspace.html' &&
+  check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-clients/ui/workspace.html' &&
     !hit.search && new URLSearchParams(hit.hash.slice(1)).get('session') === 'old', 'shareable workspace link');
   hit.click();
   check(opened[0] === 'old' && opened[1] === 'm & #4', 'target message');
@@ -351,7 +351,7 @@ async function exercise(nav, sessions) {
   click('Options for ' + sessions[2].title);
   click('Copy link');
   await Promise.resolve();
-  check(copied === 'https://bridge.invalid/api/plugins/hermes-bridge/ui/workspace.html#session=pinned', 'session deep link');
+  check(copied === 'https://clients.invalid/api/plugins/hermes-clients/ui/workspace.html#session=pinned', 'session deep link');
   find('[aria-current]').closest('.nav-row').querySelector('.nav-unread').click();
   const history = calls.at(-1);
   check(history.path === '/history' && history.params.session === 'latest', 'first unread lookup');

@@ -1,4 +1,4 @@
-import { BridgeClient, browserOrigin } from './client.js';
+import { WorkspaceClient, browserOrigin } from './client.js';
 import { openOutbox } from './outbox.js';
 import { createSession } from './session.js';
 import { mountNavigation } from './navigation.js';
@@ -125,7 +125,7 @@ function showCounts({online, sessions, activity}) {
   $('inbox').textContent = $('global').textContent = label;
   $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
   $('connection').classList.toggle('off', !online);
-  document.title = (unread ? `(${unread}) ` : '') + 'Hermes';
+  document.title = (unread ? `(${unread}) ` : '') + 'Hermes Clients';
   host?.update?.({connected:online, unread, running:rows.filter(r => r.running).length,
     agents:running('agents'), processes:running('processes'), approvals, questions:requests.length-approvals});
 }
@@ -173,7 +173,7 @@ function mount(ctx, hello, token) {
     $('desk').hidden = true;
     $('login').hidden = false;
     $('notice').hidden = true;
-    document.title = 'Hermes';
+    document.title = 'Hermes Clients';
     active = shutdown = null;
   };
   function presence(refreshActivity = false) {
@@ -208,11 +208,11 @@ function mount(ctx, hello, token) {
     const session = state.sessions.find(s => s.id === event.session);
     if (!$('alerts').checked || event.quiet || (reading() && state.current?.id === event.session) ||
         session?.snooze > Date.now() / 1000 || host?.configureAlerts) return;
-    const title = 'Hermes';
+    const title = 'Hermes Clients';
     const body = event.type === 'done' ? 'A reply is ready.' : 'A chat needs your attention.';
     if (host?.notify) host.notify({title,body,session:event.session});
     else if (window.Notification?.permission === 'granted') {
-      const notification = new Notification(title, {body,tag:`bridge-${event.session}`});
+      const notification = new Notification(title, {body,tag:`hermes-clients-${event.session}`});
       notification.onclick = () => { window.focus(); ctx.open(event.session).catch(report); };
     }
   }
@@ -445,7 +445,7 @@ async function connect(origin, token) {
       }
       return response;
     };
-    const client = connecting = new BridgeClient(origin, token.trim(), desktop ? transport : undefined);
+    const client = connecting = new WorkspaceClient(origin, token.trim(), desktop ? transport : undefined);
     if (desktop && client.origin.startsWith('https://')) {
       const result = await host.certificate('prepare', client.origin);
       pin = result.pin;
@@ -479,7 +479,7 @@ async function connect(origin, token) {
     shutdown?.();
     connecting?.close();
     $('problem').textContent = problem || ([401, 403, 404, 503].includes(error.status) ? error.message :
-      'Unable to connect. Check the server address, access token and Bridge plugin permissions.');
+      'Unable to connect. Check the server address, access token and Hermes Clients plugin permissions.');
   } finally {
     connecting = null;
     $('server-status').textContent = 'Disconnected';
@@ -496,7 +496,7 @@ if (desktop && host?.resume) {
   if (saved) await connect(saved.origin, saved.token);
 }
 // Only the hosted plugin can reuse a Webapp session. Never auto-submit form values.
-if (browser && location.pathname === '/api/plugins/hermes-bridge/ui/workspace.html') {
+if (browser && location.pathname === '/api/plugins/hermes-clients/ui/workspace.html') {
   $('connect').hidden = true;
   $('opening').hidden = false;
   connect(browser, '');

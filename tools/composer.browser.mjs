@@ -30,7 +30,7 @@ async function fixture(t) {
     const asset = fileURLToPath(new URL(`../web${path}`, import.meta.url));
     return existsSync(asset) ? route.fulfill({ path: asset }) : route.abort();
   });
-  await page.goto('https://bridge.test/');
+  await page.goto('https://clients.test/');
   return page;
 }
 

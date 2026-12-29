@@ -1,4 +1,4 @@
-const plugin = '/api/plugins/hermes-bridge';
+const plugin = '/api/plugins/hermes-clients';
 
 // Shared links always open the plugin UI, never an app-local URL or a connection query.
 export function workspaceLink(origin, session, message) {
@@ -14,7 +14,7 @@ export function browserOrigin() {
 }
 
 // Authenticated fetch, including the event stream. No URL tokens or automatic POST retries.
-export class BridgeClient {
+export class WorkspaceClient {
   #token;
   #fetch;
   #lifetime = new AbortController();
@@ -36,7 +36,7 @@ export class BridgeClient {
     this.#token = '';
   }
   async #request(path, params, body, format = 'json') {
-    if (!/^\/[a-z]+(?:\/[a-zA-Z0-9_-]+)?$/.test(path)) throw Error('Invalid Bridge route.');
+    if (!/^\/[a-z]+(?:\/[a-zA-Z0-9_-]+)?$/.test(path)) throw Error('Invalid client route.');
     const url = new URL(this.origin + plugin + '/v1' + path);
     for (const [key, value] of Object.entries(params)) if (value != null) url.searchParams.set(key, value);
     const write = body !== undefined;
@@ -65,8 +65,8 @@ export class BridgeClient {
     } catch {
       const uncertain = write && (!status || status >= 500 || [408,409].includes(status) || status < 300);
       const reason = {401:this.#token ? 'Check your Hermes server access token.' : 'Sign in to Hermes in your browser and reconnect.', 403:'This action or origin is not permitted.',
-        404:'Check the server address and that the Bridge plugin is enabled.', 400:'Bridge could not accept that request.',
-        503:'Hermes is unavailable (503). Check that the Bridge plugin is enabled and restart the Hermes gateway if needed.',
+        404:'Check the server address and that the conversation plugin is enabled.', 400:'Hermes Clients could not accept that request.',
+        503:'Hermes is unavailable (503). Check that the conversation plugin is enabled and restart the Hermes gateway if needed.',
         413:'The file is too large.'}[status];
       throw Object.assign(Error(uncertain ? 'Delivery is uncertain. Check the conversation before resending.' :
         reason || 'Could not reach the Hermes server.'), {status, uncertain});

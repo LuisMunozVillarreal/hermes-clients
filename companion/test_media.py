@@ -23,7 +23,7 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
         self.store = self.base / "private"
         self.outputs = self.base / "output"
         self.outputs.mkdir()
-        env = patch.dict(os.environ, BRIDGE_ARTIFACT_ROOTS=str(self.outputs))
+        env = patch.dict(os.environ, HERMES_CLIENTS_ARTIFACT_ROOTS=str(self.outputs))
         env.start()
         self.addCleanup(env.stop)
         self.media = media.Media(self.store)
@@ -161,7 +161,7 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
         path = Path((await reopened.get(report["id"]))["path"])
         self.assertTrue(path.is_relative_to(self.store))
         self.assertEqual(path.read_bytes(), b"%PDF-1.7\nexample")
-        with patch.dict(os.environ, BRIDGE_ARTIFACT_ROOTS=""):
+        with patch.dict(os.environ, HERMES_CLIENTS_ARTIFACT_ROOTS=""):
             disabled = media.Media(self.store)
             with self.assertRaises(ValueError):
                 await disabled.get(report["id"])

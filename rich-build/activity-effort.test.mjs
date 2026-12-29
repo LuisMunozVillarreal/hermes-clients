@@ -14,10 +14,10 @@ after(() => browser?.close());
 test('model summary, details and picker distinguish current effort from the requested level', async t => {
   const page = await browser.newPage();
   t.after(() => page.close());
-  await page.route('https://bridge.test/**', route => route.request().url().endsWith('/activity.js')
+  await page.route('https://clients.test/**', route => route.request().url().endsWith('/activity.js')
     ? route.fulfill({ path: new URL('../web/activity.js', import.meta.url).pathname })
     : route.fulfill({ contentType: 'text/html', body: '<button id="model-effort" hidden></button><div id="activity"></div>' }));
-  await page.goto('https://bridge.test/');
+  await page.goto('https://clients.test/');
   await page.evaluate(async () => {
     const { mountActivity } = await import('/activity.js');
     const current = { id: 'one' };
@@ -56,11 +56,11 @@ test('model summary, details and picker distinguish current effort from the requ
   await page.evaluate(() => refresh({ reasoningEffort: '' }));
   assert.doesNotMatch(await summary.innerText(), /Reasoning/);
   assert.match(await settings.innerText(), /Reasoning: Unknown/);
-  assert.equal(await top.innerText(), 'example · Effort unknown');
+  assert.equal(await top.innerText(), 'example · —');
   await page.evaluate(() => refresh({reasoningEffort: 'low'}));
-  assert.equal(await top.innerText(), 'example · requested low');
+  assert.equal(await top.innerText(), 'example · low');
   await page.evaluate(() => openChat({id: 'two'}));
-  assert.equal(await top.innerText(), 'Model unknown · Effort unknown');
+  assert.equal(await top.innerText(), '— · —');
   await page.evaluate(() => openChat(null));
   assert.ok(await top.isHidden());
   assert.equal(await top.textContent(), '');

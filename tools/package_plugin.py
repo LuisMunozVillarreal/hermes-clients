@@ -24,5 +24,5 @@ def package(destination: Path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('destination', type=Path, help='New directory named hermes-bridge')
+    parser.add_argument('destination', type=Path, help='New directory named hermes-clients')
     package(parser.parse_args().destination)

@@ -27,7 +27,7 @@ async function fixture(t, width = 360) {
     }
     return route.abort();
   });
-  await page.goto('https://bridge.test/');
+  await page.goto('https://clients.test/');
   await page.evaluate(async () => {
     const { mountActivity } = await import('/activity.js');
     const current = { id: 'one', title: 'First', writable: true };

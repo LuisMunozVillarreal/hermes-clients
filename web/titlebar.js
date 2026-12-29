@@ -1,5 +1,5 @@
 if (location.protocol === 'bridge:' && window.bridgeHost) {
-  document.title = 'Hermes';
+  document.title = 'Hermes Clients';
   const bar = document.createElement('div');
   bar.id = 'desktop-titlebar';
   bar.innerHTML = `
@@ -15,8 +15,8 @@ if (location.protocol === 'bridge:' && window.bridgeHost) {
       <button type="button" role="menuitem" tabindex="-1" id="desktop-pin">Toggle always on top</button>
       <button type="button" role="menuitem" tabindex="-1" id="desktop-quit">Quit</button>
     </div>
-    <svg aria-hidden="true" width="24" height="24"><use href="#bridge"/></svg>
-    <span id="desktop-title" dir="auto">Hermes</span>
+    <svg aria-hidden="true" width="24" height="24"><use href="#hermes-clients"/></svg>
+    <span id="desktop-title" dir="auto">Hermes Clients</span>
     <div id="title-tools"></div>`;
   document.documentElement.classList.add('desktop-window');
   document.body.prepend(bar);
@@ -25,7 +25,7 @@ if (location.protocol === 'bridge:' && window.bridgeHost) {
   const title = document.getElementById('title');
   const caption = bar.querySelector('#desktop-title');
   function syncTitle() {
-    caption.textContent = desk.hidden ? 'Hermes' : title.textContent.trim() || 'Chats';
+    caption.textContent = desk.hidden ? 'Hermes Clients' : title.textContent.trim() || 'Chats';
   }
   const observer = new MutationObserver(syncTitle);
   observer.observe(title, {childList: true, characterData: true, subtree: true});

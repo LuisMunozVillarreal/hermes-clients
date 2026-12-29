@@ -341,7 +341,7 @@ internal class NativeThread(private val host: NativeHost, private val target: St
             choices.add("Edit and resend" to { host.draft(m.text) })
         }
         choices.add("Copy link" to {
-            val base = host.api.origin.trimEnd('/') + "/api/plugins/hermes-bridge/ui/workspace.html"
+            val base = host.api.origin.trimEnd('/') + WorkspacePolicy.UI_PATH
             ui.copy("$base#session=${Uri.encode(session)}&message=${Uri.encode(m.id)}")
         })
         choices.add((if (speaking == m.id) "Stop reading" else "Read aloud") to { read(m) })

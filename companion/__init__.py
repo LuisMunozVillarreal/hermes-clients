@@ -1,1 +1,1 @@
-"""Private Hermes Bridge workspace adapter."""
+"""Private Hermes Clients workspace adapter."""

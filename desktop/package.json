@@ -1,6 +1,6 @@
 {
-  "name": "hermes-bridge-desktop",
-  "productName": "Hermes Bridge",
+  "name": "hermes-clients-desktop",
+  "productName": "Hermes Clients",
   "version": "0.1.0",
   "private": true,
   "main": "main.cjs",

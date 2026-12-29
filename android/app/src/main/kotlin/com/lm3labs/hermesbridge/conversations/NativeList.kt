@@ -468,7 +468,7 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             }
         })
         body.addView(button("Copy link") {
-            val link = host.api.origin.trimEnd('/') + "/api/plugins/hermes-bridge/ui/workspace.html#session=" + Uri.encode(s.id)
+            val link = host.api.origin.trimEnd('/') + WorkspacePolicy.UI_PATH + "#session=" + Uri.encode(s.id)
             try {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Conversation", link))
                 dialog?.dismiss()

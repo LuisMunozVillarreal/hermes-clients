@@ -7,7 +7,7 @@ const policy = require('./policy.cjs');
 const full = 'bridge://app/workspace.html';
 
 test('serve only enumerated local runtime files, including nested vendor fonts', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'bridge-www-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clients-www-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const allowed = ['workspace.html', 'workspace.js', 'vendor/rich/dist/a.mjs',
     'vendor/katex/fonts/Math-Italic.woff2', 'vendor/img/a b.png', 'style.css', 'vendor/NOTICES.txt'];

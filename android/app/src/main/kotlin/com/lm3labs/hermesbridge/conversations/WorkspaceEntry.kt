@@ -24,7 +24,7 @@ import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
 import org.json.JSONObject
 
-internal const val PRIVATE_ACTION = "bridge_action"
+internal const val PRIVATE_ACTION = "clients_action"
 internal const val MAX_FILES = 8
 
 internal fun Context.hasDocumentGrant(uri: Uri, mode: Int): Boolean {

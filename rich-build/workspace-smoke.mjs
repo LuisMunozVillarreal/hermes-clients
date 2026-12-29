@@ -10,7 +10,7 @@ async function client(width) {
   const page = await browser.newPage({viewport:{width,height:800}});
   page.setDefaultTimeout(30000);
   page.on('pageerror', e => errors.push(e.message));
-  page.on('response', r => { if (r.status() >= 400 && r.url().includes('/api/plugins/hermes-bridge/')) errors.push([new URL(r.url()).pathname, r.status()]); });
+  page.on('response', r => { if (r.status() >= 400 && r.url().includes('/api/plugins/hermes-clients/')) errors.push([new URL(r.url()).pathname, r.status()]); });
   await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   if (width === 375) await page.addInitScript(() => {
     let enabled = true, listener;
@@ -26,7 +26,7 @@ async function client(width) {
     };
   });
   await page.request.get(origin + '/auth/login?provider=stub');
-  await page.goto(origin + '/api/plugins/hermes-bridge/ui/workspace.html');
+  await page.goto(origin + '/api/plugins/hermes-clients/ui/workspace.html');
   await page.locator('#navigation').waitFor();
   assert.equal(await page.isVisible('#login'), false);
   assert.equal(await page.locator('#rail h1').textContent(), 'Chats');

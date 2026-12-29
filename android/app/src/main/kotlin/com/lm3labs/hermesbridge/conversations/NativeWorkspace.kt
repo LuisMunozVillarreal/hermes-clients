@@ -13,7 +13,7 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import com.lm3labs.hermesbridge.R
-import com.lm3labs.hermesbridge.conversations.alerts.BridgeAlerts
+import com.lm3labs.hermesbridge.conversations.alerts.ClientsAlerts
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -45,7 +45,7 @@ internal class NativeWorkspace(
         private set
     private var pageInfo: Job? = null
     private var alerts: CheckBox? = null
-    private val updateAlerts: () -> Unit = { alerts?.isChecked = BridgeAlerts.enabled(account) }
+    private val updateAlerts: () -> Unit = { alerts?.isChecked = ClientsAlerts.enabled(account) }
     private val feed = NativeFeed(this)
     val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val title = TextView(activity).apply {
@@ -194,8 +194,8 @@ internal class NativeWorkspace(
                 setOnClickListener {
                     val config = JSONObject().put("enabled", isChecked).put("identity", account)
                         .put("url", api.origin).put("token", if (isChecked) token else "").put("device", device)
-                    isChecked = BridgeAlerts.enabled(account)
-                    BridgeAlerts.configure(activity, config.toString())
+                    isChecked = ClientsAlerts.enabled(account)
+                    ClientsAlerts.configure(activity, config.toString())
                 }
             }
             alerts = toggle
@@ -217,18 +217,18 @@ internal class NativeWorkspace(
         if (scope.isActive && activity.active) Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
     }
     fun resume() {
-        BridgeAlerts.observers.add(updateAlerts)
+        ClientsAlerts.observers.add(updateAlerts)
         updateAlerts()
         editor?.resume()
         feed.start()
     }
     fun pause(awaitingMicrophone: Boolean) {
-        BridgeAlerts.observers.remove(updateAlerts)
+        ClientsAlerts.observers.remove(updateAlerts)
         feed.stop()
         if (!awaitingMicrophone) editor?.pause()
     }
     fun close() {
-        BridgeAlerts.observers.remove(updateAlerts)
+        ClientsAlerts.observers.remove(updateAlerts)
         editor?.dispose()
         panel?.dispose()
         scope.cancel()
