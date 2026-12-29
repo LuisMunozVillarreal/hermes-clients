@@ -1,5 +1,10 @@
-"""The dashboard manifest owns all entry points; no model tools or agent hooks."""
+"""The desktop workspace supplies the coordinator context on each submission."""
+from pathlib import Path
 
 
 def register(ctx):
-    pass
+    from .companion.coordinator_workers import register_worker
+
+    register_worker(ctx)
+    ctx.register_skill('coordinator-mode', Path(__file__).parent / 'skills/coordinator-mode/SKILL.md',
+                       'Use only in the Hermes Clients desktop Coordinator.')

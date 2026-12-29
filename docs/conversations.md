@@ -6,6 +6,16 @@ After connecting, Hermes Clients opens **Conversations**. Select a conversation 
 
 Conversations does not use the calls/SMS receiver or its credentials. Recording a voice note does not enable live calls or background microphone capture.
 
+## Desktop Coordinator
+
+Select **Coordinator** beside **Chats** on desktop. This replaces the chat list with active workers and notices. A single coordinator session handles messages. Its numbered topics are native Kanban tasks created in this workspace's profile, not imported chats or Discord threads. Install the matching plugin and keep the native Kanban dispatcher enabled for execution.
+
+Choose **New topic** to save a plan in triage, or check **Start immediately** to queue it. You can also say “Create a topic: review the build” and later “Start topic one”. **Steer** sends a message to the coordinator and posts guidance to the selected task. Open a worker session on its card to inspect the transcript or send guidance directly. A running worker can pick up queued guidance at its next tool result, not in the middle of an operation. If it finishes first, the comment remains on the task. A message to a closed session is a comment only. It does not start another run. Refer back with “Regarding topic 1, version 2…” or “Regarding message 7…”. For other requests the configured auxiliary model can identify the intended topic, distinguish a plan from a request to begin work, or ask for clarification. The coordinator receives a fresh, bounded board summary and recent numbered evidence on each submitted turn. The `hermes-clients:coordinator-mode` skill guides recovery after compaction. Topic links and revisions live outside the model context.
+
+**Pin for reading** freezes the current version. Changes appear underneath it until **Mark read** releases the pin. If updates arrived, the newest version is unread. Earlier versions remain in history. The native facts appear first. After a change, a background model call combines earlier decisions, current information and the latest reply into a revised brief. Repeated polls reuse the result. If the model is unavailable, the card retains the native facts. Use version history to check the original wording.
+
+**Send as I speak** keeps the microphone open until stopped or you leave the view. Four seconds of silence after speech sends a segment. Wait for pending sends before leaving. Voice messages require server transcription; the numbered log keeps the text. Busy-turn steering uses the transcript rather than a second audio attachment.
+
 ## Install the Webapp plugin
 
 Use a trusted single-owner gateway Webapp with session authority and durable admission, not a standalone dashboard. Use the launch profile only. This plugin needs `plugins.isolation: in_process` (the default on the tested build); an isolated plugin host has neither the authority nor a streaming response path. Do not change isolation for unrelated plugins just to enable Hermes Clients. No core patch is required.
@@ -47,6 +57,18 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 - Use Ctrl+K or slash commands for gateway-supported actions, including model and reasoning settings. The gateway controls permissions. An attached viewer can list cron jobs but cannot change them on the tested gateway. A command that requires a different client action is not silently converted into a chat prompt. The client's own one-off scheduling is separate. While busy, queue a message or use steer or interrupt for text or transcribed voice. Queue other attachments separately.
 
 ## Verification
+
+For the packaged coordinator, use a Hermes Python environment from the repository root. The package test checks skill discovery in a disposable profile without a Discord account or live dispatcher.
+
+```sh
+(
+  sandbox=$(mktemp -d) || exit 1
+  trap 'rm -rf "$sandbox"' EXIT
+  unset HERMES_KANBAN_DB HERMES_KANBAN_TASK
+  export HERMES_HOME="$sandbox" HERMES_KANBAN_HOME="$sandbox" HERMES_DISABLE_LAZY_INSTALLS=1
+  python -B -m unittest discover -s tests/coordinator -v
+)
+```
 
 From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:
 

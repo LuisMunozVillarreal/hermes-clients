@@ -37,6 +37,10 @@ if (location.protocol === 'bridge:' && window.bridgeHost) {
   }
   document.documentElement.classList.add('desktop-window');
   document.body.prepend(bar);
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = './coordinator.css';
+  document.head.append(css);
 
   const desk = document.getElementById('desk');
   const title = document.getElementById('title');

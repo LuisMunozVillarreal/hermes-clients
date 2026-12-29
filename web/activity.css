@@ -138,7 +138,7 @@
   background: var(--soft);
 }
 #activity-panel section > :is(input, select), #activity-panel textarea { margin-block: .25rem; }
-#activity .act-suggestions { max-height: 24dvh; overflow: auto; }
-#activity .act-suggestions button { display: block; text-align: left; width: 100%; font-size: .9rem; }
-#activity .act-suggestions small { margin-left: .5rem; color: var(--muted); font-weight: normal; }
-#activity .act-suggestions .act-selected { border-color: var(--teal); background: var(--soft); }
+:is(#activity,.coord) .act-suggestions { max-height: 24dvh; overflow: auto; }
+:is(#activity,.coord) .act-suggestions button { display: block; text-align: left; width: 100%; font-size: .9rem; }
+:is(#activity,.coord) .act-suggestions small { margin-left: .5rem; color: var(--muted); font-weight: normal; }
+:is(#activity,.coord) .act-suggestions .act-selected { border-color: var(--teal); background: var(--soft); }

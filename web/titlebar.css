@@ -27,6 +27,21 @@ html.desktop-window {
   #desktop-titlebar > svg, #desktop-menu { grid-area: 1 / 1; }
   body:has(#desk:not([hidden])) #desktop-titlebar > svg { margin-left: 41px; }
 }
+#workspace-modes {
+  app-region: no-drag;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--soft);
+  border-radius: 9px;
+}
+#workspace-modes button { padding: 5px 9px; font-size: 13px; line-height: 1.1; }
+#workspace-modes button[aria-pressed=true] { background: var(--paper); color: var(--accent); }
+#coordinator { height: calc(100dvh - var(--titlebar-height)); min-width: 0; }
+body:has(#coordinator) #desktop-title { visibility: hidden; }
+@media (width > 740px) {
+  #desktop-titlebar #workspace-modes { grid-area: 1 / 1; justify-self: start; margin-left: 76px; }
+}
 #desktop-title {
   flex: 1;
   min-width: 0;

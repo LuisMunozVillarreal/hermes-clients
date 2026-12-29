@@ -176,7 +176,8 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
     ctx.state.online = true;
     emit('connection');
   }, asset('workspace.html'));
-  await page.addScriptTag({ content: asset('titlebar.js').replace("location.protocol === 'bridge:' && window.bridgeHost", 'true') });
+  await page.evaluate(() => { window.bridgeHost = { customWindowControls: true }; });
+  await page.addScriptTag({ content: asset('titlebar.js').replace("location.protocol === 'bridge:'", 'true') });
   const input = page.locator('textarea');
   for (const width of [900, 1440]) {
     await page.setViewportSize({ width, height: 720 });

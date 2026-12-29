@@ -52,7 +52,7 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
   /* Both panes share the dock row, including when the draft expands. */
   #desk {grid-template-rows:minmax(0,1fr) auto}
   #rail,#thread {display:grid;grid-row:1 / -1;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}
-  #thread #compose {margin:var(--dock-gap) var(--chat-inset)}
+  :is(#thread,.coord) #compose {margin:var(--dock-gap) var(--chat-inset)}
   #rail .lower {margin:var(--dock-gap);padding:0 .35rem;min-height:0;gap:.1rem}
 }
 #compose .composer-dock {max-width:none}
@@ -60,7 +60,7 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
   html:has(#desk:not(.reading)) #title-tools {display:none}
   #title-tools #model-effort {max-width:25vw}
   #title-tools button {padding:.3rem}
-  #thread #compose {padding:.25rem .35rem .5rem}
+  :is(#thread,.coord) #compose {padding:.25rem .35rem .5rem}
 }
 #navigation,#transcript {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
 #activity,#compose {min-width:0; flex:none}

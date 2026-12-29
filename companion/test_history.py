@@ -65,6 +65,43 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             require_compression_lease=False,
         )
 
+    async def test_coordinator_rehydrates_after_repeated_gui_compaction(self):
+        from persistence.conversation.lineage import CompressionChild
+        from persistence.conversation.messages import NewMessage
+        from tests.fixtures.storage_seed import seed_session
+        from .server import Workspace
+
+        from persistence.core.identity import SessionId
+        session = 'desktop-root'
+        seed_session(self.store, session, 'gui')
+        gateway = AsyncMock()
+        gateway.send.return_value = {'session':session, 'status':'accepted'}
+        space = Workspace(self.directory, gateway, AsyncMock(), self.history_api, AsyncMock())
+        self.addCleanup(space.db.close)
+        self.addAsyncCleanup(space.coordinator.close)
+        board = space.coordinator._board = Mock()
+        board.list_tasks.return_value = [dict(task_id='t_fixture', title='Compare options',
+                                               status='triage', worker='', text='Choose a format', updates=[])]
+        space.coordinator.consolidate = AsyncMock(return_value='')
+        for index in range(3):
+            text = 'Choose PDF because it prints well' if not index else 'Regarding message 1, why?'
+            await space.coordinator.view(dict(action='message', topic=1, text=text))
+            prompt = gateway.send.await_args.args[1]
+            self.assertIn('Choose PDF because it prints well', prompt)
+            self.assertIn('t_fixture', prompt)
+            self.append('user', prompt, session)
+            self.append('assistant', f'Reply {index}', session)
+            tip = f'desktop-{index}'
+            self.store.lineage.publish_compression_child(
+                session, CompressionChild(SessionId(tip), 'gui'),
+                [NewMessage('user', '[CONTEXT COMPACTION] private summary', compressed_summary=True)],
+                require_compression_lease=False)
+            session = tip
+            view = await space.coordinator.view()
+            self.assertEqual(view['messages'][-1]['text'], f'Reply {index}')
+            self.assertEqual(view['messages'][-1]['topic'], 1)
+            self.assertEqual(len(view['messages']), 2 * (index + 1))
+
     async def test_discord_threads_group_rotations_not_titles_and_exclude_internal_rows(self):
         from tests.fixtures.storage_seed import seed_session
 
