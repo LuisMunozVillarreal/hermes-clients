@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/voice_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <com.google.android.material.button.MaterialButton android:id="@+id/voice_back"
+            style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/voice_back" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/voice_title" android:textAppearance="@style/TextAppearance.Material3.HeadlineLarge" />
+        <TextView android:id="@+id/voice_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:accessibilityLiveRegion="polite"
+            android:text="@string/voice_ready" android:textAppearance="@style/TextAppearance.Material3.TitleMedium" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/voice_start"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/voice_start" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/voice_mute"
+            style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:enabled="false" android:text="@string/voice_mute" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/voice_end"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:enabled="false" android:text="@string/voice_end" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:text="@string/voice_foreground" />
+        <TextView android:id="@+id/voice_captions" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:saveEnabled="false" android:textAppearance="@style/TextAppearance.Material3.BodyLarge" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/voice_settings_toggle"
+            style="@style/Widget.Material3.Button.TextButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/voice_settings" />
+        <LinearLayout android:id="@+id/voice_settings_panel" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <com.google.android.material.textfield.TextInputLayout android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:hint="@string/voice_origin" app:helperText="@string/voice_origin_help">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/voice_origin"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textUri" android:maxLength="512" android:maxLines="1" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="@string/voice_profile">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/voice_profile"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:maxLength="64" android:maxLines="1" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="@string/voice_token" app:helperText="@string/voice_token_help">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/voice_token"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textPassword"
+                    android:importantForAutofill="no" android:saveEnabled="false" android:maxLength="4096" android:maxLines="1" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.button.MaterialButton android:id="@+id/voice_save"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/voice_save" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/voice_test"
+                style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/voice_test" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/voice_forget"
+                style="@style/Widget.Material3.Button.TextButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/voice_forget" />
+            <TextView android:id="@+id/voice_settings_feedback" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:accessibilityLiveRegion="polite" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp" android:text="@string/voice_disclosure" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:text="@string/voice_privacy" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/voice_notices"
+                style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/voice_notices" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

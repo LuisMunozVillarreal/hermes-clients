@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
         link(com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java, R.id.btn_vpn_fix, R.id.open_vpn)
         link(com.lm3labs.hermesbridge.ui.HelpActivity::class.java, R.id.open_help)
         findViewById<Button>(R.id.open_workspace).setOnClickListener { startActivity(workspaceIntent()) }
+        link(com.lm3labs.hermesbridge.voice.VoiceActivity::class.java, R.id.btn_live_voice)
 
         val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)
         bottomNavigation.setOnItemSelectedListener { item ->

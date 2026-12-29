@@ -100,6 +100,14 @@
                         style="@style/BridgeAction" android:text="@string/btn_sync" android:visibility="gone" />
                 </LinearLayout>
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_live_voice"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:text="@string/voice_title" />
+
                 <LinearLayout style="@style/BridgeGroup">
                     <TextView style="@style/BridgeHeading" android:text="@string/latest_upload_title" />
                     <TextView style="@style/BridgeLine" android:text="@string/calls_title"

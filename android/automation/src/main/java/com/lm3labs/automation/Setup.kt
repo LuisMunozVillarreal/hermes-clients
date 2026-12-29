@@ -12,6 +12,9 @@ class Setup : DeviceFlow() {
         launch()
         saveReceiver()
         device.pressBack()
+        scrollTo(id("btn_live_voice"), Direction.DOWN).click()
+        visible(id("voice_status"))
+        control("voice_back").click()
         openSavedReceiver()
     }
 

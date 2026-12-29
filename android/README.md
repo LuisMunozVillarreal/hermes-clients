@@ -1,6 +1,6 @@
 # Hermes Clients
 
-The Hermes Clients Android app opens to [Conversations](../docs/conversations.md) using native Android views. Calls & SMS works independently of chat sign-in, with an authenticated private HTTPS receiver and optional embedded WireGuard routing. Voice notes are available in chat, without Live Voice integration.
+The Hermes Clients Android app opens to [Conversations](../docs/conversations.md) using native Android views. Calls & SMS works independently of chat sign-in, with an authenticated private HTTPS receiver and optional embedded WireGuard routing. Chat supports recorded voice notes. Live voice uses a separately authenticated Hermes gateway.
 
 ## Recorded emulator acceptance
 
@@ -12,7 +12,7 @@ Hermes Clients syncs calls and SMS to a persistent archive.
 
 - Calls include individual available provider rows, including unknown callers, with timestamp, address, available name, direction and duration.
 - SMS includes available provider history, including inbox, sent, draft, outbox, failed and queued records. Records include address, body, timestamp, state, direction, read state and the provider's delivery status. That status is not a guarantee of delivery.
-- Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. It does not collect MMS, RCS, recordings or voice.
+- Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. The archive excludes MMS, RCS, recordings and Live voice audio.
 - Home and the sync notification show records processed out of the total calls and SMS in this run. The bar advances after each page, including unchanged and skipped rows. History counts newly acknowledged records separately.
 - During an automatic retry, Home keeps the previous count visible while the app rechecks records. If the total changes, the bar uses the new count. The count never authorizes skipping records.
 - When the authenticated receiver's digest matches the encrypted local list of record IDs and revisions, sync skips the separate checks for known records. It still reads the phone to catch older edits and reconciles uncertain writes. Older receivers and mismatches use individual batches. The first read after upgrading converts existing fingerprints to encrypted pages.
@@ -35,7 +35,59 @@ Receiver and VPN editors separate saved values from drafts, mask secrets and pro
 
 Screenshots and recent-task previews are allowed throughout Hermes Clients, including History and receiver/VPN editors. Captures can contain phone records or explicitly revealed secrets. Stored tokens are not redisplayed, and allowing screenshots does not change encrypted storage or the no-secret-saved-state policy.
 
-Help / About derives the version and build from the installed package. The committed version is 3.0, versionCode 21. Separately delivered testing builds can have recorded delivery-only version/signing overrides; those overrides are not source defaults.
+Help / About derives the version and build from the installed package. The committed version is 3.1, versionCode 22. Separately delivered testing builds can have recorded delivery-only version/signing overrides; those overrides are not source defaults.
+
+## Live voice, foreground preview
+
+Select **Calls & SMS > Home > Live voice** to open an audio-only OpenAI Live conversation. Calls, SMS, receiver configuration, and sync scheduling remain separate. Installing this change over Hermes Bridge with the same signing key preserves its Android identity and encrypted receiver settings. It does not migrate the older Call Log Companion app.
+
+This is a foreground-only first milestone, not a background assistant. It stops when the activity pauses, including leaving the screen, locking the phone, or rotating it, and on loss of audio focus or either connection. End releases the microphone and closes the native WebRTC peer, then interrupts and closes the dedicated Hermes runtime session. A gateway disconnect also closes that session through `close_on_disconnect`. Remote shutdown is best effort during network loss; immediate local audio release is not proof that provider billing stopped at that exact instant.
+
+### Gateway prerequisites
+
+Voice connects to an authenticated Hermes **dashboard/agent gateway**, not the phone-data receiver. The selected profile must support these routes and RPCs:
+
+- `GET /api/audio/voice-live/status?profile=...`
+- `POST /api/audio/voice-live/session?profile=...`
+- `POST /api/auth/ws-ticket?profile=...`, issuing a single-use ticket for `WSS /api/ws`
+- `client.capabilities`, `session.create`, `prompt.submit`, `session.interrupt`, `session.close`, and `gateway.ping`
+
+Deploy the gateway behind trusted HTTPS with WebSocket upgrade support. Use the exact HTTPS origin, for example `https://agent.example.com`, without a path, trailing slash, credentials, query, or fragment. This connection uses Android's current network. It does **not** activate WireGuard or inherit the receiver's private-address-only routing. Establish any required VPN yourself first. No insecure TLS bypass is provided.
+
+On the gateway's selected profile, use Settings > Voice > Voice Chat Mode, or configure the equivalent non-secret settings:
+
+```yaml
+voice:
+  voice_chat_mode: gpt-live
+  gpt_live:
+    voice: marin
+```
+
+Provision an OpenAI API key **only on the gateway**, using its supported secret setup for `VOICE_TOOLS_OPENAI_KEY`, `OPENAI_API_KEY`, or `voice.gpt_live.api_key`. The gateway resolves the key and exchanges the SDP offer with OpenAI. The phone receives only a Live session ID and SDP answer, never the provider key. Do not change the Hermes reasoning provider to enable voice. A subscription-backed reasoning session can remain as configured, while OpenAI bills the Live voice layer separately. Idle and muted time can still be billable. Consult [Hermes voice documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/voice-mode) and your provider's current pricing.
+
+### Phone setup and authorization
+
+1. Open **Live voice > Gateway settings**.
+2. Enter the agent gateway HTTPS origin and the exact profile name. `default` selects the default profile.
+3. Supply a **provider-issued bearer access token accepted by that gateway's authenticated dashboard login**. Have the gateway administrator provision it through the deployment's existing authentication flow. This preview requires manual access-token entry; it has no Android OAuth login, refresh-token flow, or token-generation endpoint. An unauthenticated local dashboard cannot issue the identity-bound ticket this client requires. Do not substitute a dashboard cookie, receiver ingest token, OpenAI key, or arbitrary random token.
+4. Select **Save voice settings**, then **Check readiness (no audio)**. This check creates no Live session and opens no microphone. It verifies only the status route, selected mode, and presence of a server-side key. It does not prove provider entitlement, WebSocket authorization, WebRTC connectivity, or audio playback.
+5. Select **Start conversation**, read the disclosure, and grant microphone permission. Each start opens a new Hermes conversation. Mute disables microphone transmission; End closes the conversation. If permission was denied, enable it in Android app settings.
+
+The gateway credential uses its own encrypted preferences and Keystore alias. A blank token field retains a decrypt-verified saved credential only on the same origin; changing the origin requires a new token. It is never redisplayed or saved in activity state. If authorization expires, enter a fresh access token. **Forget voice authorization** clears only the phone's saved voice settings, not the receiver token, server-side authorization, or gateway history. Revoke access through the gateway's authentication provider separately.
+
+### Delegation, approvals, and privacy
+
+Microphone audio travels directly to OpenAI over WebRTC. Recent spoken text and delegated requests travel to the selected Hermes profile through the authenticated gateway socket. The voice layer emits `session.delegation.created`; Bridge sends `prompt.submit` with `surface: voice-live` and bounded `voice_context`, then streams owned-session results back to the matching Live delegation. Corrections interrupt an older delegated turn before starting the next. The selected profile's reasoning provider, tools, and memory stay on Hermes. Memory is available through delegation, not automatically copied into the voice model. Calls and SMS are not attached to voice requests.
+
+This preview denies approval requests and rejects other interactive requests, including requests for secrets, then ends voice with guidance to use Hermes desktop. It never approves an action from speech. Existing gateway approval policy still applies; the phone cannot make a server configured to bypass approvals prompt again. Retry an interactive action on desktop rather than assuming the denied phone request remains pending there.
+
+Captions stay in phone memory and clear on End. Delegated text can remain in gateway session history, and OpenAI retention rules apply to audio. Screenshots and recent-task previews are allowed, including on the voice screen. Captures can contain captions or explicitly entered secrets. Application backup and transfer are disabled. No audio recording file or background microphone service is created. Speaker output is the initial route; Bluetooth, wired headsets, echo cancellation, and OEM routing still need physical-device acceptance.
+
+### Verification boundary and notices
+
+Local unit tests, Robolectric lifecycle checks, and TLS/WebSocket fixtures exercise protocol handling and teardown without a paid provider session. They are not a real-phone or deployed-gateway test. Before calling this ready for daily use, verify on a phone: an authenticated start, a spoken exchange, personal-memory retrieval through delegation, a harmless delegated action, interruption, denial of an approval, mute/unmute, and microphone/session shutdown on End, pause, lock, rotation, and network loss. A successful readiness check alone does not satisfy these checks. Gemini is not implemented.
+
+**Open-source notices** in Gateway settings displays the Hermes MIT attribution and the WebRTC SDK license plus its complete third-party notice file. The dependency is pinned to `io.github.webrtc-sdk:android:137.7151.04`. The notice source is `LICENSE` and `Licenses/WEBRTC.md` at [release v137.7151.04](https://github.com/webrtc-sdk/android/tree/v137.7151.04), commit `f126941a2667f8f1bd3ac60b1a6a4783a3310e1f`. Its AAR contains no embedded notice file. Update the notices and the notice regression test together whenever changing the SDK version.
 
 ## Routing and WireGuard
 
@@ -68,6 +120,8 @@ Diagnostics exclude raw keys, tokens, hosts, network identifiers, phone records,
 The parser and crypto classes come from checksum-pinned `com.wireguard.android:tunnel:1.0.20260102`. Hermes Clients replaces the Java GoBackend lifecycle adapter and rebuilds the matching native JNI adapter with logging disabled, without changing WireGuard protocol/crypto code. Unused root-backend executables are excluded. Open-source notices contain upstream licenses, modification attribution, Go module/runtime licenses and NDK notices. See [native build provenance](app/wireguard-native/README.md).
 
 ## Permissions and background work
+
+- `RECORD_AUDIO` supports recorded chat notes and explicitly started foreground Live voice conversations. `MODIFY_AUDIO_SETTINGS` supports audio focus and restores the prior audio mode and speaker setting on teardown.
 
 - `READ_CALL_LOG` and `READ_SMS` authorize their categories separately. Current Android installer restrictions may require allowlisting or restricted-settings approval.
 - `READ_CONTACTS` is optional and enriches matching records only.

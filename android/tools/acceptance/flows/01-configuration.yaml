@@ -6,6 +6,16 @@ onFlowComplete:
 ---
 - runFlow: shared/save-receiver.yaml
 - back
+- scrollUntilVisible:
+    element:
+      id: btn_live_voice
+    direction: DOWN
+- tapOn:
+    id: btn_live_voice
+- assertVisible:
+    id: voice_status
+- tapOn:
+    id: voice_back
 - tapOn:
     id: nav_settings
 - tapOn:
