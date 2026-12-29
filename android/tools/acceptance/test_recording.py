@@ -96,7 +96,8 @@ class RecordingPipelineTests(unittest.TestCase):
         if args[0] == 'adb':
             if args[1] == 'pull':
                 Path(args[-1]).write_bytes(b'tested')
-            output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123'}
+            output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123',
+                      'content': f'Row: 0 body={acceptance.SMS_BODY}\nRow: 1 body={acceptance.CANCEL_SMS_BODY}'}
             return subprocess.CompletedProcess(args, 0, stdout=output.get(args[2] if args[1] == 'shell' else args[1]))
         if args[0] == 'maestro':
             report = Path(args[args.index('--output') + 1])

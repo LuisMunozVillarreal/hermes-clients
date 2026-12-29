@@ -227,14 +227,27 @@ def receiver(token):
                 server.wait()
 
 
+def wait_for_sms(body):
+    # The emulator acknowledges injection before Android commits the inbox row.
+    for _ in range(60):
+        rows = subprocess.check_output(['adb', 'shell', 'content', 'query', '--uri',
+                                        'content://sms/inbox', '--projection', 'body'], text=True)
+        if any(row.endswith(' body=' + body) for row in rows.splitlines()):
+            return
+        time.sleep(0.5)
+    raise AssertionError('Synthetic SMS did not reach the emulator inbox')
+
+
 def run_sync(record):
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
+    wait_for_sms(SMS_BODY)
     (STATE / 'phase').write_text('04-sync')
     (STATE / 'fail-first-upload').touch()
     retry_result = record('04-sync')
     assert 'error' not in retry_result, 'Automatic retry journey failed'
     assert_archive(STATE / 'archive.sqlite')
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
+    wait_for_sms(CANCEL_SMS_BODY)
     (STATE / 'phase').write_text('cancellation')
     (STATE / 'hold-identity').touch()
     start = len(events())

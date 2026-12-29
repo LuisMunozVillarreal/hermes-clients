@@ -10,6 +10,14 @@ import run as acceptance
 
 
 class RetryTests(unittest.IsolatedAsyncioTestCase):
+    def test_waits_for_the_injected_sms_not_a_previous_message(self):
+        with patch.object(acceptance.subprocess, 'check_output', side_effect=[
+            'Row: 0 body=' + acceptance.SMS_BODY,
+            'Row: 1 body=' + acceptance.CANCEL_SMS_BODY,
+        ]) as query, patch.object(acceptance.time, 'sleep'):
+            acceptance.wait_for_sms(acceptance.CANCEL_SMS_BODY)
+            self.assertEqual(query.call_count, 2)
+
     async def test_only_first_sync_upload_fails_before_archive_write(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

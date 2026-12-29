@@ -35,7 +35,9 @@ class ShardTests(unittest.TestCase):
                 root = Path(directory)
                 installs = []
                 requests = []
-                device = iter(['emulator-5554', '1', 'package:/installed.apk', '123'])
+                device = iter(['emulator-5554', '1', 'package:/installed.apk',
+                               'Row: 0 body=' + acceptance.SMS_BODY,
+                               'Row: 1 body=' + acceptance.CANCEL_SMS_BODY, '123'])
                 (root / 'apk').mkdir()
                 (root / 'apk/tested.apk').write_bytes(b'tested')
 
