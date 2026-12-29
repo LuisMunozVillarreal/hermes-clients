@@ -45,7 +45,7 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 
 ## Optional Discord coordinator
 
-Bridge also ships the [coordinator skill](../plugin/skills/coordinator-mode/SKILL.md) and a local Kanban helper. They do not add a client screen or mirror conversations. By default Bridge registers neither the skill nor the coordinator hook. To opt in, use the default Hermes profile with Discord, the default Kanban board, the native dispatcher and notification delivery configured. The gateway must support `register_skill`, `pre_llm_call` and native Kanban subscriptions.
+Hermes Clients also ships the [coordinator skill](../plugin/skills/coordinator-mode/SKILL.md) and a local Kanban helper. They do not add a client screen or mirror conversations. By default Hermes Clients registers neither the skill nor the coordinator hook. To opt in, use the default Hermes profile with Discord, the default Kanban board, the native dispatcher and notification delivery configured. The gateway must support `register_skill`, `pre_llm_call` and native Kanban subscriptions.
 
 Create `bridge-coordinator.json` in the active Hermes home, **outside** the repository and plugin directory. Restrict it to the profile owner. Replace all four placeholders with decimal strings. The parent is the channel containing the thread, not the thread itself.
 
@@ -58,13 +58,13 @@ Create `bridge-coordinator.json` in the active Hermes home, **outside** the repo
 }
 ```
 
-If migrating, stop the gateway before switching. Disable the old `thread-coordinator` plugin and move its directory and the old unqualified `skills/coordinator-mode` directory outside discovery paths. Stage and install the single `hermes-bridge` package as described above. Keep the same route, profile and board. Existing subscriptions and message keys still apply. Do not recreate cards or enable both hooks. Start the gateway with Bridge enabled. Restart after changing the route or removing the file to opt out. Disabling coordination does not cancel tasks or remove their native subscriptions.
+If migrating, stop the gateway before switching. Disable the old `thread-coordinator` plugin and move its directory and the old unqualified `skills/coordinator-mode` directory outside discovery paths. Stage and install the single `hermes-clients` package as described above. Keep the same route, profile and board. Existing subscriptions and message keys still apply. Do not recreate cards or enable both hooks. Start the gateway with Hermes Clients enabled. Restart after changing the route or removing the file to opt out. Disabling coordination does not cancel tasks or remove their native subscriptions.
 
-Only the configured owner's Discord thread gets the `hermes-bridge:coordinator-mode` prompt and a fresh digest each turn, including after compaction. Workers and delegated sessions do not. The digest uses native notification subscriptions, not session IDs. To check without starting work, run the following with the same profile and Python environment that can import Hermes:
+Only the configured owner's Discord thread gets the `hermes-clients:coordinator-mode` prompt and a fresh digest each turn, including after compaction. Workers and delegated sessions do not. The digest uses native notification subscriptions, not session IDs. To check without starting work, run the following with the same profile and Python environment that can import Hermes:
 
 ```sh
-python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge/manage.py" status
-python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-bridge/manage.py" list
+python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-clients/manage.py" status
+python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-clients/manage.py" list
 ```
 
 `list` includes IDs omitted from the digest. `start` accepts the skill's JSON request on stdin, assigns `default` and subscribes the thread to native task notifications. It is a local board write, not a way to test routing. Only the hook checks the active Discord session. Keep helper access private.

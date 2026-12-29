@@ -39,7 +39,7 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         space = Workspace(self.directory, self.gateway, self.activity, self.history, self.media)
         self.addCleanup(space.db.close)
         space.coordinator._board = self.board
-        self.app.state.hermes_bridge_runtime = (self.app.state.session_authority, space)
+        self.app.state.hermes_clients_runtime = (self.app.state.session_authority, space)
 
     async def api(self, status=200, **body):
         response = await self.client.request('POST' if body else 'GET', '/v1/coordinator',
@@ -52,7 +52,7 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, HERMES_HOME=str(self.directory),
                         HERMES_KANBAN_HOME=str(self.directory), HERMES_KANBAN_DB=''):
             self.assertEqual(db.kanban_db_path(board='default'), self.directory/'kanban.db')
-            self.app.state.hermes_bridge_runtime[1].coordinator._board = None
+            self.app.state.hermes_clients_runtime[1].coordinator._board = None
             original, = (await self.api(action='create', text='Check CI', run=False))['topics']
             self.assertEqual(original['status'], 'triage')
             await self.api(action='reading', topic=1, version=1)

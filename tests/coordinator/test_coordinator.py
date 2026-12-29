@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[2]
 ROUTE = dict(owner_id='11', thread_id='22', guild_id='33', parent_chat_id='44')
-SKILL = 'hermes-bridge:coordinator-mode'
+SKILL = 'hermes-clients:coordinator-mode'
 
 
 class TestCoordinator(unittest.TestCase):
@@ -23,10 +23,10 @@ class TestCoordinator(unittest.TestCase):
         from hermes_cli import kanban_db as kb
         self.board = self.home / 'kanban.db'
         self.assertEqual(kb.kanban_db_path(board='default'), self.board)
-        self.plugin = self.home / 'plugins' / 'hermes-bridge'
+        self.plugin = self.home / 'plugins' / 'hermes-clients'
         subprocess.run([sys.executable, '-B', APP / 'tools/package_plugin.py', self.plugin],
                        cwd=tmp, check=True)
-        (self.home / 'config.yaml').write_text('plugins:\n  isolation: in_process\n  enabled: [hermes-bridge]\n')
+        (self.home / 'config.yaml').write_text('plugins:\n  isolation: in_process\n  enabled: [hermes-clients]\n')
         self.config = self.home / 'bridge-coordinator.json'
 
     def turn(self, session='s1', thread='22', owner='11', platform='discord', **kwargs):
