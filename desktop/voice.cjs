@@ -46,9 +46,9 @@ while time.monotonic() < end:
 `;
 const windows = `
 $ErrorActionPreference = 'Stop'
-Add-Type -Name BridgeVoice -Namespace Native -MemberDefinition '[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);'
+Add-Type -Name HermesClientsVoice -Namespace Native -MemberDefinition '[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);'
 $end = [DateTime]::UtcNow.AddSeconds(120)
-while ([DateTime]::UtcNow -lt $end -and [Native.BridgeVoice]::GetAsyncKeyState($key) -lt 0) {
+while ([DateTime]::UtcNow -lt $end -and [Native.HermesClientsVoice]::GetAsyncKeyState($key) -lt 0) {
   Start-Sleep -Milliseconds 30
 }`;
 

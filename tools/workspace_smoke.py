@@ -15,7 +15,7 @@ APP = Path(__file__).resolve().parents[1]
 
 
 def isolate():
-    root = Path(os.environ['BRIDGE_TEST_HERMES']).resolve(strict=True)
+    root = Path(os.environ['HERMES_CLIENTS_TEST_HERMES']).resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(HOME=tmp, HERMES_HOME=tmp, TMPDIR=tmp, PATH=os.defpath,
                    HERMES_DISABLE_LAZY_INSTALLS='1', HERMES_DASHBOARD_SESSION_TOKEN=secrets.token_hex(32),
@@ -38,12 +38,12 @@ async def exercise():
     import uvicorn
     import httpx
     from package_plugin import package
-    plugin_root = home / 'plugins' / 'hermes-bridge'
+    plugin_root = home / 'plugins' / 'hermes-clients'
     package(plugin_root)
     assert (plugin_root / 'web' / 'workspace.html').is_file()
     for retired in ('api.js', 'app.js'):
         assert not (plugin_root / 'web' / retired).exists(), retired
-    (home / 'config.yaml').write_text('plugins:\n  isolation: in_process\n  enabled: [hermes-bridge]\n')
+    (home / 'config.yaml').write_text('plugins:\n  isolation: in_process\n  enabled: [hermes-clients]\n')
     from gateway import session_finite
     from gateway.run_api import GatewayDashboardMount
     from gateway.webapp_listener import WebappMount
@@ -108,7 +108,7 @@ async def exercise():
     mount = GatewayDashboardMount(runner, state)
     web = await mount.ensure()
     assert web.app.state.auth_required and web.app.state.session_authority is owner
-    path = '/api/plugins/hermes-bridge/v1/hello'
+    path = '/api/plugins/hermes-clients/v1/hello'
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mount), base_url=origin) as client:
         assert (await client.get(path)).status_code == 401
         for native in ('bridge://app', 'https://appassets.androidplatform.net', 'https://foreign.invalid'):
@@ -129,10 +129,10 @@ async def exercise():
         assert (await client.get('/bridge/v1/hello')).status_code != 200
         # Updating the dashboard remounts routes, not the gateway lifespan.
         from hermes_cli.web_server_plugin_remount import remount_updated_plugin_apis
-        entry = home / 'plugins' / 'hermes-bridge' / 'dashboard' / 'manifest.json'
+        entry = home / 'plugins' / 'hermes-clients' / 'dashboard' / 'manifest.json'
         entry.write_text(entry.read_text() + '\n')
         result = await asyncio.to_thread(remount_updated_plugin_apis)
-        assert 'hermes-bridge' in result['remounted'], result
+        assert 'hermes-clients' in result['remounted'], result
         assert (await client.get(path)).status_code == 401
         r = await client.get(path, headers={'Authorization': 'Bearer ' + token, 'Origin': 'bridge://app'})
         assert r.status_code == 200, ('after remount', r.status_code, r.text[:160])

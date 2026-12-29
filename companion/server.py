@@ -306,6 +306,21 @@ class Workspace:
         raise HTTPException(404)
 
 
+def _default_directory(home):
+    # Only the new plugin runs at startup. Move the entire private store,
+    # including its instance ID, attachments and pending delivery receipts.
+    directory = home / 'hermes-clients'
+    previous = home / 'hermes-bridge'
+    if previous.is_symlink() or directory.is_symlink():
+        raise ValueError('Choose an explicit private HERMES_CLIENTS_DATA directory.')
+    if previous.exists():
+        if (directory.exists() or not previous.is_dir() or previous.stat().st_mode & 0o077
+                or not (previous / 'delivery.sqlite').is_file()):
+            raise ValueError('Cannot migrate automatically. Set HERMES_CLIENTS_DATA explicitly.')
+        previous.rename(directory)
+    return directory
+
+
 def configured_workspace(authority):
     from .activity import ActivityService
     from .gateway import Gateway
@@ -313,10 +328,11 @@ def configured_workspace(authority):
     from .media import Media
 
     home = authority.persistence.scope.profile_dir
-    directory = Path(os.environ.get('BRIDGE_DATA', home / 'hermes-bridge')).expanduser()
+    override = os.environ.get('HERMES_CLIENTS_DATA')
+    directory = Path(override).expanduser() if override is not None else _default_directory(home)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not directory.is_absolute() or directory.stat().st_mode & 0o077:
-        raise ValueError('BRIDGE_DATA must be absolute and private (0700).')
+        raise ValueError('HERMES_CLIENTS_DATA must be absolute and private (0700).')
     gateway = Gateway(authority, lambda event: space.emit(event))
     history = History(authority, directory)
     space = Workspace(directory, gateway, ActivityService(gateway), history, Media(directory))
@@ -344,20 +360,20 @@ def make_router(create=configured_workspace, authenticate=require_owner):
         authority = getattr(app.state, 'session_authority', None)
         workers = []
         try:
-            if authority is not None and getattr(app.state, 'hermes_bridge_runtime', None) is None:
+            if authority is not None and getattr(app.state, 'hermes_clients_runtime', None) is None:
                 try:
                     space = create(authority)
                     await space.gateway.open()
                     workers = [asyncio.create_task(space.background()), asyncio.create_task(space.monitor())]
                     binding = (authority, space)
-                    app.state.hermes_bridge_runtime = binding
+                    app.state.hermes_clients_runtime = binding
                 except Exception as exc:
                     # Plugin configuration errors must not take down the gateway.
-                    logging.getLogger(__name__).error('Bridge unavailable (%s)', type(exc).__name__)
+                    logging.getLogger(__name__).error('Hermes Clients unavailable (%s)', type(exc).__name__)
             yield
         finally:
-            if binding is not None and getattr(app.state, 'hermes_bridge_runtime', None) is binding:
-                del app.state.hermes_bridge_runtime
+            if binding is not None and getattr(app.state, 'hermes_clients_runtime', None) is binding:
+                del app.state.hermes_clients_runtime
             for worker in workers:
                 worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
@@ -368,9 +384,9 @@ def make_router(create=configured_workspace, authenticate=require_owner):
     router = APIRouter(lifespan=lifespan)
 
     def check(request):
-        binding = getattr(request.app.state, 'hermes_bridge_runtime', None)
+        binding = getattr(request.app.state, 'hermes_clients_runtime', None)
         if binding is None or getattr(request.app.state, 'session_authority', None) is not binding[0]:
-            raise HTTPException(503, 'Hermes Bridge is unavailable. Check the plugin and restart the gateway.')
+            raise HTTPException(503, 'Hermes Clients is unavailable. Check the plugin and restart the gateway.')
         if 'profile' in request.query_params:
             raise HTTPException(403)
         authenticate(request)

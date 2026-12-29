@@ -16,7 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
-import com.lm3labs.hermesbridge.conversations.alerts.BridgeAlerts
+import com.lm3labs.hermesbridge.conversations.alerts.ClientsAlerts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -29,7 +29,7 @@ class WorkspaceActivity : ChatActivity() {
     private val pending = ArrayDeque<Intent>()
     private var home: NativeWorkspace? = null
     private val server by lazy { getSharedPreferences("hermes_server", MODE_PRIVATE) }
-    internal val trust by lazy { BridgeTrust(applicationContext) }
+    internal val trust by lazy { ClientsTrust(applicationContext) }
     private var trustDialog: AlertDialog? = null
     private var setup: NativeConnections? = null
     private var connecting: Job? = null
@@ -205,7 +205,7 @@ class WorkspaceActivity : ChatActivity() {
     }
 
     private fun stopAlerts() {
-        BridgeAlerts.configure(this, JSONObject().put("enabled", false).toString())
+        ClientsAlerts.configure(this, JSONObject().put("enabled", false).toString())
     }
 
     internal fun disconnect() {

@@ -20,8 +20,8 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class BridgeTrustTest {
-    private val trust get() = BridgeTrust(RuntimeEnvironment.getApplication())
+class ClientsTrustTest {
+    private val trust get() = ClientsTrust(RuntimeEnvironment.getApplication())
     private fun leaf() = HeldCertificate.Builder().addSubjectAlternativeName("localhost")
     private fun server(cert: HeldCertificate, vararg issuers: java.security.cert.X509Certificate) = MockWebServer().apply {
         useHttps(HandshakeCertificates.Builder().heldCertificate(cert, *issuers).build().sslSocketFactory(), false)

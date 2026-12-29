@@ -1,10 +1,10 @@
 {
-  "name": "hermes-bridge",
+  "name": "hermes-clients",
   "label": "Conversations",
   "version": "0.1.0",
   "icon": "MessageSquare",
-  "description": "Open the shared Hermes Bridge conversation workspace.",
-  "tab": { "path": "/hermes-bridge", "position": "before:sessions" },
+  "description": "Open the shared Hermes Clients conversation workspace.",
+  "tab": { "path": "/hermes-clients", "position": "before:sessions" },
   "entry": "index.js",
   "api": "plugin_api.py"
 }

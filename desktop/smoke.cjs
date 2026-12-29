@@ -8,7 +8,7 @@ const { quickEntry } = require('./quick-entry.cjs');
 
 // Clean up after Chromium releases its file locks, including on Windows.
 if (!process.versions.electron) {
-  const profile = mkdtempSync(join(tmpdir(), 'bridge-smoke-'));
+  const profile = mkdtempSync(join(tmpdir(), 'clients-smoke-'));
   try {
     const xvfb = process.argv.includes('--xvfb');
     const args = [require('electron'), `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream', __filename];
@@ -69,7 +69,7 @@ x.XSync(d, 0)
   let prompts = 0;
   const original = dialog.showMessageBox;
   dialog.showMessageBox = async (_win, options) => {
-    assert.equal(options.title, 'Send to Hermes');
+    assert.equal(options.title, 'Send to Hermes Clients');
     assert.equal(options.defaultId, 0);
     prompts++;
     return { response: 1 };
@@ -233,7 +233,7 @@ async function checkConnections(window, evaluate) {
   await evaluate(`
     window.field = id => document.getElementById(id);
     window.fetch = async (url, options) => {
-      if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
+      if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-clients/v1/') ||
           options.headers.Authorization !== 'Bearer smoke-access-secret') return new Response(null, {status:503});
       switch (url.pathname.split('/').pop()) {
         case 'hello': return Response.json({version:1, identity:'smoke', seq:0});
@@ -347,7 +347,7 @@ async function check(window) {
   assert.equal(await evaluate(`document.activeElement.getAttribute('role')`), 'menuitem');
   const labels = await evaluate(`document.querySelector('#desktop-actions').innerText`);
   assert.match(labels, /Settings/);
-  assert.doesNotMatch(labels, /Draft|Show Hermes|New window|New floating assistant|Inbox/i);
+  assert.doesNotMatch(labels, /Draft|Show Hermes Clients|New window|New floating assistant|Inbox/i);
   const press = async keyCode => {
     await evaluate(`window.keyReleased = new Promise(resolve =>
       window.addEventListener('keyup', () => resolve(), {capture:true, once:true})); void 0`);
@@ -375,14 +375,14 @@ async function check(window) {
   assert.equal(window.isAlwaysOnTop(), true, 'trusted keyboard activation');
   window.setAlwaysOnTop(false);
   assert.equal(await evaluate(`document.querySelector('#title-tools')?.childElementCount`), 0);
-  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes Clients');
   await evaluate(`window.originalTitle = document.querySelector('#title').textContent;
     document.querySelector('#desk').hidden = false;
     document.querySelector('#title').textContent = '<Chat>'`);
   assert.equal(await evaluate(`document.querySelector('#desktop-title').innerHTML`), '&lt;Chat&gt;');
   await evaluate(`document.querySelector('#desk').hidden = true;
     document.querySelector('#title').textContent = originalTitle`);
-  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes Clients');
   if (process.platform !== 'darwin') assert.equal(Menu.getApplicationMenu(), null);
   if (process.argv.includes('--titlebar-only')) return;
   assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
@@ -397,7 +397,7 @@ async function check(window) {
     preflight = [request.method, request.requestHeaders.Origin];
     done({ cancel: true });
   });
-  await evaluate(`fetch('http://127.0.0.1:8080/api/plugins/hermes-bridge/v1/sessions', {
+  await evaluate(`fetch('http://127.0.0.1:8080/api/plugins/hermes-clients/v1/sessions', {
     headers: { Authorization: 'test' },
   }).catch(() => {})`);
   assert.deepEqual(preflight, ['OPTIONS', 'bridge://app']);
@@ -430,7 +430,7 @@ async function check(window) {
     assert.ok(value.includes(String(Math.round(0xffffffff * 0.75))), value);
   }
 
-  assert.equal(await evaluate('document.title'), 'Hermes');
+  assert.equal(await evaluate('document.title'), 'Hermes Clients');
   assert.equal(await evaluate('document.styleSheets.length > 0'), true);
   assert.ok(globalShortcut.isRegistered('Control+Alt+Space'));
   for (const asset of ['index.html', 'api.js', 'app.js', 'styles.css', 'client.test.mjs']) {

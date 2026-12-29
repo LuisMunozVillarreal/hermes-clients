@@ -24,9 +24,9 @@ import kotlinx.serialization.json.put
 private const val CONNECTION = "bridge.alerts.connection"
 private const val REPLIES = "bridge.alerts.completed"
 private const val REQUESTS = "bridge.alerts.requests"
-internal const val STOP = "bridge.alerts.stop"
-internal const val REPLY = "bridge.alerts.reply"
-internal const val REVIEW = "bridge.alerts.review"
+internal const val STOP = "hermesclients.alerts.stop"
+internal const val REPLY = "hermesclients.alerts.reply"
+internal const val REVIEW = "hermesclients.alerts.review"
 internal const val SERVICE_ID = 72301
 internal const val NOTICE_ID = 72302
 
@@ -37,8 +37,8 @@ internal fun openWorkspace(context: Context, session: String? = null): PendingIn
     }
     val intent = Intent().setClassName(context, "com.lm3labs.hermesbridge.conversations.WorkspaceActivity")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        .setAction("bridge.alerts.open.${UUID.randomUUID()}")
-        .putExtra("bridge_action", action.toString())
+        .setAction("hermesclients.alerts.open.${UUID.randomUUID()}")
+        .putExtra("clients_action", action.toString())
     return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
 }
 
@@ -72,7 +72,7 @@ internal class AlertNotices(private val context: Context) {
     private fun action(token: UUID, operation: String, label: Int): Notification.Action {
         // Only RemoteInput needs mutability. Never trust routing fields from its fill-in extras.
         val target = if (operation == REVIEW) ApprovalReviewActivity::class.java else AlertReceiver::class.java
-        val intent = Intent(context, target).setAction(operation).setData(Uri.parse("bridge-alert:$token"))
+        val intent = Intent(context, target).setAction(operation).setData(Uri.parse("hermesclients-alert:$token"))
         val pending = when (operation) {
             REVIEW -> PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             REPLY -> PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_ONE_SHOT or

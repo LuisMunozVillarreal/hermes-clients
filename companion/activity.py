@@ -1,4 +1,4 @@
-"""Bridge's scoped adapter for the Hermes session-authority WebSocket."""
+"""Scoped adapter for the Hermes session-authority WebSocket."""
 
 import asyncio
 import re
@@ -215,7 +215,7 @@ class ActivityService:
         listing, catalog = await asyncio.gather(
             self.gateway.call("session.active_list", {}), self._optional("commands.catalog", {}))
         # Canonical active_list names the logical owner, including for Bot Chat.
-        # Bridge history may instead show a compressed segment bound to it.
+        # Hermes Clients history may instead show a compressed segment bound to it.
         stored = {runtime: sid for sid, runtime in self.gateway.bindings.items()}
         live = {row["id"]: row for row in _rows(listing, "sessions") if isinstance(row.get("id"), str) and row["id"]}
         # A Discord turn can compress without a viewer. Resolve the displayed

@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 // Run the module in a throwaway Chromium profile. No service, account or Node DOM shim.
 function browser(name, exercise) {
   test(name, t => {
-    const dir = mkdtempSync(join(tmpdir(), 'bridge-transcript-'));
+    const dir = mkdtempSync(join(tmpdir(), 'clients-transcript-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
     const moduleURL = js => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
@@ -524,7 +524,7 @@ browser('copies message links without connection parameters and opens older book
   button('Copy link').click();
   const url = new URL(calls[0]);
   const params = new URLSearchParams(url.hash.slice(1));
-  check(url.origin === ctx.api.origin && url.pathname === '/api/plugins/hermes-bridge/ui/workspace.html', 'Webapp URL');
+  check(url.origin === ctx.api.origin && url.pathname === '/api/plugins/hermes-clients/ui/workspace.html', 'Webapp URL');
   check(!url.search && params.get('session') === 'a b' && params.get('message') === 'reply?', 'deep link');
   const bookmarks = root.querySelector('select[aria-label="Jump to bookmark"]');
   check(bookmarks?.options.length === 3 && !bookmarks.hidden, 'all bookmarks');

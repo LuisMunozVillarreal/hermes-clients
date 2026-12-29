@@ -480,14 +480,14 @@ class WorkspaceActivityTest {
 
     @Test fun `public entry strips private actions from shares and accepts only granted content`() {
         val share = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra("bridge_action", "{\"type\":\"quickVoice\"}")
+            .putExtra("clients_action", "{\"type\":\"quickVoice\"}")
             .putExtra(Intent.EXTRA_TEXT, "Please review")
             .putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///data/private"))
         val activity = Robolectric.buildActivity(WorkspaceIntake::class.java, share).create().get()
         val routed = shadowOf(activity).nextStartedActivity
         assertEquals(WorkspaceActivity::class.java.name, routed.component?.className)
         assertEquals("Please review", routed.getStringExtra(Intent.EXTRA_TEXT))
-        assertNull(routed.getStringExtra("bridge_action"))
+        assertNull(routed.getStringExtra("clients_action"))
         assertNull(routed.clipData)
         assertNull(routed.data)
         assertFalse(activity.hasDocumentGrant(Uri.parse("content://sms/1"), Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -496,10 +496,10 @@ class WorkspaceActivityTest {
 
     @Test fun `links open a session not an injected host action`() {
         val input = Intent(Intent.ACTION_VIEW, Uri.parse("${BuildConfig.WORKSPACE_SCHEME}://session/chat_1"))
-            .putExtra("bridge_action", "{\"type\":\"quickVoice\"}")
+            .putExtra("clients_action", "{\"type\":\"quickVoice\"}")
         val activity = Robolectric.buildActivity(WorkspaceIntake::class.java, input).create().get()
         val routed = shadowOf(activity).nextStartedActivity
-        assertNull(routed.getStringExtra("bridge_action"))
+        assertNull(routed.getStringExtra("clients_action"))
         assertEquals("chat_1", routed.getStringExtra("session"))
     }
 }

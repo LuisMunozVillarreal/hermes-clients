@@ -25,7 +25,7 @@ export async function startDev({ entry = '.', args = [] } = {}) {
     const type = ['', 'css', 'reload', 'restart'][pending];
     pending = 0;
     if (type === 'restart') ready = false;
-    console.log(`[bridge] ${type}`);
+    console.log(`[hermes-clients] ${type}`);
     child.send({ type });
   }
   watcher.add(desktop);

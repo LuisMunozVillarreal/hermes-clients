@@ -524,8 +524,8 @@ export function mountActivity(root, ctx) {
     bar.hidden = !current() && state.online;
     const work = workFor(current());
     if (picker && current()) {
-      modelName.textContent = work.model || 'Model unknown';
-      effort.textContent = work.reasoningEffortWire || effortLabel(work) || 'Effort unknown';
+      modelName.textContent = work.model || '—';
+      effort.textContent = work.reasoningEffortWire || work.reasoningEffort || '—';
       picker.title = `${state.online ? '' : 'Offline. Last known. '}${modelLabel(work)}`;
       picker.setAttribute('aria-label', `Change model and reasoning. ${picker.title}`);
       if (modelName.parentNode !== picker) picker.replaceChildren(modelName, separator, effort);

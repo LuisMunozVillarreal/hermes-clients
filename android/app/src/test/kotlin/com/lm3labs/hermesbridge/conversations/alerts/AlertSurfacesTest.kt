@@ -33,24 +33,24 @@ class AlertSurfacesTest {
         val config = Json.parseToJsonElement("""{"enabled":true,"identity":"one"}""").jsonObject
         val settings = AlertService::class.java.getDeclaredField("settings").apply { isAccessible = true }
         settings.set(service, config)
-        BridgeAlerts.service = service
+        ClientsAlerts.service = service
         val changes = mutableListOf<Boolean>()
-        val observe: () -> Unit = { changes.add(BridgeAlerts.enabled("one")) }
-        BridgeAlerts.observers.add(observe)
+        val observe: () -> Unit = { changes.add(ClientsAlerts.enabled("one")) }
+        ClientsAlerts.observers.add(observe)
         try {
-            assertTrue(BridgeAlerts.enabled("one"))
-            assertFalse(BridgeAlerts.enabled("two"))
+            assertTrue(ClientsAlerts.enabled("one"))
+            assertFalse(ClientsAlerts.enabled("two"))
             app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-            assertFalse(BridgeAlerts.enabled("one"))
+            assertFalse(ClientsAlerts.enabled("one"))
             app.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-            assertTrue(BridgeAlerts.enabled("one"))
+            assertTrue(ClientsAlerts.enabled("one"))
             val stop = AlertNotices(context).status(service.stopToken, R.string.alerts_online).actions.single()
             AlertReceiver().onReceive(context, shadowOf(stop.actionIntent).savedIntent)
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertFalse(BridgeAlerts.enabled("one"))
+            assertFalse(ClientsAlerts.enabled("one"))
             assertEquals(listOf(false), changes)
         } finally {
-            BridgeAlerts.observers.remove(observe)
+            ClientsAlerts.observers.remove(observe)
             listener.destroy()
         }
     }
@@ -59,13 +59,13 @@ class AlertSurfacesTest {
         val app = shadowOf(context)
         app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val results = mutableListOf<Boolean>()
-        BridgeAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
+        ClientsAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
             "token":"fixture","identity":"one","device":"phone"}""") { results.add(it) }
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(results.isEmpty())
-        val ticket = BridgeAlerts.epoch
-        BridgeAlerts.consent(context, ticket, false)
-        BridgeAlerts.consent(context, ticket, true)
+        val ticket = ClientsAlerts.epoch
+        ClientsAlerts.consent(context, ticket, false)
+        ClientsAlerts.consent(context, ticket, true)
         assertEquals(listOf(false), results)
         assertNull(app.nextStartedService)
     }
@@ -74,21 +74,21 @@ class AlertSurfacesTest {
         val app = shadowOf(context)
         app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val main = shadowOf(android.os.Looper.getMainLooper())
-        BridgeAlerts.configure(context, """{"enabled":false}""")
+        ClientsAlerts.configure(context, """{"enabled":false}""")
         main.idle()
         assertNull(app.nextStartedActivity)
         assertNull(app.nextStartedService)
-        BridgeAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
+        ClientsAlerts.configure(context, """{"enabled":true,"url":"https://example.org",
             "token":"test-secret","identity":"private","device":"phone"}""")
         main.idle()
         val prompt = app.nextStartedActivity
         assertEquals(AlertDialogActivity::class.java.name, prompt.component?.className)
         assertNull(prompt.extras)
-        val ticket = BridgeAlerts.epoch
-        BridgeAlerts.configure(context, """{"enabled":false}""")
+        val ticket = ClientsAlerts.epoch
+        ClientsAlerts.configure(context, """{"enabled":false}""")
         main.idle()
-        assertNotEquals(ticket, BridgeAlerts.epoch)
-        BridgeAlerts.consent(context, ticket, true)
+        assertNotEquals(ticket, ClientsAlerts.epoch)
+        ClientsAlerts.consent(context, ticket, true)
         main.idle()
         assertNull(app.nextStartedService)
         assertFalse(context.alertPrefs().contains("box"))
@@ -101,16 +101,16 @@ class AlertSurfacesTest {
         assertTrue(a.isImmutable)
         val intent = shadowOf(a).savedIntent
         assertEquals("com.lm3labs.hermesbridge.conversations.WorkspaceActivity", intent.component?.className)
-        assertEquals(setOf("bridge_action"), intent.extras!!.keySet())
+        assertEquals(setOf("clients_action"), intent.extras!!.keySet())
         assertEquals(Json.parseToJsonElement("""{"type":"open","session":"one"}"""),
-            Json.parseToJsonElement(intent.getStringExtra("bridge_action")!!))
+            Json.parseToJsonElement(intent.getStringExtra("clients_action")!!))
     }
 
     @Config(shadows = [PromptShadow::class])
     @Test fun approvalReviewRequiresFreshAuthenticationBeforeShowingRequestText() {
         val listener = Robolectric.buildService(AlertService::class.java).create()
         val service = listener.get()
-        BridgeAlerts.service = service
+        ClientsAlerts.service = service
         try {
             shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
             val task = PendingTask("one", "a", true, "Private request")

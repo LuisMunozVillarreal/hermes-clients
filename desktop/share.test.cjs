@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { stage, launch, image, text, cropBounds, savedDownload } = require('./share.cjs');
 
 test('outbound drag is limited to the same unchanged, completed local file', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'bridge-drag-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clients-drag-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'saved.txt');
   writeFileSync(path, 'hello');
@@ -45,7 +45,7 @@ test('only explicit Send To arguments are considered, bounded and local', () => 
 });
 
 test('file actions stage bytes, never paths, directories, symlinks or unbounded reads', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'bridge-stage-'));
+  const dir = mkdtempSync(join(tmpdir(), 'clients-stage-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'note.txt');
   writeFileSync(file, 'hello');

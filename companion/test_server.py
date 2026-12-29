@@ -11,6 +11,26 @@ from fastapi import FastAPI, HTTPException, Request
 from .server import Workspace, make_router
 
 
+class DataUpgradeTest(unittest.TestCase):
+    def test_upgrade_preserves_workspace_and_never_merges_two_stores(self):
+        from .server import _default_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            old, new = home / 'hermes-bridge', home / 'hermes-clients'
+            self.assertEqual(_default_directory(home), new)
+            old.mkdir(mode=0o700)
+            (old / 'delivery.sqlite').write_bytes(b'original')
+            self.assertEqual(_default_directory(home), new)
+            self.assertFalse(old.exists())
+            self.assertEqual((new / 'delivery.sqlite').read_bytes(), b'original')
+            old.mkdir(mode=0o700)
+            (old / 'delivery.sqlite').write_bytes(b'other')
+            with self.assertRaises(ValueError):
+                _default_directory(home)
+            self.assertEqual((new / 'delivery.sqlite').read_bytes(), b'original')
+            self.assertEqual((old / 'delivery.sqlite').read_bytes(), b'other')
+
+
 class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -33,17 +53,17 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
 
         app.state.session_authority = object()
         router = make_router(lambda authority: self.workspace, authenticate)
-        app.include_router(router, prefix='/api/plugins/hermes-bridge')
+        app.include_router(router, prefix='/api/plugins/hermes-clients')
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url='https://local.test'))
         self.payload = {'session': 'one', 'text': 'hello', 'requestId': str(uuid.uuid4())}
 
     async def send(self, **changes):
-        return await self.client.post('/api/plugins/hermes-bridge/v1/send', json={**self.payload, **changes}, headers=self.headers)
+        return await self.client.post('/api/plugins/hermes-clients/v1/send', json={**self.payload, **changes}, headers=self.headers)
 
     async def test_auth_and_cors(self):
-        path = '/api/plugins/hermes-bridge/v1/hello'
+        path = '/api/plugins/hermes-clients/v1/hello'
         self.assertEqual((await self.client.get(path)).status_code, 401)
         for origin in ('null', 'https://untrusted.invalid'):
             r = await self.client.get(path, headers={**self.headers, 'Origin': origin})
@@ -132,7 +152,7 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
     async def test_watch_subscribes_only_once_and_never_submits(self):
         self.gateway.bindings = {}
         for _ in range(2):
-            r = await self.client.post('/api/plugins/hermes-bridge/v1/presence', headers=self.headers,
+            r = await self.client.post('/api/plugins/hermes-clients/v1/presence', headers=self.headers,
                                        json={'device': 'test', 'session': 'one'})
             self.assertEqual(r.status_code, 200)
             self.gateway.bindings['one'] = 'one'
@@ -177,11 +197,11 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
     async def test_upload_limit_and_invalid_body(self):
         from unittest.mock import patch
         with patch('companion.server.MAX_UPLOAD', 3):
-            r = await self.client.post('/api/plugins/hermes-bridge/v1/files?name=doc',
+            r = await self.client.post('/api/plugins/hermes-clients/v1/files?name=doc',
                                        content=b'abcd', headers=self.headers)
             self.assertEqual(r.status_code, 413)
             self.media.save.assert_not_awaited()
-        r = await self.client.post('/api/plugins/hermes-bridge/v1/send', content=b'[]',
+        r = await self.client.post('/api/plugins/hermes-clients/v1/send', content=b'[]',
                                    headers={**self.headers, 'Content-Type': 'application/json'})
         self.assertEqual(r.status_code, 400)
         self.gateway.send.assert_not_awaited()
@@ -190,9 +210,9 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         # The host builds replacement routes on a scratch app, without re-entering lifespan.
         scratch = FastAPI()
         scratch.include_router(make_router(lambda _: self.fail('second workspace'),
-            lambda request: None), prefix='/api/plugins/hermes-bridge')
+            lambda request: None), prefix='/api/plugins/hermes-clients')
         self.app.router.routes[:] = scratch.router.routes
-        path = '/api/plugins/hermes-bridge/v1/hello'
+        path = '/api/plugins/hermes-clients/v1/hello'
         self.assertEqual((await self.client.get(path, headers=self.headers)).status_code, 200)
         self.gateway.open.assert_awaited_once()
         self.app.state.session_authority = object()
@@ -209,10 +229,10 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         def broken(authority):
             raise RuntimeError('private configuration')
 
-        app.include_router(make_router(broken), prefix='/api/plugins/hermes-bridge')
+        app.include_router(make_router(broken), prefix='/api/plugins/hermes-clients')
         with self.assertLogs('companion.server') as captured:
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://local.test') as client:
-                    r = await client.get('/api/plugins/hermes-bridge/v1/hello')
+                    r = await client.get('/api/plugins/hermes-clients/v1/hello')
                     self.assertEqual(r.status_code, 503)
             self.assertNotIn('private configuration', str(captured.output))

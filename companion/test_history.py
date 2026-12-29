@@ -19,11 +19,11 @@ RECOVERY = (
 )
 
 
-@unittest.skipUnless(os.getenv("BRIDGE_TEST_HERMES"), "set BRIDGE_TEST_HERMES to a Hermes checkout")
+@unittest.skipUnless(os.getenv("HERMES_CLIENTS_TEST_HERMES"), "set HERMES_CLIENTS_TEST_HERMES to a Hermes checkout")
 class HistoryTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
-        root = str(Path(os.environ["BRIDGE_TEST_HERMES"]).resolve(strict=True))
+        root = str(Path(os.environ["HERMES_CLIENTS_TEST_HERMES"]).resolve(strict=True))
         home = cls.enterClassContext(tempfile.TemporaryDirectory())
         cls.enterClassContext(patch.dict(os.environ, {
             "HOME": home, "HERMES_HOME": home, "TMPDIR": home, "PATH": os.defpath,
@@ -43,10 +43,10 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             epoch=self.store.runtime.begin_epoch(instance_id="fixture"),
         )
         seed_session(self.store, "a", "discord", title="A", thread_id="101", chat_type="thread")
-        self.bridge = self.client()
+        self.history_api = self.client()
 
     def client(self):
-        history = History(self.authority, self.directory / "bridge")
+        history = History(self.authority, self.directory / "hermes-clients")
         self.addAsyncCleanup(history.close)
         return history
 
@@ -69,7 +69,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         from tests.fixtures.storage_seed import seed_session
 
         self.append("user", "Old")
-        await self.bridge.meta("a", {"closed": True})
+        await self.history_api.meta("a", {"closed": True})
         self.rotate("a", "compressed")
         seed_session(self.store, "reset", "discord", session_key="agent:main:discord:thread:88:101")
         seed_session(self.store, "latest", "discord", origin={"platform": "discord", "thread_id": "101",
@@ -83,18 +83,18 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         seed_session(self.store, "worker", "discord", thread_id="101", model_config={"_delegate_from": "a"})
         for source in ("cron", "subagent", "curator", "telegram", "api_server", "local", "discord"):
             seed_session(self.store, source, source)
-        rows = (await self.bridge.sessions())["sessions"]
+        rows = (await self.history_api.sessions())["sessions"]
         self.assertCountEqual([s["id"] for s in rows], ["latest", "different", "native"])
         for alias in ("a", "compressed", "reset", "latest"):
-            item, = (await self.bridge.sessions(session=alias))["sessions"]
+            item, = (await self.history_api.sessions(session=alias))["sessions"]
             self.assertEqual((item["id"], item["threadId"], item["title"]), ("latest", "101", "Same"))
             self.assertTrue(item["closed"])
-        await self.bridge.meta("reset", {"closed": False})
-        self.assertFalse((await self.bridge.sessions(session="a"))["sessions"][0]["closed"])
-        await self.bridge.meta("different", {"closed": False})
-        self.assertTrue((await self.bridge.sessions(session="different"))["sessions"][0]["closed"])
+        await self.history_api.meta("reset", {"closed": False})
+        self.assertFalse((await self.history_api.sessions(session="a"))["sessions"][0]["closed"])
+        await self.history_api.meta("different", {"closed": False})
+        self.assertTrue((await self.history_api.sessions(session="different"))["sessions"][0]["closed"])
         with self.assertRaises(ValueError):
-            await self.bridge.history("worker")
+            await self.history_api.history("worker")
 
     async def test_thread_pages_search_receipts_and_bookmarks_cross_resets(self):
         from tests.fixtures.storage_seed import seed_session
@@ -107,21 +107,21 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("assistant", "Later answer", "new")
         last = self.append("user", "Thanks", "new")
         seed_session(self.store, "other", "discord", thread_id="102")
-        latest = await self.bridge.history("a")
+        latest = await self.history_api.history("a")
         self.assertEqual(latest["session"], "new")
         self.assertTrue(latest["before"])
         with self.assertRaises(ValueError):
-            await self.bridge.history("other", latest["before"])
-        earlier = await self.bridge.history("new", latest["before"])
+            await self.history_api.history("other", latest["before"])
+        earlier = await self.history_api.history("new", latest["before"])
         self.assertEqual([m["text"] for m in earlier["messages"]], ["Question", "Earlier answer", "Continue"])
         self.assertIsNone(earlier["before"])
-        pages = [page async for page in self.bridge._pages("a", limit=1)]
+        pages = [page async for page in self.history_api._pages("a", limit=1)]
         self.assertEqual(len(pages), 5)
         for page, following in zip(pages, pages[1:]):
-            resumed = await anext(self.bridge._pages("compressed", page["before"], limit=1))
+            resumed = await anext(self.history_api._pages("compressed", page["before"], limit=1))
             self.assertEqual(resumed, following)
-        await self.bridge.meta("new", {"readId": start, "bookmark": {"id": first, "on": True}})
-        result = await self.bridge.sessions("Earlier", "message", "compressed")
+        await self.history_api.meta("new", {"readId": start, "bookmark": {"id": first, "on": True}})
+        result = await self.history_api.sessions("Earlier", "message", "compressed")
         self.assertEqual(result["matches"], [{"session": "new", "text": "Earlier answer", "id": first}])
         item, = result["sessions"]
         self.assertEqual(item["bookmarks"], [first])
@@ -148,7 +148,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         adapter._get_ignored_channels.return_value = set()
         adapter._client.get_channel.return_value = channel
         self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
-        rows = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        rows = {s["id"]: s for s in (await self.history_api.sessions())["sessions"]}
         self.assertIs(rows["a"].get("discordArchived"), True)
         self.assertFalse(rows["a"]["closed"])
         self.assertIs(rows["active"].get("discordArchived"), False)
@@ -181,7 +181,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         adapter._get_ignored_channels.return_value = {"99"}
         adapter._client.get_channel.return_value = channel
         self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
-        status = self.bridge._discord.statuses
+        status = self.history_api._discord.statuses
         self.assertEqual(await status({"101"}), {"101": True})
         self.assertEqual(await status({"101", "666"}), {"101": True})
         self.assertEqual(pages.await_count, 2)
@@ -206,7 +206,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         adapter._get_ignored_channels.return_value = set()
         adapter._client.get_channel.return_value = channel
         self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
-        status = self.bridge._discord.statuses
+        status = self.history_api._discord.statuses
         with patch("companion.discord_archive.monotonic", return_value=0) as clock:
             reads = await asyncio.gather(status({"101", "102"}), status({"101"}))
             self.assertEqual(reads, [{"101": True}] * 2)
@@ -221,14 +221,14 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         from tests.fixtures.storage_seed import seed_session
 
         first = self.append("user", "Start")
-        await self.bridge.meta("a", {"bookmark": {"id": first, "on": True}})
+        await self.history_api.meta("a", {"bookmark": {"id": first, "on": True}})
         seed_session(self.store, "new", "discord", thread_id="101")
-        with self.bridge._db:
-            self.bridge._db.execute("INSERT INTO metadata VALUES (?, ?)", ("new", '{"closed": true, "folder": "Work"}'))
-        item, = (await self.bridge.sessions())["sessions"]
+        with self.history_api._db:
+            self.history_api._db.execute("INSERT INTO metadata VALUES (?, ?)", ("new", '{"closed": true, "folder": "Work"}'))
+        item, = (await self.history_api.sessions())["sessions"]
         self.assertTrue(item["closed"])
         self.assertEqual(item["bookmarks"], [first])
-        await self.bridge.meta("new", {"closed": False, "folder": ""})
+        await self.history_api.meta("new", {"closed": False, "folder": ""})
         updated, = (await self.client().sessions())["sessions"]
         self.assertFalse(updated["closed"])
         self.assertEqual(updated["folder"], "")
@@ -240,7 +240,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         seed_session(self.store, "closed", "cli", archived=True)
         seed_session(self.store, "hidden", "cli", hidden=True, archived=True)
         seed_session(self.store, "child", "cli", parent_session_id="a", archived=True)
-        sessions = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        sessions = {s["id"]: s for s in (await self.history_api.sessions())["sessions"]}
         self.assertEqual(set(sessions), {"a", "closed"})
         self.assertTrue(sessions["closed"]["closed"])
         self.assertFalse(sessions["closed"]["writable"])
@@ -282,21 +282,21 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.store.messages.append_batch("a", [NewMessage("user", RECOVERY) for _ in range(110)])
         answer = self.append("assistant", "Done")
         notice = self.append("user", [{"type": "text", "text": RECOVERY}])
-        page = await self.bridge.history("a")
+        page = await self.history_api.history("a")
         self.assertEqual([m["id"] for m in page["messages"]], [answer])
         self.assertTrue(page["before"])
         self.store.messages.append_batch("a", [NewMessage("user", RECOVERY) for _ in range(100)])
-        older = await self.bridge.history("a", page["before"])
+        older = await self.history_api.history("a", page["before"])
         self.assertEqual([m["id"] for m in older["messages"]], [quote])
         self.assertIsNone(older["before"])
-        result = await self.bridge.sessions("internal reasoning", "message")
+        result = await self.history_api.sessions("internal reasoning", "message")
         self.assertEqual([m["id"] for m in result["matches"]], [quote])
         item, = result["sessions"]
         self.assertEqual((item["lastId"], item["unread"]), (answer, 1))
         with self.assertRaises(ValueError):
-            await self.bridge.meta("a", {"readId": notice})
-        await self.bridge.meta("a", {"unread": False})
-        self.assertEqual((await self.bridge.sessions())["sessions"][0]["readId"], answer)
+            await self.history_api.meta("a", {"readId": notice})
+        await self.history_api.meta("a", {"unread": False})
+        self.assertEqual((await self.history_api.sessions())["sessions"][0]["readId"], answer)
 
     async def test_wrapped_recovery_notices_are_not_messages_or_previews(self):
         from tests.fixtures.storage_seed import seed_session
@@ -311,17 +311,17 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
                      RECOVERY.replace(" only ", "\nonly "), "> " + RECOVERY, "[System: " + RECOVERY + "]"):
             self.append("user", text, "wrapped")
         self.append("user", "Real question", "wrapped")
-        page = await self.bridge.history("wrapped")
+        page = await self.history_api.history("wrapped")
         self.assertEqual([m["text"] for m in page["messages"]], ["Real question"])
-        item, = (await self.bridge.sessions(session="wrapped"))["sessions"]
+        item, = (await self.history_api.sessions(session="wrapped"))["sessions"]
         self.assertEqual(item["title"], "Real question")
-        self.assertFalse((await self.bridge.sessions("internal reasoning"))["matches"])
+        self.assertFalse((await self.history_api.sessions("internal reasoning"))["matches"])
 
     async def test_literal_recovery_message_sent_by_a_platform_user_is_kept(self):
         from persistence.conversation.messages import NewMessage
 
         self.store.messages.append_batch('a', [NewMessage('user', RECOVERY, platform_message_id='1234')])
-        page = await self.bridge.history('a')
+        page = await self.history_api.history('a')
         self.assertEqual([m['text'] for m in page['messages']], [RECOVERY])
 
     async def test_recovery_preview_checks_the_full_message_before_hiding_it(self):
@@ -330,14 +330,14 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("user", RECOVERY, seed_session(self.store, "notice", "cli"))
         self.append("user", RECOVERY + " Was this you?", seed_session(self.store, "quote", "cli"))
         self.append("user", [{"type": "text", "text": RECOVERY}], seed_session(self.store, "parts", "cli"))
-        items = {s["id"]: s for s in (await self.bridge.sessions())["sessions"]}
+        items = {s["id"]: s for s in (await self.history_api.sessions())["sessions"]}
         self.assertEqual(items["notice"]["title"], "notice")
         self.assertEqual(items["parts"]["title"], "parts")
         self.assertTrue(items["quote"]["title"].startswith("[System: Your previous response"))
-        found = await self.bridge.sessions("Your previous response")
+        found = await self.history_api.sessions("Your previous response")
         self.assertEqual([s["id"] for s in found["sessions"]], ["quote"])
         self.append("user", "Actual question", "notice")
-        refreshed, = (await self.bridge.sessions(session="notice"))["sessions"]
+        refreshed, = (await self.history_api.sessions(session="notice"))["sessions"]
         self.assertEqual(refreshed["title"], "Actual question")
 
     async def test_discord_acknowledgement_follows_its_admission_across_compression(self):
@@ -356,13 +356,13 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("assistant", "A reply", "tip", platform_message_id="42")
 
         async def acknowledgements():
-            page = await self.bridge.history("tip")
+            page = await self.history_api.history("tip")
             return [m.get("acknowledgement") for m in page["messages"]]
 
         self.assertEqual(await acknowledgements(), [None, "processing", None])
         settle_claim(self.store, claim, "failed")
         self.assertEqual(await acknowledgements(), [None, "failed", None])
-        item, = (await self.bridge.sessions())["sessions"]
+        item, = (await self.history_api.sessions())["sessions"]
         self.assertEqual(item["reactions"], {})
 
     async def test_viewer_acknowledgement_uses_the_admission_id_not_the_text_or_client_id(self):
@@ -377,7 +377,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             epoch=epoch, session_id="desktop", principal_id="viewer", request_id="client-id",
             payload={"text": "Same"},
         )
-        self.assertEqual((await self.bridge.history("desktop"))["messages"], [])
+        self.assertEqual((await self.history_api.history("desktop"))["messages"], [])
         event = MessageEvent(text="Same", message_id=admission.admission_id)
         with submission_turn_scope(event.message_id, admission.request_id):
             metadata = persisted_user_metadata_for_event(event)
@@ -388,7 +388,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("user", event.text, "a", platform_message_id=event.message_id, display_metadata=metadata)
 
         async def check(status):
-            page = await self.bridge.history("desktop")
+            page = await self.history_api.history("desktop")
             self.assertEqual([m.get("acknowledgement") for m in page["messages"]], [status, None, None])
             self.assertNotIn(admission.admission_id, str(page))
             self.assertNotIn(admission.request_id, str(page))
@@ -398,7 +398,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         await check("processing")
         settle_claim(self.store, claim, "completed")
         await check("completed")
-        self.assertNotIn("acknowledgement", (await self.bridge.history("a"))["messages"][0])
+        self.assertNotIn("acknowledgement", (await self.history_api.history("a"))["messages"][0])
 
     async def test_only_unambiguous_user_admissions_have_acknowledgements(self):
         from tests.fixtures.storage_seed import settle_claim
@@ -419,7 +419,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         for platform_id in ("11", "12", "13", "14", None):
             self.append("user", "Same", platform_message_id=platform_id)
         self.append("assistant", "Done")
-        self.assertFalse(any("acknowledgement" in m for m in (await self.bridge.history("a"))["messages"]))
+        self.assertFalse(any("acknowledgement" in m for m in (await self.history_api.history("a"))["messages"]))
 
     async def test_viewer_on_discord_without_submission_stamp_needs_an_explicit_outcome(self):
         from tests.fixtures.storage_seed import settle_claim
@@ -435,7 +435,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
                                                    generation=claim.generation)
             else:
                 settle_claim(self.store, claim, outcome)
-        messages = (await self.bridge.history("a"))["messages"]
+        messages = (await self.history_api.history("a"))["messages"]
         self.assertEqual([m.get("acknowledgement") for m in messages], ["completed", None, None, None])
 
     async def test_gateway_voice_uses_admitted_bytes_not_text(self):
@@ -464,9 +464,9 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         settle_claim(self.store, self.store.admissions.claim(epoch=epoch, session_id="a"), "completed")
         self.append("user", '"hello"\n[User sent audio: /private/wrong.wav]\n\n[speaker] (The user sent a message with no text content)', platform_message_id="42")
         self.append("user", f"[User sent audio: {retained}]", platform_message_id="43")
-        media = Media(self.directory / "bridge")
+        media = Media(self.directory / "hermes-clients")
         with patch("gateway.session_ingress_media.native_inputs_store", return_value=root):
-            page = await self.bridge.history("a")
+            page = await self.history_api.history("a")
             self.assertNotIn("/private", str(page))
             self.assertNotIn(str(root), str(page))
             real, spoof = await media.decorate("a", page["messages"])
@@ -478,8 +478,8 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             clip, = real["files"]
             self.assertEqual(clip["type"], "audio/wav")
             self.assertEqual(Path((await media.get(clip["id"]))["path"]).read_bytes(), data)
-            self.assertEqual((await self.bridge.history("a"))["messages"], page["messages"])
-            self.assertFalse((await self.bridge.sessions("wrong.wav"))["matches"])
+            self.assertEqual((await self.history_api.history("a"))["messages"], page["messages"])
+            self.assertFalse((await self.history_api.sessions("wrong.wav"))["matches"])
 
     async def test_only_valid_tool_names_survive_paging(self):
         calls = ({"function": {"name": "read_file", "arguments": "private"}, "id": "private"},
@@ -488,13 +488,13 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.append("tool", "private")
         self.append("assistant", "private", tool_calls=calls, display_kind="hidden")
         last = self.append("assistant", "Checking", tool_calls=calls)
-        pages = [page async for page in self.bridge._pages("a", limit=1)]
+        pages = [page async for page in self.history_api._pages("a", limit=1)]
         messages = [m for page in pages for m in page["messages"]]
         self.assertEqual([m["id"] for m in messages], [last, first])
         self.assertEqual([m["text"] for m in messages], ["Checking", ""])
         self.assertEqual([m["toolCalls"] for m in messages], [["read_file", "lookup"]] * 2)
         self.assertNotIn("private", str(messages))
-        await self.bridge.meta("a", {"readId": first})
+        await self.history_api.meta("a", {"readId": first})
 
     async def test_history_follows_opaque_cursors_through_non_chat_pages(self):
         from persistence.conversation.messages import NewMessage
@@ -512,12 +512,12 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         answer = self.append("assistant", "<think>private</think>Answer", "tip", timestamp=9,
                              reasoning_content="private", display_kind="final")
         self.append("assistant", "private", "tip", tool_calls=({"id": "call"},))
-        page = await self.bridge.history("a")
+        page = await self.history_api.history("a")
         self.assertEqual(page["session"], "tip")
         self.assertEqual(page["messages"], [{"id": answer, "role": "assistant", "text": "Answer", "time": 9}])
         self.assertTrue(page["before"])
         self.append("user", "new", "tip")
-        older = await self.bridge.history("tip", page["before"])
+        older = await self.history_api.history("tip", page["before"])
         self.assertEqual(older["messages"], [
             {"id": question, "role": "user", "text": "Question\n[Audio]", "time": 3},
         ])
@@ -525,11 +525,11 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         seed_session(self.store, "other", "cli")
         self.append("user", "other", "other")
         with self.assertRaises(ValueError):
-            await self.bridge.history("other", page["before"])
+            await self.history_api.history("other", page["before"])
         with self.assertRaises(ValueError):
-            await self.bridge.history("a", "bogus")
+            await self.history_api.history("a", "bogus")
         with self.assertRaises(ValueError):
-            await self.bridge.history("missing")
+            await self.history_api.history("missing")
 
     async def test_message_toggles_are_atomic_idempotent_and_scoped(self):
         from tests.fixtures.storage_seed import seed_session
@@ -543,15 +543,15 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         bookmark = {"id": mid, "on": True}
         like = {**bookmark, "emoji": "👍"}
         await other.meta("tip", {"bookmark": bookmark, "reaction": like})
-        await self.bridge.meta("a", {"bookmark": bookmark, "reaction": like})
+        await self.history_api.meta("a", {"bookmark": bookmark, "reaction": like})
         await other.meta("tip", {"reaction": {**like, "emoji": "❤"}})
-        (session,) = (await self.bridge.sessions(session="a"))["sessions"]
+        (session,) = (await self.history_api.sessions(session="a"))["sessions"]
         self.assertEqual(session["bookmarks"], [mid])
         self.assertEqual(session["reactions"], {mid: ["👍", "❤"]})
         for invalid in [tool, hidden, foreign, "9999999999999999999", "../7", True]:
             with self.assertRaises(ValueError):
-                await self.bridge.meta("a", {"title": "No", "bookmark": {**bookmark, "id": invalid}})
-        await self.bridge.meta(
+                await self.history_api.meta("a", {"title": "No", "bookmark": {**bookmark, "id": invalid}})
+        await self.history_api.meta(
             "a", {"bookmark": {**bookmark, "on": False}, "reaction": {**like, "on": False}}
         )
         (session,) = (await other.sessions(session="tip"))["sessions"]
@@ -561,7 +561,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_metadata_persists_by_lineage_including_explicit_false(self):
         self.store.sessions.set_pinned("a", True)
-        await self.bridge.meta(
+        await self.history_api.meta(
             "a",
             {
                 "pinned": False,
@@ -581,14 +581,14 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(session["closed"])
         self.assertFalse(session["pinned"])
         await other.meta("rotated", {"closed": False, "snooze": None, "folder": ""})
-        (reopened,) = (await self.bridge.sessions())["sessions"]
+        (reopened,) = (await self.history_api.sessions())["sessions"]
         self.assertFalse(reopened["closed"])
         self.assertIsNone(reopened["snooze"])
         self.assertEqual(reopened["folder"], "")
         self.assertEqual(reopened["title"], "Private label")
         self.assertEqual(self.store.sessions.get("a").title, "A")
         await other.meta("rotated", {"title": ""})
-        self.assertEqual((await self.bridge.sessions())["sessions"][0]["title"], "A")
+        self.assertEqual((await self.history_api.sessions())["sessions"][0]["title"], "A")
 
     async def test_search_scopes_and_earlier_message_links(self):
         from persistence.conversation.messages import NewMessage
@@ -602,20 +602,20 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         answer = self.append("user", "Answer", "tip")
         seed_session(self.store, "unrelated", "cli", title="Other")
         self.append("assistant", "None", "unrelated", reasoning="Straße")
-        title = await self.bridge.sessions("strasse", "title")
+        title = await self.history_api.sessions("strasse", "title")
         self.assertEqual([s["id"] for s in title["sessions"]], ["tip"])
         self.assertEqual(title["matches"], [])
-        both = await self.bridge.sessions("STRASSE")
+        both = await self.history_api.sessions("STRASSE")
         self.assertCountEqual([s["id"] for s in both["sessions"]], ["a", "tip"])
         self.assertEqual(both["matches"], [{"session": "a", "id": first, "text": "Straße?"}])
-        body = await self.bridge.sessions("strasse", "message")
+        body = await self.history_api.sessions("strasse", "message")
         self.assertEqual([s["id"] for s in body["sessions"]], ["a"])
-        scoped = await self.bridge.sessions("answer", "message", "root")
+        scoped = await self.history_api.sessions("answer", "message", "root")
         self.assertEqual(scoped["matches"], [{"session": "tip", "id": answer, "text": "Answer"}])
 
     async def test_shared_unread_counts_only_visible_rows_since_marker(self):
         start = self.append("user", "start")
-        await self.bridge.meta("a", {"readId": start, "unread": False})
+        await self.history_api.meta("a", {"readId": start, "unread": False})
         self.append("assistant", "Checking", tool_calls=({"name": "lookup"},))
         first = self.append("assistant", "answer")
         self.append("assistant", "Checking", tool_calls=({"name": "lookup"},))
@@ -631,33 +631,33 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             await other.sessions()
             read.assert_not_awaited()
         await other.meta("a", {"unread": False})
-        (session,) = (await self.bridge.sessions())["sessions"]
+        (session,) = (await self.history_api.sessions())["sessions"]
         self.assertEqual((session["unread"], session["readId"]), (0, last))
-        await self.bridge.meta("a", {"unread": True})
+        await self.history_api.meta("a", {"unread": True})
         manual = (await other.sessions())["sessions"][0]
         self.assertEqual(manual["unread"], 1)
         self.assertIsNone(manual["firstUnreadId"])
         self.assertNotEqual(manual["readId"], manual["lastId"], "workspace must be able to clear this marker")
-        await self.bridge.meta("a", {"readId": last})
+        await self.history_api.meta("a", {"readId": last})
         self.assertEqual((await other.sessions())["sessions"][0]["unread"], 0)
         await other.meta("a", {"readId": start})  # late read receipt from a stale window
-        self.assertEqual((await self.bridge.sessions())["sessions"][0]["readId"], last)
+        self.assertEqual((await self.history_api.sessions())["sessions"][0]["readId"], last)
 
     async def test_does_not_leak_secrets_in_title_message_or_search(self):
         self.store.sessions.set_title("a", "Bearer fixture-key")
         self.append("assistant", "Bearer opaque-fixture-token\ntoken=private-fixture-key\npassword='long fixture phrase'")
-        result = await self.bridge.sessions("fixture")
+        result = await self.history_api.sessions("fixture")
         self.assertEqual(result, {"sessions": [], "matches": []})
-        self.assertNotIn("fixture", str(await self.bridge.history("a")))
-        await self.bridge.meta("a", {"title": "<think>private</think>Notes"})
-        (session,) = (await self.bridge.sessions())["sessions"]
+        self.assertNotIn("fixture", str(await self.history_api.history("a")))
+        await self.history_api.meta("a", {"title": "<think>private</think>Notes"})
+        (session,) = (await self.history_api.sessions())["sessions"]
         self.assertEqual(session["title"], "Notes")
 
     async def test_rejects_invalid_requests(self):
         with self.assertRaises(ValueError):
-            await self.bridge.history("../other")
+            await self.history_api.history("../other")
         with self.assertRaises(ValueError):
-            await self.bridge.sessions(scope="tools")
+            await self.history_api.sessions(scope="tools")
         for invalid_patch in (
             {"closed": "false"},
             {"folder": 1},
@@ -666,19 +666,19 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             {"reaction": {"emoji": "x", "id": "1", "on": 1}},
         ):
             with self.assertRaises(ValueError):
-                await self.bridge.meta("a", invalid_patch)
+                await self.history_api.meta("a", invalid_patch)
 
     async def test_carried_tail_rebinds_only_exact_timestamped_message_marks(self):
         from persistence.conversation.messages import ConversationRequest, NewMessage
 
         self.append("user", "Older", timestamp=121)
         old = self.append("assistant", "Answer", timestamp=123.125)
-        await self.bridge.meta("a", {
+        await self.history_api.meta("a", {
             "readId": old,
             "bookmark": {"id": old, "on": True},
             "reaction": {"id": old, "on": True, "emoji": "👍"},
         })
-        (before,) = (await self.bridge.sessions())["sessions"]
+        (before,) = (await self.history_api.sessions())["sessions"]
         self.assertEqual(before["readId"], old)
         tail = self.store.messages.read_conversation("a", ConversationRequest(include_row_ids=True))[-1]
         summary = NewMessage("user", "[CONTEXT COMPACTION] private summary", compressed_summary=True)
@@ -687,7 +687,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         )
         new = str(compacted.rows[-1].id)
         self.assertNotEqual(new, old)
-        (carried,) = (await self.bridge.sessions())["sessions"]
+        (carried,) = (await self.history_api.sessions())["sessions"]
         self.assertEqual(carried["readId"], new)
         self.append("assistant", "Answer", timestamp=130)
         other = self.client()
@@ -699,4 +699,4 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["reactions"], {new: ["👍"]})
         self.assertNotIn("_anchors", after)
         await other.meta("a", {"bookmark": {"id": new, "on": False}})
-        self.assertEqual((await self.bridge.sessions())["sessions"][0]["bookmarks"], [])
+        self.assertEqual((await self.history_api.sessions())["sessions"][0]["bookmarks"], [])

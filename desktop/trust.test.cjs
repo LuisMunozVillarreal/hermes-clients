@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const { inspectPeer } = require('./trust.cjs');
 
 const leaf = {
-  fingerprint256: 'AA', subjectaltname: 'DNS:bridge.test',
+  fingerprint256: 'AA', subjectaltname: 'DNS:clients.test',
   valid_from: '2020-01-01', valid_to: '2099-01-01',
 };
 function check(pin, overrides = {}, error = 'DEPTH_ZERO_SELF_SIGNED_CERT') {
-  return inspectPeer('bridge.test', { authorized: !error, authorizationError: error,
+  return inspectPeer('clients.test', { authorized: !error, authorizationError: error,
     getPeerCertificate: () => ({ ...leaf, ...overrides }) }, pin);
 }
 

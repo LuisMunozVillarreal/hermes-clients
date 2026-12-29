@@ -35,7 +35,7 @@ function show(win) {
 }
 
 function message(win, message) {
-  if (!win.isDestroyed()) dialog.showMessageBox(win, { title: 'Hermes', message, type: 'info' });
+  if (!win.isDestroyed()) dialog.showMessageBox(win, { title: 'Hermes Clients', message, type: 'info' });
 }
 
 function target() {
@@ -189,7 +189,7 @@ function offer(win) {
   const paths = state.pending.splice(0);
   draft(async () => {
     const { response } = await dialog.showMessageBox(win, {
-      title: 'Send to Hermes', message: 'Add these files to your current draft?',
+      title: 'Send to Hermes Clients', message: 'Add these files to your current draft?',
       detail: paths.join('\n'), buttons: ['Cancel', 'Add to draft'], defaultId: 0, cancelId: 0,
     });
     return response === 1 ? stage(paths) : [];
@@ -283,8 +283,8 @@ function bind(win, state) {
     return trust.manage(operation, server, async fingerprint => {
       if (!valid()) return false;
       const { response } = await dialog.showMessageBox(win, {
-        title: 'Hermes', type: 'warning', message: 'Trust this server certificate?',
-        detail: `${server}\n\nUnknown issuer. Verify this SHA-256 fingerprint with the server owner before connecting:\n\n${fingerprint}\n\nOnly Hermes will remember this certificate for this address.`,
+        title: 'Hermes Clients', type: 'warning', message: 'Trust this server certificate?',
+        detail: `${server}\n\nUnknown issuer. Verify this SHA-256 fingerprint with the server owner before connecting:\n\n${fingerprint}\n\nOnly Hermes Clients will remember this certificate for this address.`,
         buttons: ['Cancel', 'Trust and connect'], defaultId: 0, cancelId: 0, noLink: true,
       });
       return response === 1 && valid();
@@ -343,7 +343,7 @@ function bind(win, state) {
 
 function createWindow(floating = false, hidden = false, entry = workspace, resume = null) {
   const win = new BrowserWindow({
-    title: 'Hermes', icon, titleBarStyle: 'hidden',
+    title: 'Hermes Clients', icon, titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#121419', symbolColor: '#eceef6', height: 38 },
     width: floating ? 430 : 1080, height: floating ? 610 : 760,
     minWidth: 340, minHeight: 360, alwaysOnTop: floating, resizable: true, show: !hidden,
@@ -372,7 +372,7 @@ function createWindow(floating = false, hidden = false, entry = workspace, resum
     if (active === win) active = windows.keys().next().value;
     refreshTray();
   });
-  win.loadURL(entry).catch(() => message(win, 'Hermes could not load.'));
+  win.loadURL(entry).catch(() => message(win, 'Hermes Clients could not load.'));
   refreshTray();
   return win;
 }
@@ -394,7 +394,7 @@ function commands() {
     return { label: `${label} (${combo}${available ? '' : ', unavailable'})`, click: keys.get(key) };
   }
   const appItems = [
-    { label: 'Show Hermes', click: () => show(target()) },
+    { label: 'Show Hermes Clients', click: () => show(target()) },
     { label: 'Chat activity and requests', click: () => draft(() => [{ type: 'activity' }]) },
     { type: 'separator' },
     { label: 'Settings…', accelerator: 'CmdOrCtrl+,', id: 'connections', click: () => {
@@ -448,7 +448,7 @@ function options() {
     label: key === 'Off' ? key : `Control+Alt+${key}`, type: 'radio', id: `voice-${key}`,
     checked: key === binding.key, click: () => changeVoice(key),
   })) });
-  for (const [name, label] of [['login', 'Start in tray at login'], ['send', 'Add Send to Hermes to file manager']]) {
+  for (const [name, label] of [['login', 'Start in tray at login'], ['send', 'Add Send to Hermes Clients to file manager']]) {
     const option = settings[name];
     if (!option) continue;
     items.push({ label, type: 'checkbox', checked: option.enabled(), click: item => {
@@ -464,7 +464,7 @@ function refreshTray() {
   if (!tray || quitting) return;
   const status = windows.get(active)?.status || report();
   const { appItems, groups } = commands();
-  tray.setToolTip(`Hermes · ${status}`);
+  tray.setToolTip(`Hermes Clients · ${status}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: status, enabled: false }, ...appItems, { type: 'separator' }, ...groups,
     { label: 'Switch window', submenu: [...windows].map(([win, state], i) => ({
@@ -481,7 +481,7 @@ protocol.registerSchemesAsPrivileged([{
   scheme: 'bridge', privileges: { standard: true, secure: true, supportFetchAPI: true },
 }]);
 if (wayland) app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal');
-if (process.platform === 'win32') app.setAppUserModelId('Hermes.Bridge');
+if (process.platform === 'win32') app.setAppUserModelId('Hermes.Clients');
 
 let trust;
 function start() {
@@ -508,14 +508,14 @@ function start() {
     app: app.isPackaged ? null : app.getAppPath(), home: app.getPath('home'), env: process.env });
   for (const [key, callback] of keys) {
     if (!globalShortcut.register(`Control+Alt+${key}`, callback)) {
-      console.warn(`Hermes: Control+Alt+${key} is unavailable.`);
+      console.warn(`Hermes Clients: Control+Alt+${key} is unavailable.`);
     }
   }
   if (binding) {
     let key;
     try { key = readFileSync(voicePreference(), 'utf8'); }
     catch (error) { key = error.code === 'ENOENT' ? 'V' : 'Off'; }
-    if (!binding.set(key)) console.warn('Hermes: voice shortcut unavailable. Choose another in Desktop.');
+    if (!binding.set(key)) console.warn('Hermes Clients: voice shortcut unavailable. Choose another in Desktop.');
   }
   try {
     tray = new Tray(icon);
@@ -524,13 +524,14 @@ function start() {
   refreshTray();
   // macOS needs a native Edit menu for standard text shortcuts.
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
-    { label: 'Hermes', submenu: [{ role: 'close' }, { role: 'quit' }] }, { role: 'editMenu' },
+    { label: 'Hermes Clients', submenu: [{ role: 'close' }, { role: 'quit' }] }, { role: 'editMenu' },
   ]) : null);
   if (dev) dev.start(windows, createWindow, refreshAssets);
   else createWindow(false, background && !initial.files.length);
   if (initial.files.length) receive(initial.files);
 }
 
+require('./profile.cjs').selectProfile(app);
 if (!app.requestSingleInstanceLock({ files: initial.files })) app.quit();
 else {
   app.on('second-instance', (_event, _argv, _cwd, data) => receive(data.files || []));
@@ -538,7 +539,7 @@ else {
   app.on('will-quit', () => { globalShortcut.unregisterAll(); tray?.destroy(); });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(start).catch(() => {
-    console.error('Unable to start Hermes.');
+    console.error('Unable to start Hermes Clients.');
     app.exit(1);
   });
 }

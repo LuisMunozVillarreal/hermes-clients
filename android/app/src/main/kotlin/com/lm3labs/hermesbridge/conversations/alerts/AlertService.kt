@@ -6,7 +6,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.widget.Toast
 import com.lm3labs.hermesbridge.R
-import com.lm3labs.hermesbridge.conversations.BridgeTrust
+import com.lm3labs.hermesbridge.conversations.ClientsTrust
 import com.lm3labs.hermesbridge.conversations.CertificateChanged
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -18,7 +18,7 @@ class AlertService : Service() {
     internal val stopToken: UUID = UUID.randomUUID()
     private val workers = Executors.newFixedThreadPool(2)
     private val notices by lazy { AlertNotices(this) }
-    private val main = BridgeAlerts.main
+    private val main = ClientsAlerts.main
     private var settings: JsonObject? = null
     private var connection: AlertApi? = null
     private var currentState = R.string.alerts_connecting
@@ -32,31 +32,31 @@ class AlertService : Service() {
         notices.permitted()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val epoch = BridgeAlerts.epoch
+        val epoch = ClientsAlerts.epoch
         if (intent != null && intent.getStringExtra("epoch") != epoch.toString()) {
-            if (BridgeAlerts.service !== this) stopSelf(startId)
+            if (ClientsAlerts.service !== this) stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (BridgeAlerts.service === this) return START_STICKY
+        if (ClientsAlerts.service === this) return START_STICKY
         if (!notices.permitted() || runCatching {
                 startForeground(SERVICE_ID, notices.status(stopToken, currentState))
             }.isFailure) {
-            BridgeAlerts.changed(false)
+            ClientsAlerts.changed(false)
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        BridgeAlerts.service = this
+        ClientsAlerts.service = this
         notices.clear()
         TaskWidget.update(this, null, currentState)
-        BridgeAlerts.load(applicationContext) { value ->
-            if (BridgeAlerts.service !== this || epoch != BridgeAlerts.epoch) return@load
-            val api = runCatching { AlertApi(AlertConfig(requireNotNull(value)), BridgeTrust(this)) }.getOrNull()
+        ClientsAlerts.load(applicationContext) { value ->
+            if (ClientsAlerts.service !== this || epoch != ClientsAlerts.epoch) return@load
+            val api = runCatching { AlertApi(AlertConfig(requireNotNull(value)), ClientsTrust(this)) }.getOrNull()
             if (api == null || !notices.permitted()) {
                 unavailable()
             } else {
                 settings = value
                 connection = api
-                BridgeAlerts.changed(true)
+                ClientsAlerts.changed(true)
                 workers.execute { monitor(api) }
                 main.postDelayed(checkPermission, 30000)
             }
@@ -66,7 +66,7 @@ class AlertService : Service() {
 
     private val checkPermission = object : Runnable {
         override fun run() {
-            if (!notices.permitted()) BridgeAlerts.configure(applicationContext, "{}")
+            if (!notices.permitted()) ClientsAlerts.configure(applicationContext, "{}")
             else main.postDelayed(this, 30000)
         }
     }
@@ -78,7 +78,7 @@ class AlertService : Service() {
     }
 
     private fun publish(block: () -> Unit) {
-        main.post { if (BridgeAlerts.service === this) block() }
+        main.post { if (ClientsAlerts.service === this) block() }
     }
 
     private fun status(state: Int, tasks: Tasks? = null) {
@@ -177,9 +177,9 @@ class AlertService : Service() {
     }
 
     internal fun shutdown() {
-        if (BridgeAlerts.service !== this) return
-        BridgeAlerts.service = null
-        BridgeAlerts.changed(false)
+        if (ClientsAlerts.service !== this) return
+        ClientsAlerts.service = null
+        ClientsAlerts.changed(false)
         main.removeCallbacks(checkPermission)
         connection?.cancel()
         workers.shutdownNow()

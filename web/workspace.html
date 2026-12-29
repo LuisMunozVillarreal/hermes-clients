@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: https: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; img-src 'self' blob: data:; media-src blob:; frame-src blob: 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>Hermes</title>
+  <title>Hermes Clients</title>
   <link rel="stylesheet" href="./workspace.css">
   <link rel="stylesheet" href="./navigation.css">
   <link rel="stylesheet" href="./activity.css">
@@ -18,7 +18,7 @@
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="bridge" viewBox="0 0 100 100">
+    <symbol id="hermes-clients" viewBox="0 0 100 100">
       <rect width="100" height="100" rx="24" fill="#333757"/>
       <circle cx="59" cy="30" r="10" fill="#ffd28d"/>
       <g fill="none" stroke-linecap="round">
@@ -33,7 +33,7 @@
   <main id="login">
     <p id="opening" hidden role="status">Opening chats…</p>
     <form id="connect" autocomplete="off">
-      <div class="brand"><svg class="sunset" aria-hidden="true"><use href="#bridge"/></svg>Hermes</div>
+      <div class="brand"><svg class="sunset" aria-hidden="true"><use href="#hermes-clients"/></svg>Hermes Clients</div>
       <h1>Connections</h1>
       <div class="service"><strong>Hermes server</strong><span id="server-status" role="status">Disconnected</span></div>
       <label for="origin">Server address</label>

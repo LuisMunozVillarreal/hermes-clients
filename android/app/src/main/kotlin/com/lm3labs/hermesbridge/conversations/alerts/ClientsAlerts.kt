@@ -36,7 +36,7 @@ private fun Intent.token() = runCatching { UUID.fromString(data?.schemeSpecificP
 private fun Context.unlocked() = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
 
 /** Called by the visible, trusted workspace on explicit opt-in or opt-out only. */
-object BridgeAlerts {
+object ClientsAlerts {
     internal val main = Handler(Looper.getMainLooper())
     internal var service: AlertService? = null
     private val storage = Executors.newSingleThreadExecutor()
@@ -90,7 +90,7 @@ object BridgeAlerts {
             if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED) {
                 val intent = Intent(context, AlertDialogActivity::class.java).setAction(CONSENT)
-                    .setData(android.net.Uri.parse("bridge-alert:$ticket"))
+                    .setData(android.net.Uri.parse("hermesclients-alert:$ticket"))
                 if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(intent) }.onFailure { consent(app, ticket, false) }
             } else consent(app, ticket, true)
@@ -152,9 +152,9 @@ object BridgeAlerts {
 class AlertReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val token = intent.token() ?: return
-        val service = BridgeAlerts.service ?: return
+        val service = ClientsAlerts.service ?: return
         when (intent.action) {
-            STOP -> if (token == service.stopToken) BridgeAlerts.configure(context, "{}")
+            STOP -> if (token == service.stopToken) ClientsAlerts.configure(context, "{}")
             REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY)?.toString()
                 if (context.unlocked() && !text.isNullOrBlank() && text.length <= 65536) {
@@ -173,9 +173,9 @@ class ApprovalReviewActivity : ChatActivity() {
     override fun onUnlocked() {
         if (intent.action != REVIEW || !unlocked()) return finish()
         val token = intent.token() ?: return finish()
-        val task = BridgeAlerts.service?.review(token) ?: return finish()
+        val task = ClientsAlerts.service?.review(token) ?: return finish()
         fun decide(allow: Boolean) {
-            if (active && unlocked()) BridgeAlerts.service?.respond(token, null, allow)
+            if (active && unlocked()) ClientsAlerts.service?.respond(token, null, allow)
             finish()
         }
         val prompt = AlertDialog.Builder(this).setTitle(R.string.alerts_review).setMessage(task.text)
@@ -201,10 +201,10 @@ class AlertDialogActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val token = intent.token() ?: return finish()
-        if (intent.action != CONSENT || token != BridgeAlerts.epoch || Build.VERSION.SDK_INT < 33) return finish()
+        if (intent.action != CONSENT || token != ClientsAlerts.epoch || Build.VERSION.SDK_INT < 33) return finish()
         if (state?.getBoolean("asking") == true) return
         fun cancel() {
-            BridgeAlerts.consent(applicationContext, token, false)
+            ClientsAlerts.consent(applicationContext, token, false)
             finish()
         }
         dialog = AlertDialog.Builder(this).setOnCancelListener { cancel() }
@@ -228,13 +228,13 @@ class AlertDialogActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)
         if (code != 1 || intent.action != CONSENT) return
-        intent.token()?.let { BridgeAlerts.consent(applicationContext, it, grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
+        intent.token()?.let { ClientsAlerts.consent(applicationContext, it, grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
         finish()
     }
 
     override fun onDestroy() {
         if (isFinishing && intent.action == CONSENT) {
-            intent.token()?.let { BridgeAlerts.consent(applicationContext, it, false) }
+            intent.token()?.let { ClientsAlerts.consent(applicationContext, it, false) }
         }
         dialog?.dismiss()
         super.onDestroy()

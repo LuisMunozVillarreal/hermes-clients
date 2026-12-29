@@ -12,7 +12,7 @@ router = server.make_router()
 
 
 class NativePreflight:
-    """Only answer Bridge OPTIONS before the Webapp's loopback CORS filter.
+    """Only answer client OPTIONS before the Webapp's loopback CORS filter.
 
     Never handle a data request or opt another Hermes route into cross-origin access.
     The plugin checks owner and bearer authentication on the actual requests.
@@ -23,7 +23,7 @@ class NativePreflight:
 
     async def __call__(self, scope, receive, send):
         if (scope['type'] == 'http' and scope['method'] == 'OPTIONS'
-                and scope['path'].startswith('/api/plugins/hermes-bridge/v1/')):
+                and scope['path'].startswith('/api/plugins/hermes-clients/v1/')):
             headers = Headers(scope=scope)
             origin = headers.get('origin')
             if origin in server.NATIVE and headers.get('access-control-request-method') in ('GET', 'POST'):

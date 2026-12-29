@@ -19,9 +19,16 @@ android {
 
     flavorDimensions += "environment"
     productFlavors {
+        configureEach {
+            val scheme = when (name) {
+                "production" -> "hermesclients"
+                "sandbox" -> "hermesclients-testing"
+                else -> "hermesclients-$name"
+            }
+            manifestPlaceholders["workspaceScheme"] = scheme
+            buildConfigField("String", "WORKSPACE_SCHEME", "\"$scheme\"")
+        }
         create("production") {
-            manifestPlaceholders["workspaceScheme"] = "hermesbridge"
-            buildConfigField("String", "WORKSPACE_SCHEME", "\"hermesbridge\"")
             dimension = "environment"
             buildConfigField("String", "CLIENT_ENVIRONMENT", "\"production\"")
         }
@@ -35,8 +42,6 @@ android {
             buildConfigField("String", "CLIENT_ENVIRONMENT", "\"sandbox\"")
         }
         create("sandbox") {
-            manifestPlaceholders["workspaceScheme"] = "hermesbridge-testing"
-            buildConfigField("String", "WORKSPACE_SCHEME", "\"hermesbridge-testing\"")
             dimension = "environment"
             applicationIdSuffix = ".testing"
             versionNameSuffix = "-testing"

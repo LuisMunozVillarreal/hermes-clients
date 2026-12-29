@@ -1,4 +1,4 @@
-"""Offline tests of the in-process authority and Bridge delivery contract."""
+"""Offline tests of the in-process authority and Hermes Clients delivery contract."""
 
 import asyncio
 import os
@@ -265,11 +265,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InstalledAuthorityTest(unittest.TestCase):
-    @unittest.skipUnless(os.getenv("BRIDGE_TEST_HERMES"), "opt-in: set BRIDGE_TEST_HERMES to a Hermes checkout")
+    @unittest.skipUnless(os.getenv("HERMES_CLIENTS_TEST_HERMES"), "opt-in: set HERMES_CLIENTS_TEST_HERMES to a Hermes checkout")
     def test_isolated_authority(self):
         # A new interpreter, HOME, store and empty environment:
         # no inherited profiles, providers, proxy settings, or production sockets.
-        root = Path(os.environ["BRIDGE_TEST_HERMES"]).resolve(strict=True)
+        root = Path(os.environ["HERMES_CLIENTS_TEST_HERMES"]).resolve(strict=True)
         with tempfile.TemporaryDirectory() as directory:
             env = {"HOME": directory, "HERMES_HOME": directory, "TMPDIR": directory,
                    "PATH": os.defpath, "HERMES_DISABLE_LAZY_INSTALLS": "1",
@@ -360,7 +360,7 @@ async def _smoke():
         except PermissionError:
             pass
         else:
-            raise AssertionError("Bridge cannot change profiles")
+            raise AssertionError("The client cannot change profiles")
         assert await client.resume("tip") == root
         from tui_gateway import server
         await asyncio.to_thread(server._broadcast_global_event, "sessions.changed", {})

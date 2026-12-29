@@ -81,7 +81,7 @@ function certificates(directory) {
     const { method, signal } = request;
     if (!origin || !origin.startsWith('https://') || new URL(origin).origin !== origin ||
         !authorization?.startsWith('Bearer ') || !['POST','GET'].includes(method) || !pin || read(origin) !== pin ||
-        !/^\/api\/plugins\/hermes-bridge\/v1\/[a-z]+(?:\/[a-zA-Z0-9_-]+)?$/.test(url.pathname)) return Response.error();
+        !/^\/api\/plugins\/hermes-clients\/v1\/[a-z]+(?:\/[a-zA-Z0-9_-]+)?$/.test(url.pathname)) return Response.error();
     const target = new URL(origin);
     const headers = { authorization, host: target.host, origin: 'bridge://app' };
     let body;

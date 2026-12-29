@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const root = mkdtempSync(join(tmpdir(), 'bridge-dev-'));
+const root = mkdtempSync(join(tmpdir(), 'clients-dev-'));
 const desktop = join(root, 'desktop');
 const profile = join(root, 'profile');
 process.on('exit', code => {
@@ -21,7 +21,7 @@ cpSync(join(import.meta.dirname, '../web'), join(root, 'web'), { recursive: true
 const script = join(root, 'web/workspace.js');
 writeFileSync(script, `
 window.fetch = async (url, options) => {
-  if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-bridge/v1/') ||
+  if (url.origin !== 'http://localhost:8011' || !url.pathname.startsWith('/api/plugins/hermes-clients/v1/') ||
       options.headers.Authorization !== 'Bearer smoke-access-secret')
     return new Response(null, { status: 401 });
   switch (url.pathname.split('/').pop()) {

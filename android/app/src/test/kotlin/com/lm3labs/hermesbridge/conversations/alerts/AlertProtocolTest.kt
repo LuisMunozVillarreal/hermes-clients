@@ -34,13 +34,13 @@ class AlertProtocolTest {
     @Test fun observesScopedSnoozeAndRefusesNetworkAfterStop() = withServer { server, api ->
         server.enqueue(MockResponse().setBody("""{"sessions":[{"snooze":900}]}"""))
         assertTrue(api.snoozed("x&y", 500))
-        assertEquals("/api/plugins/hermes-bridge/v1/sessions?session=x%26y", server.takeRequest().path)
+        assertEquals("/api/plugins/hermes-clients/v1/sessions?session=x%26y", server.takeRequest().path)
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
             .setBody("data: {\"type\":\"done\",\"seq\":8,\"session\":\"s\"}\n\n"))
         val events = mutableListOf<Signal>()
         api.listen(7) { events.add(it) }
         assertEquals(listOf(Signal("done", "s", 8)), events)
-        assertEquals("/api/plugins/hermes-bridge/v1/events?after=7&device=device%20%26%201", server.takeRequest().path)
+        assertEquals("/api/plugins/hermes-clients/v1/events?after=7&device=device%20%26%201", server.takeRequest().path)
         api.cancel()
         server.enqueue(MockResponse().setBody("""{"status":"accepted"}"""))
         assertThrows(java.io.IOException::class.java) { api.reply("s", "late", java.util.UUID.randomUUID()) }
@@ -66,18 +66,18 @@ class AlertProtocolTest {
     @Test fun authenticatesAndDoesNotFollowRedirectsOrReplayReplies() = withServer { server, api ->
         server.enqueue(MockResponse().setBody("""{"version":1,"identity":"private","seq":81}"""))
         assertEquals(81L, api.hello())
-        assertEquals("/api/plugins/hermes-bridge/v1/hello", server.takeRequest().path)
+        assertEquals("/api/plugins/hermes-clients/v1/hello", server.takeRequest().path)
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/unexpected"))
         server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
         server.enqueue(MockResponse().setBody("{}"))
         assertThrows(java.io.IOException::class.java) { api.tasks() }
         assertEquals(2, server.requestCount)
-        assertEquals("/api/plugins/hermes-bridge/v1/activity", server.takeRequest().path)
+        assertEquals("/api/plugins/hermes-clients/v1/activity", server.takeRequest().path)
         val requestId = java.util.UUID.randomUUID()
         assertThrows(java.io.IOException::class.java) { api.reply("s", "Reply", requestId) }
         val send = server.takeRequest()
         assertEquals("Bearer test-secret", send.getHeader("Authorization"))
-        assertEquals("/api/plugins/hermes-bridge/v1/send", send.path)
+        assertEquals("/api/plugins/hermes-clients/v1/send", send.path)
         assertEquals(Json.parseToJsonElement("""{"session":"s","mode":"queue","text":"Reply","requestId":"$requestId"}"""),
             Json.parseToJsonElement(send.body.readUtf8()))
         assertEquals(3, server.requestCount)
@@ -95,7 +95,7 @@ class AlertProtocolTest {
         api.decide(task, false)
         repeat(3) { server.takeRequest() }
         val action = server.takeRequest()
-        assertEquals("/api/plugins/hermes-bridge/v1/action", action.path)
+        assertEquals("/api/plugins/hermes-clients/v1/action", action.path)
         assertEquals(Json.parseToJsonElement("""{"session":"s","action":"approve","id":"a","decision":"deny"}"""),
             Json.parseToJsonElement(action.body.readUtf8()))
     }
@@ -126,17 +126,17 @@ class AlertProtocolTest {
 
     @Test fun onlyExplicitOptInToAnHttpsWebapp() {
         for (url in listOf("http://example.org", "https://user@example.org", "https://example.org/other",
-            "https://example.org/bridge/v1/", "https://example.org/api/plugins/other/v1",
+            "https://example.org/clients/v1/", "https://example.org/api/plugins/other/v1",
             "https://example.org?key=1", "https://example.org/../", "https://example.org/#private")) {
             assertThrows(IllegalArgumentException::class.java) { AlertConfig(settings(url)) }
         }
-        val root = settings("https://example.org/api/plugins/hermes-bridge/v1/")
+        val root = settings("https://example.org/api/plugins/hermes-clients/v1/")
         for (key in listOf("enabled", "token", "identity", "device")) {
             assertThrows(IllegalArgumentException::class.java) { AlertConfig(JsonObject(root - key)) }
         }
         val config = AlertConfig(root)
         val request = config.events(53)
-        assertEquals("https://example.org/api/plugins/hermes-bridge/v1/events?after=53&device=device%20%26%201", request.url.toString())
+        assertEquals("https://example.org/api/plugins/hermes-clients/v1/events?after=53&device=device%20%26%201", request.url.toString())
         assertEquals("Bearer test-secret", request.header("Authorization"))
         assertEquals("text/event-stream", request.header("Accept"))
         assertFalse(config.toString().contains("test-secret"))
