@@ -135,7 +135,7 @@ function showCounts({online, sessions, activity}) {
   inbox.setAttribute('aria-label', inbox.title);
   $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
   $('connection').classList.toggle('off', !online);
-  document.title = (unread ? `(${unread}) ` : '') + 'Hermes Clients';
+  document.title = (unread ? `(${unread}) ` : '') + 'Hermes';
   host?.update?.({connected:online, unread, running:rows.filter(r => r.running).length,
     agents:running('agents'), processes:running('processes'), approvals, questions:requests.length-approvals});
 }
@@ -183,7 +183,7 @@ function mount(ctx, hello, token) {
     $('desk').hidden = true;
     $('login').hidden = false;
     $('notice').hidden = true;
-    document.title = 'Hermes Clients';
+    document.title = 'Hermes';
     active = shutdown = null;
   };
   function presence(refreshActivity = false) {
@@ -239,7 +239,7 @@ function mount(ctx, hello, token) {
   }
   const notices = conversationAlerts(state, ({session, cue}) => {
     if (muted(session)) return;
-    const title = 'Hermes Clients';
+    const title = 'Hermes';
     const body = cue === 'done' ? 'A chat is ready for review.' :
       cue === 'request' ? 'Hermes is waiting for your answer.' : 'A chat needs your attention.';
     if (host?.notify) host.notify({title, body, session, cue});

@@ -107,7 +107,7 @@ internal class NativeClient(
         path: String, params: Map<String, String>, body: OneShot? = null, streaming: Boolean = false,
         read: (BufferedSource, (T) -> Boolean) -> Unit,
     ): Flow<T> = callbackFlow {
-        if (!path.matches(Regex("/[a-z]+(?:/[a-zA-Z0-9_-]+)?"))) throw NativeFailure("Invalid Hermes Clients route.")
+        if (!path.matches(Regex("/[a-z]+(?:/[a-zA-Z0-9_-]+)?"))) throw NativeFailure("Invalid Hermes route.")
         val target = base.newBuilder().encodedPath(API_PATH + path).apply {
             params.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
@@ -177,9 +177,9 @@ internal class NativeClient(
                 401 -> "Check your access token."
                 403 -> "This action or origin is not permitted."
                 404 -> "Check the server address and that the Hermes Clients plugin is enabled."
-                400 -> "Hermes Clients could not accept that request."
+                400 -> "Hermes could not accept that request."
                 413 -> "The file is too large."
-                else -> "Could not reach the Hermes Clients workspace."
+                else -> "Could not reach the Hermes workspace."
             }
             return NativeFailure(message, uncertain, status)
         }

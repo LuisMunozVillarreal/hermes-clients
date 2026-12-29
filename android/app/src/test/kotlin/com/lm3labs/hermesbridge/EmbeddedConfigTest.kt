@@ -29,7 +29,7 @@ class EmbeddedConfigTest {
         Endpoint = 192.0.2.1:51820
     """.trimIndent()
 
-    @Test fun `import encrypts canonical config and restricts routing to Hermes Clients`() {
+    @Test fun `import encrypts canonical config and restricts routing to Hermes`() {
         val store = EmbeddedConfigStore(app, protector)
         assertTrue(store.importConfig(ByteArrayInputStream(config.toByteArray()), store.beginMutation()))
         val loaded = store.load()!!

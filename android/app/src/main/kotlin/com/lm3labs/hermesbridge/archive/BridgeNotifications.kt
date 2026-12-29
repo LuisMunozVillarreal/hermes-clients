@@ -32,7 +32,7 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
         cancelIntent = cancel
         val shown = StageProgress(safe, progress, preparation, count)
         val text = syncStageLabel(safe) + (shown.label?.let { " · $it" } ?: "")
-        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", text, MainActivity::class.java)
+        post(PROGRESS_ID, builder("bridge_progress", "Hermes sync", text, MainActivity::class.java)
             .setOngoing(true).setProgress(shown.value?.total ?: 0, shown.value?.processed ?: 0, shown.value == null)
             .addAction(Notification.Action.Builder(null, "Cancel", cancel).build()).build())
     }
@@ -44,7 +44,7 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
             ArchiveError.VPN_CONFIG, ArchiveError.VPN_PERMISSION, ArchiveError.VPN_CONFLICT, ArchiveError.VPN_START, ArchiveError.VPN_STOP -> EmbeddedVpnSettingsActivity::class.java
             else -> MainActivity::class.java
         }
-        post(ISSUE_BASE + reason.ordinal, builder("bridge_issues", "Hermes Clients needs attention", when(reason) {
+        post(ISSUE_BASE + reason.ordinal, builder("bridge_issues", "Hermes needs attention", when(reason) {
             ArchiveError.AUTHENTICATION -> "Receiver authentication failed. Check the saved token."
             ArchiveError.VPN_CONFLICT -> "The current route failed. Another VPN was left unchanged."
             ArchiveError.VPN_PERMISSION -> "Open VPN settings to grant Android permission."
@@ -52,7 +52,7 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
             ArchiveError.VPN_STOP -> "The owned connection did not finish stopping. No configuration was changed."
             ArchiveError.LOCAL_STORAGE -> "Encrypted local history is unavailable. Open History to inspect the problem."
             ArchiveError.PROVIDER -> "Phone data could not be read completely. Check permissions and History."
-            else -> "Sync did not complete: "+reason.name+". Open Hermes Clients to inspect the problem."
+            else -> "Sync did not complete: "+reason.name+". Open Hermes to inspect the problem."
         }, target, target == MainActivity::class.java).setAutoCancel(true).build())
     }
     private fun post(id: Int, notification: Notification) {

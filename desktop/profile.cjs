@@ -20,8 +20,9 @@ function checkStorage(path) {
 // Copying a live Chromium database or moving its lock can split or corrupt it.
 function selectProfile(app) {
   const root = app.getPath('appData');
-  const current = join(root, productName);
-  if (app.getPath('userData') !== current) return; // Explicit profile, including smoke tests.
+  // Keep the existing storage identity independent of the display name.
+  const current = join(root, 'Hermes Clients');
+  if (app.getPath('userData') !== join(root, productName)) return; // Explicit profile, including smoke tests.
   const legacy = join(root, 'Hermes Bridge');
   const populated = directory(current) && fs.readdirSync(current).length > 0;
   const profile = !populated && directory(legacy) ? legacy : current;
@@ -30,10 +31,9 @@ function selectProfile(app) {
   if (fs.lstatSync(join(profile, 'voice-key'), { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw Error('Unsafe profile link: voice-key');
   }
-  if (profile === legacy) {
-    app.setPath('userData', profile);
-    app.setPath('sessionData', profile);
-  }
+  if (profile === current && !directory(current)) fs.mkdirSync(current, { recursive: true });
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
 }
 
 module.exports = { selectProfile };

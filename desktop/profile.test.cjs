@@ -9,7 +9,8 @@ function fixture(t) {
   t.after(() => fs.rmSync(appData, { recursive: true, force: true }));
   const current = join(appData, 'Hermes Clients');
   const old = join(appData, 'Hermes Bridge');
-  const paths = { appData, userData: current, sessionData: current };
+  const initial = join(appData, 'Hermes');
+  const paths = { appData, userData: initial, sessionData: initial };
   const app = { getPath: key => paths[key], setPath: (key, path) => { paths[key] = path; } };
   return { current, old, paths, migrate: () => require('./profile.cjs').selectProfile(app) };
 }
@@ -36,7 +37,7 @@ test('fresh, populated and explicitly selected profiles stay separate', t => {
   migrate();
   assert.equal(paths.userData, current);
   fs.mkdirSync(old);
-  fs.mkdirSync(current);
+  paths.userData = paths.sessionData = join(paths.appData, 'Hermes');
   fs.writeFileSync(join(current, 'voice-key'), 'Off');
   migrate();
   assert.equal(paths.sessionData, current);

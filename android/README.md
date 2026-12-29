@@ -1,6 +1,6 @@
-# Hermes Clients
+# Hermes
 
-The Hermes Clients Android app opens to [Conversations](../docs/conversations.md) using native Android views. Calls & SMS works independently of chat sign-in, with an authenticated private HTTPS receiver and optional embedded WireGuard routing. Voice notes are available in chat, without Live Voice integration.
+The Hermes Android app opens to [Conversations](../docs/conversations.md) using native Android views. Calls & SMS works independently of chat sign-in, with an authenticated private HTTPS receiver and optional embedded WireGuard routing. Voice notes are available in chat, without Live Voice integration.
 
 ## Recorded emulator acceptance
 
@@ -8,11 +8,11 @@ The Hermes Clients Android app opens to [Conversations](../docs/conversations.md
 
 ## Data and history
 
-Hermes Clients syncs calls and SMS to a persistent archive.
+Hermes syncs calls and SMS to a persistent archive.
 
 - Calls include individual available provider rows, including unknown callers, with timestamp, address, available name, direction and duration.
 - SMS includes available provider history, including inbox, sent, draft, outbox, failed and queued records. Records include address, body, timestamp, state, direction, read state and the provider's delivery status. That status is not a guarantee of delivery.
-- Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. It does not collect MMS, RCS, recordings or voice.
+- Optional Contacts permission enriches matching records. Hermes does not upload the address book. It does not collect MMS, RCS, recordings or voice.
 - Home and the sync notification show records processed out of the total calls and SMS in this run. The bar advances after each page, including unchanged and skipped rows. History counts newly acknowledged records separately.
 - During an automatic retry, Home keeps the previous count visible while the app rechecks records. If the total changes, the bar uses the new count. The count never authorizes skipping records.
 - When the authenticated receiver's digest matches the encrypted local list of record IDs and revisions, sync skips the separate checks for known records. It still reads the phone to catch older edits and reconciles uncertain writes. Older receivers and mismatches use individual batches. The first read after upgrading converts existing fingerprints to encrypted pages.
@@ -33,7 +33,7 @@ Receiver Save authenticates the candidate and reconciles known and pending archi
 
 Receiver and VPN editors separate saved values from drafts, mask secrets and provide explicit reveal controls. Draft secrets survive rotation in memory but are not serialized into saved-state bundles. Process loss discards drafts. Saving returns to the saved view; leaving changed drafts asks whether to discard them.
 
-Screenshots and recent-task previews are allowed throughout Hermes Clients, including History and receiver/VPN editors. Captures can contain phone records or explicitly revealed secrets. Stored tokens are not redisplayed, and allowing screenshots does not change encrypted storage or the no-secret-saved-state policy.
+Screenshots and recent-task previews are allowed throughout Hermes, including History and receiver/VPN editors. Captures can contain phone records or explicitly revealed secrets. Stored tokens are not redisplayed, and allowing screenshots does not change encrypted storage or the no-secret-saved-state policy.
 
 Help / About derives the version and build from the installed package. The committed version is 3.0, versionCode 21. Separately delivered testing builds can have recorded delivery-only version/signing overrides; those overrides are not source defaults.
 
@@ -41,23 +41,23 @@ Help / About derives the version and build from the installed package. The commi
 
 1. Configure an embedded VPN first if private receiver validation needs it. Import a dedicated configuration or create one in the manual editor. Provision the corresponding server peer separately.
 2. Grant Android VPN consent from the foreground setup flow. Saving or importing can lead into this consent flow. There is no manual connection toggle.
-3. Save the private HTTPS receiver origin and bearer token. Hermes Clients authenticates the current route first, including an already running external VPN.
-4. If the current route fails and a competing VPN is visible, Hermes Clients refuses owned fallback rather than issuing commands to that VPN. A failed receiver probe and a blocked fallback are distinct conditions; the external VPN may be the intended route.
-5. With no competing VPN, saved configuration and consent permit an operation-owned embedded connection. Hermes Clients verifies ownership and receiver authentication before using it. Completion and cancellation await owned teardown; a timeout or native failure keeps admission blocked rather than claiming cleanup completed.
+3. Save the private HTTPS receiver origin and bearer token. Hermes authenticates the current route first, including an already running external VPN.
+4. If the current route fails and a competing VPN is visible, Hermes refuses owned fallback rather than issuing commands to that VPN. A failed receiver probe and a blocked fallback are distinct conditions; the external VPN may be the intended route.
+5. With no competing VPN, saved configuration and consent permit an operation-owned embedded connection. Hermes verifies ownership and receiver authentication before using it. Completion and cancellation await owned teardown; a timeout or native failure keeps admission blocked rather than claiming cleanup completed.
 
 DNS and HTTPS sockets bind to the selected Android network. Receiver DNS must resolve exclusively to RFC1918 or IPv6 ULA addresses. HTTPS origins cannot contain credentials, a path, query or fragment. TLS trust and bearer authentication are required.
 
-Owned fallback requires Android 11 or newer for the VPN owner-UID check. The minimum install version remains Android 9; Android 9 and 10 retain current-route operation. Android does not expose an atomic guard against another VPN appearing between inspection, consent and establishment. Hermes Clients never intentionally replaces an observed external VPN, but simultaneous cross-app transitions need device acceptance. Production and testing packages share Android's VPN slot.
+Owned fallback requires Android 11 or newer for the VPN owner-UID check. The minimum install version remains Android 9; Android 9 and 10 retain current-route operation. Android does not expose an atomic guard against another VPN appearing between inspection, consent and establishment. Hermes never intentionally replaces an observed external VPN, but simultaneous cross-app transitions need device acceptance. Production and testing packages share Android's VPN slot.
 
 ### VPN configuration
 
-The import is bounded to 64 KiB and requires one Interface and one Peer with Address, PrivateKey, PublicKey, Endpoint and AllowedIPs. Application-inclusion/exclusion overrides are rejected; Hermes Clients restricts the tunnel to its own package. Include routes for the receiver and required private DNS servers.
+The import is bounded to 64 KiB and requires one Interface and one Peer with Address, PrivateKey, PublicKey, Endpoint and AllowedIPs. Application-inclusion/exclusion overrides are rejected; Hermes restricts the tunnel to its own package. Include routes for the receiver and required private DNS servers.
 
 The manual editor supports key generation, derived public-key copying, interface addresses, optional DNS/search domains, listen port and MTU, plus peer public key, optional preshared key, endpoint, allowed IP ranges and keepalive. Keys remain masked until explicitly revealed. Validation errors do not echo secret input.
 
-Configuration is encrypted with Android Keystore. Deleting it cancels active Hermes Clients work and awaits owned teardown, without deleting receiver credentials or controlling another app's VPN. Importing does not register a server peer. Remove exported import files securely and revoke retired peers separately.
+Configuration is encrypted with Android Keystore. Deleting it cancels active Hermes work and awaits owned teardown, without deleting receiver credentials or controlling another app's VPN. Importing does not register a server peer. Remove exported import files securely and revoke retired peers separately.
 
-Hermes Clients no longer requires the official WireGuard app, `CONTROL_TUNNELS` or remote-control broadcasts. Legacy tunnel-name metadata does not grant ownership. Android VPN consent is requested only from foreground user action, not silently reclaimed by background work. Always-on startup and automatic service resurrection are disabled.
+Hermes no longer requires the official WireGuard app, `CONTROL_TUNNELS` or remote-control broadcasts. Legacy tunnel-name metadata does not grant ownership. Android VPN consent is requested only from foreground user action, not silently reclaimed by background work. Always-on startup and automatic service resurrection are disabled.
 
 ### Diagnostics and native dependency
 
@@ -65,7 +65,7 @@ Sync and Test share a bounded in-memory history of allowlisted stages, counts, t
 
 Diagnostics exclude raw keys, tokens, hosts, network identifiers, phone records, response bodies and exception messages. The local Java and native adapters suppress sensitive upstream logs; OS crash reporting is outside this history.
 
-The parser and crypto classes come from checksum-pinned `com.wireguard.android:tunnel:1.0.20260102`. Hermes Clients replaces the Java GoBackend lifecycle adapter and rebuilds the matching native JNI adapter with logging disabled, without changing WireGuard protocol/crypto code. Unused root-backend executables are excluded. Open-source notices contain upstream licenses, modification attribution, Go module/runtime licenses and NDK notices. See [native build provenance](app/wireguard-native/README.md).
+The parser and crypto classes come from checksum-pinned `com.wireguard.android:tunnel:1.0.20260102`. Hermes replaces the Java GoBackend lifecycle adapter and rebuilds the matching native JNI adapter with logging disabled, without changing WireGuard protocol/crypto code. Unused root-backend executables are excluded. Open-source notices contain upstream licenses, modification attribution, Go module/runtime licenses and NDK notices. See [native build provenance](app/wireguard-native/README.md).
 
 ## Permissions and background work
 
@@ -82,10 +82,10 @@ Tokens, VPN keys and local history use Android Keystore-backed encryption. Appli
 
 - Production application ID and namespace: `com.lm3labs.hermesbridge`.
 - Sandbox application ID: `com.lm3labs.hermesbridge.testing`, with an isolated local configuration and `sandbox` protocol environment.
-- Hermes Clients installs separately from Call Log Companion. Old preferences, receipts, permissions and schedules are not migrated.
+- Hermes installs separately from Call Log Companion. Old preferences, receipts, permissions and schedules are not migrated.
 - Receiver environment variables `CALL_LOG_INGEST_*` and the Python package/entry point `call-log-receiver` remain for compatibility.
 
-Hermes Clients uses one authenticated API: `GET /archive`, `POST /reconcile` and `POST /batches`. Requests must include the matching `X-Bridge-Environment` header. Configure the archive database before starting the receiver. Update the phone and receiver together. There are no versioned aliases or snapshot endpoints.
+Hermes uses one authenticated API: `GET /archive`, `POST /reconcile` and `POST /batches`. Requests must include the matching `X-Bridge-Environment` header. Configure the archive database before starting the receiver. Update the phone and receiver together. There are no versioned aliases or snapshot endpoints.
 
 Receiver deployment and sandbox compatibility are separate operational tasks. Merging this source does not deploy or restart a receiver, configure secrets or change phone data. See [receiver configuration](../receiver/README.md).
 

@@ -33,7 +33,7 @@ val adaptWireGuard by tasks.registering {
         java.util.zip.ZipFile(input).use { aar ->
             java.util.zip.ZipOutputStream(dest.outputStream()).use { out ->
                 aar.entries().asSequence().forEach { entry ->
-                    // Hermes Clients never uses the root tools; do not distribute their binaries.
+                    // Hermes never uses the root tools; do not distribute their binaries.
                     if (entry.name.startsWith("jni/") && !entry.isDirectory && !entry.name.endsWith("/libwg-go.so")) return@forEach
                     out.putNextEntry(java.util.zip.ZipEntry(entry.name).apply { time = 0 })
                     if (entry.name.endsWith("/libwg-go.so")) {

@@ -32,7 +32,7 @@ private val HttpUrl.server: String get() {
 private fun X509Certificate.fingerprint() = encoded.toByteString().sha256().hex()
     .uppercase().chunked(2).joinToString(":")
 
-/** Only Hermes Clients conversations use this store. Receiver TLS and the platform trust store are independent. */
+/** Only Hermes conversations use this store. Receiver TLS and the platform trust store are independent. */
 internal class ClientsTrust(context: Context) {
     private val pins = context.getSharedPreferences("bridge_leaf_trust", Context.MODE_PRIVATE)
     val saved get() = pins.all.map { TrustOffer(it.key, it.value as String) }

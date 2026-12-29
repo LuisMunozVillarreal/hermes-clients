@@ -3,7 +3,7 @@
   "label": "Conversations",
   "version": "0.1.0",
   "icon": "MessageSquare",
-  "description": "Open the shared Hermes Clients conversation workspace.",
+  "description": "Open the shared Hermes conversation workspace.",
   "tab": { "path": "/hermes-clients", "position": "before:sessions" },
   "entry": "index.js",
   "api": "plugin_api.py"

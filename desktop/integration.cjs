@@ -22,8 +22,8 @@ function withLegacy(current, legacy, paths) {
   };
 }
 
-function launchers(entries, previous) {
-  if (previous) return withLegacy(launchers(entries), launchers(previous), previous.map(([path]) => path));
+function launchers(entries, previous, ...older) {
+  if (previous) return withLegacy(launchers(entries, ...older), launchers(previous), previous.map(([path]) => path));
   const matches = ([path, data]) => {
     try { return fs.lstatSync(path).isFile() && fs.readFileSync(path, 'utf8') === data; }
     catch { return false; }
@@ -59,8 +59,8 @@ function desktopArg(path) {
 function integrations({ platform, exe, app, env, home, shell }) {
   if (platform === 'win32') {
     const base = join(env.APPDATA || join(home, 'AppData/Roaming'), 'Microsoft/Windows');
-    function shortcut(path, flag, previous) {
-      if (previous) return withLegacy(shortcut(path, flag), shortcut(previous, flag), [previous]);
+    function shortcut(path, flag, previous, ...older) {
+      if (previous) return withLegacy(shortcut(path, flag, ...older), shortcut(previous, flag), [previous]);
       const args = (app ? `"${app}" ` : '') + flag;
       function enabled() {
         try {
@@ -83,10 +83,11 @@ function integrations({ platform, exe, app, env, home, shell }) {
       };
     }
     return {
-      login: shortcut(join(base, 'Start Menu/Programs/Startup/Hermes Clients.lnk'), '--background',
+      login: shortcut(join(base, 'Start Menu/Programs/Startup/Hermes.lnk'), '--background',
+        join(base, 'Start Menu/Programs/Startup/Hermes Clients.lnk'),
         join(base, 'Start Menu/Programs/Startup/Hermes Bridge.lnk')),
-      send: shortcut(join(base, 'SendTo/Send to Hermes Clients.lnk'), '--send-to-hermes',
-        join(base, 'SendTo/Send to Hermes.lnk')),
+      send: shortcut(join(base, 'SendTo/Send to Hermes.lnk'), '--send-to-hermes',
+        join(base, 'SendTo/Send to Hermes Clients.lnk')),
     };
   }
   if (platform !== 'linux') return {};
@@ -96,8 +97,8 @@ function integrations({ platform, exe, app, env, home, shell }) {
   const exec = command.map(desktopArg).join(' ');
   const script = command.map(arg => "'" + arg.replaceAll("'", "'\\''") + "'").join(' ');
   const header = '[Desktop Entry]\nType=Application\nTerminal=false\n';
-  const login = `${header}Name=Hermes Clients\nExec=${exec} --background\n`;
-  const send = `${header}Name=Send to Hermes Clients\nExec=${exec} --send-to-hermes %F\n`;
+  const login = `${header}Name=Hermes\nExec=${exec} --background\n`;
+  const send = `${header}Name=Send to Hermes\nExec=${exec} --send-to-hermes %F\n`;
   const openWith = `${send}NoDisplay=true\nMimeType=text/plain;application/pdf;image/png;image/jpeg;application/octet-stream;\n`;
   const nautilus = `#!/bin/sh
 for path do
@@ -107,18 +108,24 @@ for path do
 done
 exec ${script} --send-to-hermes "$@"
 `;
-  const previousSend = entry => entry.replace('Name=Send to Hermes Clients\n', 'Name=Send to Hermes\n');
+  const clientsName = entry => entry.replace('Name=Send to Hermes\n', 'Name=Send to Hermes Clients\n');
   return {
     login: launchers([[join(config, 'autostart/hermes-clients.desktop'), login]], [
-      [join(config, 'autostart/hermes-bridge.desktop'), login.replace('Name=Hermes Clients\n', 'Name=Hermes Bridge\n')],
+      [join(config, 'autostart/hermes-clients.desktop'), login.replace('Name=Hermes\n', 'Name=Hermes Clients\n')],
+    ], [
+      [join(config, 'autostart/hermes-bridge.desktop'), login.replace('Name=Hermes\n', 'Name=Hermes Bridge\n')],
     ]),
     send: launchers([
       [join(data, 'applications/hermes-clients-send.desktop'), openWith],
       [join(data, 'Thunar/sendto/hermes-clients-send.desktop'), send],
+      [join(data, 'nautilus/scripts/Send to Hermes'), nautilus, 0o700],
+    ], [
+      [join(data, 'applications/hermes-clients-send.desktop'), clientsName(openWith)],
+      [join(data, 'Thunar/sendto/hermes-clients-send.desktop'), clientsName(send)],
       [join(data, 'nautilus/scripts/Send to Hermes Clients'), nautilus, 0o700],
     ], [
-      [join(data, 'applications/hermes-bridge-send.desktop'), previousSend(openWith)],
-      [join(data, 'Thunar/sendto/hermes-bridge-send.desktop'), previousSend(send)],
+      [join(data, 'applications/hermes-bridge-send.desktop'), openWith],
+      [join(data, 'Thunar/sendto/hermes-bridge-send.desktop'), send],
       [join(data, 'nautilus/scripts/Send to Hermes'), nautilus, 0o700],
     ]),
   };

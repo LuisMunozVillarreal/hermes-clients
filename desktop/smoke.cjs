@@ -70,7 +70,7 @@ x.XSync(d, 0)
   let prompts = 0;
   const original = dialog.showMessageBox;
   dialog.showMessageBox = async (_win, options) => {
-    assert.equal(options.title, 'Send to Hermes Clients');
+    assert.equal(options.title, 'Send to Hermes');
     assert.equal(options.defaultId, 0);
     prompts++;
     return { response: 1 };
@@ -339,7 +339,7 @@ async function check(window) {
   assert.equal(await evaluate(`document.activeElement.getAttribute('role')`), 'menuitem');
   const labels = await evaluate(`document.querySelector('#desktop-actions').innerText`);
   assert.match(labels, /Settings/);
-  assert.doesNotMatch(labels, /Draft|Show Hermes Clients|New window|New floating assistant|Inbox|Drag downloaded files/i);
+  assert.doesNotMatch(labels, /Draft|Show Hermes|New window|New floating assistant|Inbox|Drag downloaded files/i);
   const { appItems, groups } = commands();
   assert.ok(!Menu.buildFromTemplate([...appItems, ...groups]).getMenuItemById('downloads'));
   const press = async keyCode => {
@@ -369,14 +369,14 @@ async function check(window) {
   assert.equal(window.isAlwaysOnTop(), true, 'trusted keyboard activation');
   window.setAlwaysOnTop(false);
   assert.equal(await evaluate(`document.querySelector('#title-tools')?.childElementCount`), 0);
-  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes Clients');
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
   await evaluate(`window.originalTitle = document.querySelector('#title').textContent;
     document.querySelector('#desk').hidden = false;
     document.querySelector('#title').textContent = '<Chat>'`);
   assert.equal(await evaluate(`document.querySelector('#desktop-title').innerHTML`), '&lt;Chat&gt;');
   await evaluate(`document.querySelector('#desk').hidden = true;
     document.querySelector('#title').textContent = originalTitle`);
-  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes Clients');
+  assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes');
   if (process.platform !== 'darwin') assert.equal(Menu.getApplicationMenu(), null);
   if (process.argv.includes('--titlebar-only')) {
     if (process.platform === 'linux') {
@@ -457,7 +457,7 @@ async function check(window) {
     assert.ok(value.includes(String(Math.round(0xffffffff * 0.75))), value);
   }
 
-  assert.equal(await evaluate('document.title'), 'Hermes Clients');
+  assert.equal(await evaluate('document.title'), 'Hermes');
   assert.equal(await evaluate('document.styleSheets.length > 0'), true);
   assert.ok(globalShortcut.isRegistered('Control+Alt+Space'));
   for (const asset of ['index.html', 'api.js', 'app.js', 'styles.css', 'client.test.mjs']) {

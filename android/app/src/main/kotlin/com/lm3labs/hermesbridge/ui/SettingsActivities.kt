@@ -123,7 +123,7 @@ class ReceiverActivity : SettingsPage() {
                 }
                 if(destinationChange || active) {
                     MaterialAlertDialogBuilder(this@ReceiverActivity).setTitle("Save receiver changes?")
-                        .setMessage("Cancel active Hermes Clients work and validate this destination. History keeps its original destination. No phone records are uploaded during Save.")
+                        .setMessage("Cancel active Hermes work and validate this destination. History keeps its original destination. No phone records are uploaded during Save.")
                         .setNegativeButton("Cancel", null).setPositiveButton("Validate and save") { _, _ -> action() }
                         .setOnDismissListener { finishCheck() }.show()
                 } else {
