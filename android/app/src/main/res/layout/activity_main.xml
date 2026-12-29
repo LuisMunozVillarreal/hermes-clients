@@ -86,7 +86,8 @@
                     <com.google.android.material.progressindicator.LinearProgressIndicator
                         android:id="@+id/progress_sync" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:layout_marginTop="16dp"
-                        android:indeterminate="true" android:visibility="gone" app:indicatorColor="#A0F0D4" />
+                        android:indeterminate="true" android:visibility="gone" app:indicatorColor="#A0F0D4"
+                        app:trackStopIndicatorSize="0dp" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btn_receiver_setup"
                         style="@style/BridgeAction" android:text="@string/receiver_setup" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/btn_choose_data"
