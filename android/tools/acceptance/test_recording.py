@@ -103,7 +103,12 @@ class RecordingPipelineTests(unittest.TestCase):
             if report.parent.name in ('02-upgrade', '04-sync'):
                 self.assertTrue(self.started.wait(5))
                 self.next_flow.set()
-            self.requests.append({'path': '/archive', 'status': 200})
+            trace = {
+                '03-rejection': [('/archive', 401), ('/archive', 200), ('/reconcile', 200)],
+                '04-sync': [('/archive', 200), ('/batches', 503), ('/archive', 200), ('/batches', 200)],
+            }.get(report.parent.name, [('/archive', 200)])
+            self.requests.extend({'phase': report.parent.name, 'path': path, 'status': code}
+                                 for path, code in trace)
             report.write_text('<testsuite><testcase name="fixture"/></testsuite>')
             recordings = Path(args[args.index('--test-output-dir') + 1])
             recordings.mkdir()
@@ -151,10 +156,10 @@ class RecordingPipelineTests(unittest.TestCase):
         self.bad_video = '01-configuration'
         with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
             acceptance.main()
-        first, second, third = self.summary()
+        first, second, third, fourth = self.summary()
         self.assertFalse(first['passed'])
         self.assertIn('decoder failed with zero exit', first['video_error'])
-        self.assertTrue(second['passed'] and third['passed'])
+        self.assertTrue(second['passed'] and third['passed'] and fourth['passed'])
 
     def test_receiver_guard_failure_still_collects_video_and_maestro_errors(self):
         self.bad_video = '01-configuration'
@@ -202,10 +207,10 @@ class RecordingPipelineTests(unittest.TestCase):
         with patch.object(Path, 'write_text', write):
             with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
                 acceptance.main()
-        first, second, third = json.loads((self.root / 'summary.json').read_text())
+        first, second, third, fourth = json.loads((self.root / 'summary.json').read_text())
         self.assertFalse(first['passed'])
         self.assertIn('cannot save result', first['result_error'])
-        self.assertTrue(second['passed'] and third['passed'])
+        self.assertTrue(second['passed'] and third['passed'] and fourth['passed'])
 
 
 if __name__ == '__main__':
