@@ -42,6 +42,25 @@ class DiscordArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.channels[key] = NS(id=key, name=f"work{key}", guild=self.guild,
                                 archived_threads=Mock(side_effect=archived))
 
+    async def test_all_readable_parents_even_when_history_lacks_parent_ids(self):
+        self.channel(88)
+        self.channel(89, thread(101, 89), thread(999, 89))
+        self.channel(90, thread(102, 90))
+        self.channel(91)
+        self.channel(92)
+        self.channel(93)
+        self.guild.channels = [*self.channels.values(), NS(id=94, name='voice')]
+        self.guild.me = object()
+        self.channels[91].permissions_for = Mock(return_value=NS(view_channel=True, read_message_history=False))
+        self.adapter._get_ignored_channels.return_value = {'#work92', '93'}
+        known = {'101': None, '102': None}
+        self.assertEqual(await self.archive.statuses(known), {'101': True, '102': True})
+        for key in (91, 92, 93):
+            self.channels[key].archived_threads.assert_not_called()
+        self.adapter._get_allowed_channels.return_value = {'88'}
+        self.assertEqual(await self.archive.statuses(known), {})
+        self.channels[89].archived_threads.assert_called_once()
+
     async def test_restart_includes_historical_and_cached_parents(self):
         self.channel(88, thread(101, 88))
         self.channel(89, thread(102, 89, name="Old"), thread(999, 89))
