@@ -10,7 +10,9 @@ onFlowComplete:
       all: deny
       android.permission.POST_NOTIFICATIONS: allow
       android.permission.READ_SMS: allow
-- tapOn: "Home"
+- tapOn:
+    id: nav_overview
+    text: "Home"
 - extendedWaitUntil:
     visible:
       id: btn_sync

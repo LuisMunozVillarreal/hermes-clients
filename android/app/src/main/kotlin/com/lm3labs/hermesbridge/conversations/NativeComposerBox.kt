@@ -62,6 +62,7 @@ internal class NativeComposerBox(root: File, account: String) {
     companion object {
         private val disk = Dispatchers.IO.limitedParallelism(1)
         private val draining = Mutex()
+        val isDraining get() = draining.isLocked
         val changes = MutableStateFlow(0L)
         val active = MutableStateFlow<String?>(null)
     }

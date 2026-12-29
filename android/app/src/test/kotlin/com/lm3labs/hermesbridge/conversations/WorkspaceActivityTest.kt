@@ -330,6 +330,12 @@ class WorkspaceActivityTest {
         }
     }
 
+    @org.junit.After fun finishOutboxCancellation() {
+        // A cancelled startup drain releases its process-wide mutex on Main after disk IO.
+        // Let it finish before Robolectric discards the main queue between tests.
+        awaitUi { !NativeComposerBox.isDraining }
+    }
+
     private fun awaitUi(predicate: () -> Boolean) {
         val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
         do {
