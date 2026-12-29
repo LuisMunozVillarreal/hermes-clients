@@ -38,7 +38,7 @@ class ShardTests(unittest.TestCase):
                     if args[1] == 'pull':
                         Path(args[-1]).write_bytes(b'tested')
 
-                def flow(name, token, expected_failure=False):
+                def flow(name, token, expected_failure=False, *, defer_video=None):
                     self.assertTrue((acceptance.ROOT / f'tools/acceptance/flows/{name}.yaml').exists())
                     self.assertEqual(expected_failure, name in probe)
                     self.assertEqual(installs[-1], 'baseline.apk' if name == setup[0] else 'tested.apk')

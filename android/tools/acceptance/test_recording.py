@@ -1,9 +1,13 @@
 """Exercise the journey evidence gate with real clean/corrupt encoded packets."""
+from contextlib import nullcontext
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -62,6 +66,146 @@ class RecordingTests(unittest.TestCase):
                 self.assertIn('video_error', result)
             else:
                 self.assertGreater(int(result['video']['streams'][0]['nb_read_frames']), 0)
+
+
+class RecordingPipelineTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / 'apk').mkdir()
+        (self.root / 'apk/tested.apk').write_bytes(b'tested')
+        self.video = self.root / 'input.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+            'testsrc2=size=64x64:rate=10', '-t', '1', '-c:v', 'mpeg4', str(self.video)], check=True)
+        self.started = threading.Event()
+        self.next_flow = threading.Event()
+        self.workers = set()
+        self.requests = []
+        self.bad_video = None
+        self.failed_flow = None
+        self.real_run = subprocess.run
+        self.enterContext(patch.dict(os.environ, BRIDGE_SHARD='setup', GITHUB_ACTIONS='true'))
+        self.enterContext(patch.object(acceptance, 'OUT', self.root))
+        self.enterContext(patch.object(acceptance, 'STATE', self.root))
+        self.enterContext(patch.object(acceptance, 'receiver', return_value=nullcontext()))
+        self.enterContext(patch.object(acceptance, 'events', return_value=self.requests))
+        self.enterContext(patch.object(subprocess, 'run', side_effect=self.execute))
+
+    def execute(self, args, **kwargs):
+        if args[0] == 'adb':
+            if args[1] == 'pull':
+                Path(args[-1]).write_bytes(b'tested')
+            output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123'}
+            return subprocess.CompletedProcess(args, 0, stdout=output.get(args[2] if args[1] == 'shell' else args[1]))
+        if args[0] == 'maestro':
+            report = Path(args[args.index('--output') + 1])
+            if report.parent.name in ('02-upgrade', '04-sync'):
+                self.assertTrue(self.started.wait(5))
+                self.next_flow.set()
+            self.requests.append({'path': '/archive', 'status': 200})
+            report.write_text('<testsuite><testcase name="fixture"/></testsuite>')
+            recordings = Path(args[args.index('--test-output-dir') + 1])
+            recordings.mkdir()
+            shutil.copyfile(self.video, recordings / 'recording.mp4')
+            return subprocess.CompletedProcess(args, int(report.parent.name == self.failed_flow))
+        self.workers.add(threading.current_thread())
+        if threading.current_thread() is not threading.main_thread():
+            self.assertEqual(args[args.index('-threads') + 1], '1')
+            if args[0] == 'ffmpeg':
+                self.assertEqual(args[args.index('-filter_threads') + 1], '1')
+        if args[0] == 'ffprobe' and not self.started.is_set():
+            self.started.set()
+            if threading.current_thread() is not threading.main_thread():
+                self.assertTrue(self.next_flow.wait(5), 'Video verification blocked the next flow')
+        if args[0] == 'ffmpeg' and Path(args[args.index('-i') + 1]).parent.parent.name == self.bad_video:
+            return subprocess.CompletedProcess(args, 0, stderr='decoder failed with zero exit')
+        return self.real_run(args, **kwargs)
+
+    def summary(self):
+        rows = json.loads((self.root / 'summary.json').read_text())
+        for row in rows:
+            folder = self.root / 'journeys' / row['journey']
+            self.assertEqual(row, json.loads((folder / 'result.json').read_text()))
+            if 'video' in row:
+                named = folder / f"{row['journey']}.mp4"
+                self.assertEqual(row['video']['file'], named.name)
+                self.assertEqual(row['video']['sha256'], hashlib.sha256(named.read_bytes()).hexdigest())
+        return rows
+
+    def test_actions_overlaps_one_verifier_and_awaits_ordered_evidence(self):
+        acceptance.main()
+        self.assertNotIn(threading.main_thread(), self.workers)
+        self.assertEqual(len(self.workers), 1)
+        rows = self.summary()
+        self.assertEqual([row['journey'] for row in rows], list(acceptance.SETUP))
+        self.assertTrue(all(row['passed'] and row['video'] for row in rows))
+
+    def test_local_shard_stays_serial(self):
+        os.environ.pop('GITHUB_ACTIONS')
+        acceptance.main()
+        self.assertEqual(self.workers, {threading.main_thread()})
+        self.assertTrue(all(row['passed'] and row['video'] for row in self.summary()))
+
+    def test_worker_error_fails_gate_and_preserves_later_evidence(self):
+        self.bad_video = '01-configuration'
+        with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
+            acceptance.main()
+        first, second, third = self.summary()
+        self.assertFalse(first['passed'])
+        self.assertIn('decoder failed with zero exit', first['video_error'])
+        self.assertTrue(second['passed'] and third['passed'])
+
+    def test_receiver_guard_failure_still_collects_video_and_maestro_errors(self):
+        self.bad_video = '01-configuration'
+        self.failed_flow = '02-upgrade'
+        with patch.object(acceptance, 'assert_no_uploads', side_effect=[None, AssertionError('upload')]):
+            with self.assertRaisesRegex(AssertionError, 'upload'):
+                acceptance.main()
+        first, second = self.summary()
+        self.assertFalse(first['passed'])
+        self.assertIn('decoder failed with zero exit', first['video_error'])
+        self.assertFalse(second['passed'])
+        self.assertIn('Maestro failed', second['error'])
+        self.assertIn('video', second)
+        self.assertTrue((self.root / 'android-diagnostics.log').exists())
+
+    def test_cancellation_still_requires_valid_video_before_release_and_resume(self):
+        os.environ['BRIDGE_SHARD'] = 'sync'
+        self.bad_video = '05-cancellation'
+        with patch.object(acceptance, 'assert_archive'), patch.object(acceptance, 'finish_cancellation') as finish:
+            with self.assertRaisesRegex(AssertionError, 'Cancellation UI journey failed'):
+                acceptance.main()
+        finish.assert_not_called()
+        self.assertFalse((self.root / 'hold-identity').exists())
+        rows = self.summary()
+        self.assertEqual([row['journey'] for row in rows], ['01-bootstrap', '04-sync', '05-cancellation'])
+        self.assertIn('decoder failed with zero exit', rows[-1]['video_error'])
+
+    def test_actions_refuses_previous_journey_output_instead_of_reusing_evidence(self):
+        previous = self.root / 'journeys/01-configuration'
+        previous.mkdir(parents=True)
+        (previous / 'result.json').write_text('{"passed":true}')
+        with self.assertRaises(FileExistsError):
+            acceptance.main()
+        self.assertEqual(self.summary(), [])
+        self.assertFalse(self.started.is_set())
+
+    def test_result_write_error_does_not_hide_other_video_results(self):
+        original = Path.write_text
+
+        def write(path, *args, **kwargs):
+            if path.name == 'result.json' and path.parent.name == '01-configuration':
+                raise OSError('cannot save result')
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'write_text', write):
+            with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
+                acceptance.main()
+        first, second, third = json.loads((self.root / 'summary.json').read_text())
+        self.assertFalse(first['passed'])
+        self.assertIn('cannot save result', first['result_error'])
+        self.assertTrue(second['passed'] and third['passed'])
 
 
 if __name__ == '__main__':

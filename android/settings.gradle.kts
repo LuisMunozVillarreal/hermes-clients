@@ -1,6 +1,10 @@
 pluginManagement {
     repositories {
         google()
+        // Parallel cold runners can exhaust Central's rate limit even on plugin dependencies.
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -10,11 +14,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // Six cold unit-test runners can hit Maven Central's rate limit on this large JAR.
         if (System.getenv("GITHUB_ACTIONS") == "true") {
-            maven("https://maven-central.storage-download.googleapis.com/maven2/") {
-                content { includeModule("org.robolectric", "nativeruntime-dist-compat") }
-            }
+            maven("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
     }

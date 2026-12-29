@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python3 -m unittest discover -s tools/acceptance -v
         working-directory: android
 
@@ -64,9 +64,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: ./android/tools/setup-android-ci
       - name: Lint with the disposable receiver certificate
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           python3 tools/acceptance/prepare.py
           code=$(python3 -c 'import json; print(json.load(open("build/acceptance-private/build.json"))["version_code"])')
           ./gradlew --build-cache lintEmulatorDebug -PbridgeCiVersionCode="$code"
@@ -122,32 +122,20 @@ jobs:
         run: |
           # GitHub's image includes unrelated SDKs; never run this on a local host.
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          if (( $(df --output=avail -k "$HOME" | tail -1) < 20 * 1024 * 1024 )); then
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          fi
           df -h "$HOME"
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/maestro.zip
           key: maestro-2.12.0-a6044a84542f522f
-      - name: Install pinned tools and receiver dependencies
+      - uses: ./android/tools/setup-android-ci
+      - name: Start APK builds and tools in parallel with the emulator
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' &
-          sdk=$!
-          (sudo apt-get update -qq && sudo apt-get install -y ffmpeg) &
-          media=$!
-          test -f "$RUNNER_TEMP/maestro.zip" || curl -fL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
-          echo 'a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e  '"$RUNNER_TEMP/maestro.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
-          uv sync --project ../receiver --frozen --extra dev
-          wait "$sdk"
-          wait "$media"
-      - name: Build and identify exact APKs
-        run: bash tools/acceptance/build.sh
-      - name: Release build memory before recording
-        run: |
-          ./gradlew --stop
-          free -h
-          df -h "$HOME"
+          mkdir "$RUNNER_TEMP/bridge-prepare"
+          bash tools/acceptance/ci-prepare.sh > "$RUNNER_TEMP/bridge-prepare/log" 2>&1 < /dev/null &
       - name: Run recorded installed-APK journeys
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -155,6 +143,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          cores: 4
           # Leave room for Maestro and screenrecord during cold-start memory pressure.
           ram-size: 4096M
           disable-animations: true
@@ -163,7 +152,7 @@ jobs:
           disk-size: 2048M
           emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: ../receiver/.venv/bin/python tools/acceptance/run.py
+          script: bash tools/acceptance/ci-run.sh
       - name: Publish exact APKs and identity (seven days)
         if: always()
         uses: actions/upload-artifact@v4

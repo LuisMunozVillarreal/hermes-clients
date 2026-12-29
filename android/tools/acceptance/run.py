@@ -1,4 +1,5 @@
 """Installed-APK acceptance. Run only on a fresh disposable Android emulator."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import hashlib
 import json
@@ -31,7 +32,46 @@ def events():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def journey(name, token, expected_failure=False):
+def verify_video(folder, bounded=False):
+    # Maestro onFlowComplete runs on assertion failure. Check actual encoded
+    # frames; existence or a nonempty MP4 header alone is not video evidence.
+    videos = list((folder / 'maestro').rglob('*.mp4'))
+    assert len(videos) == 1, f'Expected one finalized MP4, got {len(videos)}'
+    video = videos[0]
+    threads = ['-threads', '1'] if bounded else []
+    filters = ['-filter_threads', '1'] if bounded else []
+    probe = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', *threads, '-count_frames',
+        '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,nb_read_frames,duration',
+        '-of', 'json', str(video)], text=True))
+    assert int(probe['streams'][0]['nb_read_frames']) > 0
+    decoded = run('ffmpeg', '-v', 'error', '-xerror', *filters, *threads, '-i', str(video),
+        *threads, '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'null', '-',
+        stderr=subprocess.PIPE)
+    # FFmpeg 6.1 can print decoder-thread errors under -xerror yet exit 0.
+    # At loglevel error, any diagnostic fails closed regardless of status.
+    assert not decoded.stderr.strip(), decoded.stderr
+    destination = folder / f'{folder.name}.mp4'
+    shutil.copyfile(video, destination)
+    return {'file': destination.name, 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(), **probe}
+
+
+def finish_video(folder, result, future=None):
+    # Only the device thread updates results. A pending video is never a pass.
+    try:
+        result['video'] = future.result() if future is not None else verify_video(folder)
+        result['passed'] = 'error' not in result
+    except Exception as error:
+        result.update(passed=False, video_error=str(error))
+    try:
+        (folder / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    except OSError as error:
+        if future is None:
+            raise
+        # Fail this journey in summary.json without abandoning other futures.
+        result.update(passed=False, result_error=str(error))
+
+
+def journey(name, token, expected_failure=False, *, defer_video=None):
     folder = OUT / 'journeys' / name
     folder.mkdir(parents=True, exist_ok=True)
     result = {'journey': name, 'expected_failure_probe': expected_failure, 'passed': False}
@@ -51,34 +91,15 @@ def journey(name, token, expected_failure=False):
             assert 'RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL' in ET.tostring(failed, encoding='unicode'), 'Probe failed for an unrelated reason'
         else:
             assert process.returncode == 0 and failed is None, f'Maestro failed: {name}'
-        result['passed'] = True
     except Exception as error:
         result['error'] = str(error)
         if (folder / 'maestro.log').exists():
             print((folder / 'maestro.log').read_text(), flush=True)
     finally:
-        # Maestro onFlowComplete runs on assertion failure. Check actual encoded
-        # frames; existence or a nonempty MP4 header alone is not video evidence.
-        try:
-            videos = list((folder / 'maestro').rglob('*.mp4'))
-            assert len(videos) == 1, f'Expected one finalized MP4, got {len(videos)}'
-            video = videos[0]
-            probe = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-count_frames',
-                '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,nb_read_frames,duration',
-                '-of', 'json', str(video)], text=True))
-            assert int(probe['streams'][0]['nb_read_frames']) > 0
-            decoded = run('ffmpeg', '-v', 'error', '-xerror', '-i', str(video),
-                '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'null', '-',
-                stderr=subprocess.PIPE)
-            # FFmpeg 6.1 can print decoder-thread errors under -xerror yet exit 0.
-            # At loglevel error, any diagnostic fails closed regardless of status.
-            assert not decoded.stderr.strip(), decoded.stderr
-            destination = folder / f'{name}.mp4'
-            shutil.copyfile(video, destination)
-            result['video'] = {'file': destination.name, 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(), **probe}
-        except Exception as error:
-            result.update(passed=False, video_error=str(error))
-        (folder / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+        if defer_video is None:
+            finish_video(folder, result)
+        else:
+            defer_video(folder, result)
     return result
 
 
@@ -143,9 +164,9 @@ def receiver(token):
                 server.wait()
 
 
-def run_sync(token, results):
+def run_sync(record):
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
-    results.append(journey('04-sync', token))
+    record('04-sync')
     assert_archive(STATE / 'archive.sqlite')
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
     (STATE / 'phase').write_text('cancellation')
@@ -154,8 +175,8 @@ def run_sync(token, results):
     pid = subprocess.check_output(['adb', 'shell', 'pidof', PACKAGE], text=True).strip()
     assert pid, 'App must remain alive through cancellation'
     try:
-        results.append(journey('05-cancellation', token))
-        assert results[-1]['passed'], 'Cancellation UI journey failed'
+        cancellation_result = record('05-cancellation', checkpoint=True)
+        assert cancellation_result['passed'], 'Cancellation UI journey failed'
         cancellation = finish_cancellation(start, pid)
         cancelled_archive = assert_archive(STATE / 'archive.sqlite')
     finally:
@@ -164,14 +185,14 @@ def run_sync(token, results):
     # the pending message. Cancellation evidence is complete before it.
     (STATE / 'phase').write_text('intentional-resume')
     start = len(events())
-    results.append(journey('06-resume', token))
+    record('06-resume')
     resumed = events()[start:]
     assert any(e['path'] == '/batches' and e['status'] == 200 and
                e['phase'] == 'intentional-resume' for e in resumed), 'Intentional resume never uploaded pending SMS'
     archive = assert_archive(STATE / 'archive.sqlite', resumed=True)
     (STATE / 'phase').write_text('repeat-after-restart')
     start = len(events())
-    results.append(journey('06-persistence', token))
+    record('06-persistence')
     repeated = events()[start:]
     assert any(e['path'] == '/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
     assert not any(e['path'] == '/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
@@ -205,14 +226,37 @@ def main():
     token = secrets.token_hex(24)  # disposable; no production/organization secret
     results = []
     checks = {}
+    pending = []
+
+    def defer_video(folder, result):
+        assert worker is not None
+        pending.append((folder, result, worker.submit(verify_video, folder, bounded=True)))
+
+    def drain():
+        while pending:
+            finish_video(*pending.pop(0))
+
+    def record(name, expected_failure=False, *, checkpoint=False):
+        result = journey(name, token, expected_failure, defer_video=defer_video if worker else None)
+        results.append(result)
+        if checkpoint:
+            drain()  # Cancellation must pass before releasing the held response.
+        return result
 
     def no_upload_journey(name):
         start = len(events())
-        results.append(journey(name, token))
+        record(name)
         assert_no_uploads(events()[start:])
 
     try:
-        with receiver(token) if shard != 'probe' else nullcontext():
+        background = os.environ.get('GITHUB_ACTIONS') == 'true'
+        if background:
+            # Never attribute an earlier run's JUnit, MP4 or result to this shard.
+            (OUT / 'journeys').mkdir()
+        with (
+            (ThreadPoolExecutor(max_workers=1) if background else nullcontext()) as worker,
+            receiver(token) if shard != 'probe' else nullcontext(),
+        ):
             upgrade = shard in (None, 'setup')
             if upgrade:
                 run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
@@ -233,12 +277,14 @@ def main():
                 no_upload_journey('01-bootstrap')
                 checks['bootstrap_no_upload'] = True
             if shard in (None, 'sync'):
-                checks.update(run_sync(token, results))
+                checks.update(run_sync(record))
             if shard in (None, 'probe'):
-                results.append(journey(PROBE, token, expected_failure=True))
+                record(PROBE, expected_failure=True)
+            drain()
             assert tuple(r['journey'] for r in results) == JOURNEYS[shard], 'Unexpected journey sequence'
             assert all(r['passed'] for r in results), 'One or more journeys failed'
     finally:
+        drain()  # Also collect every recording if a device or receiver guard raised.
         (OUT / 'receiver-assertions.json').write_text(json.dumps(checks, indent=2) + '\n')
         (OUT / 'summary.json').write_text(json.dumps(results, indent=2) + '\n')
         (OUT / 'receiver-requests.json').write_text(json.dumps(events(), indent=2) + '\n')

@@ -1,0 +1,32 @@
+name: Android build prerequisites
+description: Reuse only unchanged WireGuard JNI inputs; otherwise install the pinned NDK for Gradle.
+outputs:
+  key:
+    description: Exact native build key
+    value: ${{ steps.native.outputs.cache-primary-key }}
+  hit:
+    description: Exact cache hit
+    value: ${{ steps.native.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: native
+      uses: actions/cache/restore@v4
+      with:
+        path: android/app/build/wireguard/native
+        # Includes build.py's Go checksum, NDK version, ABI list and flags, plus Go module locks.
+        key: bridge-jni-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/app/wireguard-native/**', 'android/app/wireguard.gradle.kts') }}
+    - shell: bash
+      env:
+        NATIVE_HIT: ${{ steps.native.outputs.cache-hit }}
+      run: |
+        packages=('platforms;android-36' 'build-tools;35.0.0')
+        if [[ "$NATIVE_HIT" == true ]]; then
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "android/app/build/wireguard/native/$abi/libwg-go.so"
+          done
+          echo 'BRIDGE_CACHED_NATIVE=true' >> "$GITHUB_ENV"
+        else
+          packages+=('ndk;28.2.13676358')
+        fi
+        sdkmanager "${packages[@]}"

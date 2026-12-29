@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   android:
-    name: Hermes Clients (Android, ${{ matrix.task }})
+    name: Hermes Clients (Android, ${{ matrix.task }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,10 +34,19 @@ jobs:
         include:
           - task: testProductionDebugUnitTest
           - task: testProductionReleaseUnitTest
+            shard: mr
+          - task: testProductionReleaseUnitTest
+            shard: rest
           - task: testSandboxDebugUnitTest
           - task: testSandboxReleaseUnitTest
+            shard: mr
+          - task: testSandboxReleaseUnitTest
+            shard: rest
           - task: testEmulatorDebugUnitTest
           - task: testEmulatorReleaseUnitTest
+            shard: mr
+          - task: testEmulatorReleaseUnitTest
+            shard: rest
           - task: lintProductionDebug
           - task: lintSandboxDebug
           - task: assembleProductionDebug
@@ -70,8 +79,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Android platform, build tools and NDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - uses: ./android/tools/setup-android-ci
+        id: sdk
       # Robolectric downloads Android images itself, outside Gradle's cache.
       - uses: actions/cache/restore@v4
         if: startsWith(matrix.task, 'test')
@@ -82,7 +91,10 @@ jobs:
       - name: Run ${{ matrix.task }}
         env:
           JAVA_TOOL_OPTIONS: ${{ startsWith(matrix.task, 'test') && '-Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2' || '' }}
-        run: ./gradlew --build-cache ${{ matrix.task }}
+        run: >-
+          ./gradlew --build-cache
+          ${{ matrix.shard && format('--init-script tools/release-test-shard.gradle -PreleaseTestShard={0}', matrix.shard) || '' }}
+          ${{ matrix.task }} ${{ startsWith(matrix.task, 'test') && '--rerun' || '' }}
       - uses: actions/cache/save@v4
         if: matrix.task == 'testProductionDebugUnitTest' && steps.images.outputs.cache-hit != 'true'
         with:
@@ -94,11 +106,16 @@ jobs:
           HERMES_CLIENTS_APK: app/build/outputs/apk/${{ matrix.flavor }}/debug/app-${{ matrix.flavor }}-debug.apk
         run: python3 tools/test_apk_scope.py 2>&1 | tee apk-scope.txt
         shell: bash
+      - uses: actions/cache/save@v4
+        if: matrix.task == 'assembleProductionDebug' && steps.sdk.outputs.hit != 'true'
+        with:
+          path: android/app/build/wireguard/native
+          key: ${{ steps.sdk.outputs.key }}
       - name: Publish Android reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-android-reports-${{ matrix.task }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-android-reports-${{ matrix.task }}-${{ matrix.shard && format('{0}-', matrix.shard) || '' }}${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/app/build/reports/
             android/app/build/test-results/
