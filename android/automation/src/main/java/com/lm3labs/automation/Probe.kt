@@ -6,7 +6,7 @@ import org.junit.Test
 class Probe : DeviceFlow() {
     @Test fun failure() {
         launch()
-        visible(text("Hermes Clients Emulator"))
+        visible(text("Hermes Emulator"))
         val sentinel = "RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL"
         assertTrue(sentinel, device.hasObject(text(sentinel)))
     }
