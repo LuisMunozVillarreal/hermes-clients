@@ -1,0 +1,13 @@
+appId: com.lm3labs.hermesbridge.ci
+---
+# Secure disposable emulator, already signed into a synthetic workspace.
+# Authenticate at the system unlock prompt without typing a server credential.
+- assertVisible: "Conversations"
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Conversations"
+    timeout: 60000
+- assertNotVisible: "Access token"
+- assertNotVisible: "Server address"

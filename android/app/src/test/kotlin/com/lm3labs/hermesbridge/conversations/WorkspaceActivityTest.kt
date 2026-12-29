@@ -12,6 +12,9 @@ import android.view.ViewGroup
 import com.lm3labs.hermesbridge.BuildConfig
 import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
+import com.lm3labs.hermesbridge.data.AndroidKeystoreTokenProtector
+import com.lm3labs.hermesbridge.data.SecretKeyBackend
+import com.lm3labs.hermesbridge.data.TokenProtector
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -122,6 +125,14 @@ class WorkspaceActivityTest {
         } finally { screen.pause().stop().destroy() }
     }
 
+    private val keys = object : SecretKeyBackend {
+        private val key = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        override fun get(alias: String) = key
+        override fun generate(alias: String) = error("unexpected")
+    }
+
+    private fun protector() = AndroidKeystoreTokenProtector("fixture", keys)
+
     private class Fixture : NativeApi {
         override val origin = "https://example.org"
         var closed = false
@@ -154,9 +165,121 @@ class WorkspaceActivityTest {
         inputs.first().setText(fixture.origin)
         inputs.last().setText(" disposable ")
         tap("Connect")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
+        awaitUi { controls().any { it.text.toString() == "Conversations" } }
         assertEquals("", inputs.last().text.toString())
         return fixture
+    }
+
+    @Test fun `cold start reconnects only after unlock without displaying the saved token`() {
+        val first = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        shadowOf(first.get().getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        first.get().loginProtector = protector()
+        first.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            first.get().connectFixture()
+            val saved = first.get().getSharedPreferences("hermes_server", 0).all
+            assertFalse(saved.values.any { it.toString().contains("disposable") })
+            val login = org.json.JSONObject(protector().decrypt(saved["encrypted_login"] as String))
+            assertEquals("https://example.org", login.getString("origin"))
+            assertEquals("disposable", login.getString("token"))
+        } finally { first.pause().stop().destroy() }
+
+        val next = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = next.get()
+        activity.loginProtector = protector()
+        var attempts = 0
+        activity.clientFactory = { origin, token ->
+            attempts++
+            assertEquals("https://example.org", origin)
+            assertEquals("disposable", token)
+            Fixture()
+        }
+        next.setup()
+        try {
+            assertEquals(0, attempts)
+            requireNotNull(PromptShadow.latest).succeed()
+            awaitUi { activity.controls().any { it.text.toString() == "Conversations" } }
+            assertEquals(1, attempts)
+            activity.tap("Connections")
+            activity.tap("Edit")
+            assertEquals("", activity.controls().filterIsInstance<android.widget.EditText>().last().text.toString())
+        } finally { next.pause().stop().destroy() }
+    }
+
+    private fun restoreFailure(
+        failure: Exception,
+        message: String,
+        keep: Boolean,
+        reader: TokenProtector = protector(),
+        address: String = "https://example.org",
+        expectRequest: Boolean = true,
+    ) {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        val prefs = activity.getSharedPreferences("hermes_server", 0)
+        val saved = WorkspaceCredentials(prefs, protector())
+        kotlinx.coroutines.runBlocking { assertTrue(saved.save("https://example.org", "disposable")) }
+        prefs.edit().putString("address", address).apply()
+        activity.loginProtector = reader
+        var attempted = false
+        activity.clientFactory = { _, _ ->
+            attempted = true
+            object : NativeApi by Fixture() {
+                override suspend fun get(path: String, params: Map<String, String>): org.json.JSONObject = throw failure
+            }
+        }
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            awaitUi { activity.controls().any { it.text.contains(message) } }
+            assertEquals(expectRequest, attempted)
+            assertEquals(keep, saved.hasCredential)
+            assertEquals(address, saved.address)
+            assertTrue(activity.controls().none { it.text.contains("disposable") })
+            activity.tap("Forget")
+            assertTrue(prefs.all.isEmpty())
+        } finally { screen.pause().stop().destroy() }
+    }
+
+    @Test fun `restore drops rejected token but keeps credentials on network failure`() {
+        restoreFailure(NativeFailure("Rejected", status = 401), "Rejected", keep = false)
+        restoreFailure(java.io.IOException(), "Could not connect", keep = true)
+    }
+
+    @Test fun `restore never offers the saved token to a replacement certificate`() {
+        restoreFailure(CertificateChanged(), "certificate changed", keep = false)
+        restoreFailure(TrustOffer("https://example.org:443", "00"), "certificate changed", keep = false)
+    }
+
+    @Test fun `edited address cannot redirect a saved token`() {
+        restoreFailure(java.io.IOException(), "Could not read", keep = true,
+            address = "https://other.example.org", expectRequest = false)
+    }
+
+    @Test fun `temporary keystore failure preserves encrypted login and never displays exception text`() {
+        val broken = object : TokenProtector by protector() {
+            override fun decrypt(envelope: String): String = error("disposable")
+        }
+        restoreFailure(java.io.IOException(), "Could not read", keep = true, reader = broken, expectRequest = false)
+    }
+
+    @Test fun `keystore write failure still opens Conversations without saving plaintext`() {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        activity.loginProtector = object : TokenProtector by protector() {
+            override fun encrypt(token: String): String = error("disposable")
+        }
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            val fixture = activity.connectFixture()
+            assertFalse(fixture.closed)
+            assertEquals(mapOf("address" to fixture.origin), activity.getSharedPreferences("hermes_server", 0).all)
+            assertEquals(activity.getString(R.string.connections_not_saved), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        } finally { screen.pause().stop().destroy() }
     }
 
     @Test fun `native home opens history and new chats with back to list and separate archive`() {
@@ -196,6 +319,7 @@ class WorkspaceActivityTest {
         val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
         val activity = screen.get()
         shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        activity.loginProtector = protector()
         screen.setup()
         try {
             requireNotNull(PromptShadow.latest).succeed()
@@ -212,6 +336,7 @@ class WorkspaceActivityTest {
             fields().first().setText("https://other.example.org")
             activity.onBackPressedDispatcher.onBackPressed()
             assertFalse(fixture.closed)
+            assertTrue(activity.getSharedPreferences("hermes_server", 0).contains("encrypted_login"))
             activity.tap("Disconnect")
             assertTrue(fixture.closed)
             assertEquals(listOf(fixture.origin, ""), fields().map { it.text.toString() })
@@ -220,6 +345,12 @@ class WorkspaceActivityTest {
             activity.tap("Forget")
             assertTrue(preferences.all.isEmpty())
             assertEquals(listOf("", ""), fields().map { it.text.toString() })
+            activity.trust.accept(TrustOffer("https://example.org:443", "00"))
+            activity.connectFixture()
+            activity.tap("Connections")
+            activity.tap("Revoke trust")
+            assertTrue(activity.trust.saved.isEmpty())
+            assertEquals(mapOf("address" to fixture.origin), preferences.all)
             activity.checkArchiveLinks()
         } finally { screen.pause().stop().destroy() }
     }
@@ -228,10 +359,14 @@ class WorkspaceActivityTest {
         val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
         val activity = screen.get()
         shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        activity.loginProtector = protector()
         screen.setup()
         try {
             requireNotNull(PromptShadow.latest).succeed()
             val fixture = activity.connectFixture()
+            val preferences = activity.getSharedPreferences("hermes_server", 0)
+            val saved = preferences.all
+            assertTrue(saved.containsKey("encrypted_login"))
             activity.tap("Connections")
             activity.tap("Edit")
             val (address, token) = activity.controls().filterIsInstance<android.widget.EditText>().toList()
@@ -244,7 +379,7 @@ class WorkspaceActivityTest {
             shadowOf(android.os.Looper.getMainLooper()).idle()
             assertEquals("", token.text.toString())
             assertFalse(fixture.closed)
-            assertEquals(listOf(fixture.origin), activity.getSharedPreferences("hermes_server", 0).all.values.toList())
+            assertEquals(saved, preferences.all)
             activity.tap("Cancel")
             activity.onBackPressedDispatcher.onBackPressed()
             assertTrue(activity.controls().any { it.text.toString() == "Conversations" })
@@ -255,6 +390,7 @@ class WorkspaceActivityTest {
         val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
         val activity = screen.get()
         shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        activity.loginProtector = protector()
         screen.setup()
         try {
             requireNotNull(PromptShadow.latest).succeed()
@@ -271,6 +407,7 @@ class WorkspaceActivityTest {
             activity.tap("Connect")
             awaitUi { activity.controls().any { it.text.contains("certificate changed") } }
             assertTrue(fixture.closed)
+            assertEquals(mapOf("address" to fixture.origin), activity.getSharedPreferences("hermes_server", 0).all)
             assertEquals(1, activity.trust.saved.size)
             activity.tap("Forget")
             assertTrue(activity.trust.saved.isEmpty())

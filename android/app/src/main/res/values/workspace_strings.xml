@@ -5,8 +5,10 @@
     <string name="connections_server">Hermes server</string>
     <string name="connections_edit">Edit</string>
     <string name="connections_forget">Forget</string>
-    <string name="connections_remember">Hermes Clients remembers the address. Enter your access token each time you connect.</string>
-    <string name="connections_forget_details">Forget removes the address and all trusted Hermes certificates, and stops background alerts. Disconnect keeps them.</string>
+    <string name="connections_remember">Hermes saves the server address and encrypts the access token on this device to reconnect after unlock.</string>
+    <string name="connections_unavailable">Could not read the saved login. Enter your access token or reopen Hermes to try again.</string>
+    <string name="connections_not_saved">Connected, but Hermes could not save the access token. Enter it again next time.</string>
+    <string name="connections_forget_details">Disconnect removes the saved Conversations token. Forget also removes the address and all trusted Hermes certificates and stops background alerts.</string>
     <string name="trust_title">Verify Hermes server</string>
     <string name="trust_offer">Android does not recognize this certificate issuer. No access token has been sent.\n\n%1$s\nSHA-256 certificate fingerprint:\n%2$s\n\nCompare the entire fingerprint with your server administrator over an independent, trusted channel. If it differs or you cannot verify it, cancel. Trust applies only in this app for this server and port.</string>
     <string name="trust_connect">Trust and connect</string>
