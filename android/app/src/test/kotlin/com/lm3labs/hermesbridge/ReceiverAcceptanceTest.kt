@@ -62,7 +62,7 @@ class ReceiverAcceptanceTest {
                 assertEquals("Bearer " + "a".repeat(32), request.getHeader("Authorization"))
                 assertEquals(BuildConfig.CLIENT_ENVIRONMENT, request.getHeader("X-Bridge-Environment"))
                 return when (request.path) {
-                    "/archive" -> MockResponse().setBody("""{"environment":"${BuildConfig.CLIENT_ENVIRONMENT}","archive_id":"archive","max_batch":128}""")
+                    "/archive" -> MockResponse().setBody("""{"environment":"${BuildConfig.CLIENT_ENVIRONMENT}","archive_id":"archive","max_batch":128,"latest":{"calls":{"timestamp":1,"id":1},"sms":null}}""")
                     "/reconcile" -> {
                         reconcileEntered.countDown()
                         if (!holdReconcile.await(30, TimeUnit.SECONDS)) return MockResponse().setResponseCode(503)
@@ -187,16 +187,17 @@ class ReceiverAcceptanceTest {
         holdReconcile.countDown()
         probeFailure = true
         kotlinx.coroutines.runBlocking {
-            ArchiveSession(app).use(SyncConfig("", origin, "a".repeat(32))) { client ->
+            ArchiveSession(app).use(SyncConfig("", origin, "a".repeat(32)), device = "phone") { client ->
                 val archive = client.identity()
-                val record = ArchiveRecord.call("phone:calls:1", 1, null, null, "incoming", 5)
-                val result = ArchiveEngine(client, { _, consume -> consume(ArchivePage(listOf(record), 0)) },
+                assertEquals(LatestRecord(1, 1), client.latest["calls"])
+                val result = ArchiveEngine(client, { _, _ -> },
                     { _, _ -> }, { _, _ -> fail("already archived") }).sync("sync", setOf("calls"))
                 assertEquals("archive", archive)
                 assertEquals("up_to_date", result.outcome)
             }
         }
-        assertEquals(listOf("/archive", "/reconcile"), requests.map { it.path })
+        assertEquals(listOf("/archive"), requests.map { it.path })
+        assertEquals("phone", requests.single().getHeader("X-Bridge-Device"))
     }
 
     @Test fun `Test accepts one authenticated check on an external VPN`() {

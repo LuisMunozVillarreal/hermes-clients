@@ -14,6 +14,9 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             async def receiver(scope, receive, send):
+                if scope['path'] == '/batches':
+                    await receive()
+                    await receive()
                 await send({'type': 'http.response.start', 'status': 200})
                 await send({'type': 'http.response.body', 'body': b''})
 
@@ -29,21 +32,35 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
                                             ('04-sync', '/batches', 200), ('intentional-resume', '/batches', 200)]:
                     (state / 'phase').write_text(phase)
                     send = AsyncMock()
-                    await app({'type': 'http', 'path': path, 'method': 'POST' if path == '/batches' else 'GET'},
-                              AsyncMock(), send)
+                    await app({'type': 'http', 'path': path, 'headers': [(b'x-bridge-device', b'synthetic')],
+                               'method': 'POST' if path == '/batches' else 'GET'},
+                              AsyncMock(side_effect=[{'type': 'http.request', 'body': b'{"records":[', 'more_body': True},
+                                                     {'type': 'http.request', 'body': b'{"content":"private"}]}'}]), send)
                     self.assertEqual(send.await_args_list[0].args[0]['status'], status)
                     self.assertEqual(send.await_args_list[-1].args[0]['type'], 'http.response.body')
-                    self.assertEqual(acceptance.events()[-1], {'path': path, 'phase': phase, 'status': status})
+                    expected = {'path': path, 'phase': phase, 'status': status}
+                    if path == '/archive':
+                        expected['device_get'] = True
+                    elif status == 200:
+                        expected['posted_records'] = 1
+                    self.assertEqual(acceptance.events()[-1], expected)
                     if status == 503:
                         self.assertEqual(backend.await_count, 2)
                 self.assertEqual(backend.await_count, 5)
                 acceptance.assert_automatic_retry(acceptance.events()[1:-1])
+                for method, headers in [('GET', []), ('GET', [(b'x-bridge-device', b' ')]),
+                                        ('POST', [(b'x-bridge-device', b'synthetic')])]:
+                    await app({'type': 'http', 'path': '/archive', 'method': method, 'headers': headers},
+                              AsyncMock(), AsyncMock())
+                    self.assertFalse(acceptance.events()[-1]['device_get'])
 
     def test_rejects_missing_reordered_or_duplicate_attempts(self):
-        identity = {'path': '/archive', 'phase': '04-sync', 'status': 200}
+        identity = {'path': '/archive', 'phase': '04-sync', 'status': 200, 'device_get': True}
         failed = {'path': '/batches', 'phase': '04-sync', 'status': 503}
-        success = dict(failed, status=200)
-        for requests in ([], [identity, success], [identity, failed, success],
+        success = dict(failed, status=200, posted_records=1)
+        for requests in ([identity, dict(identity, path='/reconcile'), failed, identity, success],
+                         [identity, failed, dict(identity, device_get=False), success],
+                         [], [identity, success], [identity, failed, success],
                          [identity, success, identity, failed], [identity, failed, identity, failed, success],
                          [identity, failed, identity, success, success],
                          [identity, failed, identity, dict(success, phase='intentional-resume')]):

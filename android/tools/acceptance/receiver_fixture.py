@@ -30,10 +30,26 @@ async def app(scope, receive, send):
         while (state / 'hold-identity').exists() and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
 
+    # A deduplicated SQLite archive alone cannot prove that the app sent only
+    # the new row. Count accepted batch entries without logging their contents.
+    batch = bytearray()
+
+    async def counted_receive():
+        message = await receive()
+        if path == '/batches' and message['type'] == 'http.request':
+            batch.extend(message.get('body', b''))
+        return message
+
     async def counted_send(message):
         if message['type'] == 'http.response.start':
+            event = {'path': path, 'status': message['status'], 'phase': phase}
+            if path == '/archive':
+                device = dict(scope['headers']).get(b'x-bridge-device', b'').strip()
+                event['device_get'] = scope['method'] == 'GET' and bool(device)
+            if path == '/batches' and scope['method'] == 'POST' and message['status'] == 200:
+                event['posted_records'] = len(json.loads(batch)['records'])
             with (state / 'requests.jsonl').open('a') as log:
-                log.write(json.dumps({'path': path, 'status': message['status'], 'phase': phase}) + '\n')
+                log.write(json.dumps(event) + '\n')
         await send(message)
 
     if phase == '12-existing-vpn-unavailable' and path == '/archive':
@@ -49,7 +65,7 @@ async def app(scope, receive, send):
             await counted_send({'type': 'http.response.start', 'status': 503})
             await counted_send({'type': 'http.response.body', 'body': b''})
             return
-    await receiver(scope, receive, counted_send)
+    await receiver(scope, counted_receive, counted_send)
     if held:
         # Completion is distinct from entering the hold or merely deleting its flag.
         (state / 'identity-released').touch()

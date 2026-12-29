@@ -63,6 +63,24 @@ class Batch(StrictModel):
     records: list[Observation] = Field(max_length=128)
 
 
+# SQLite matches expression indexes by syntax. Share the expressions between
+# the index (built once for existing records) and both cursor lookups.
+_DEVICE = "substr(source_id, 1, instr(source_id, ':') - 1)"
+_TIMESTAMP = "json_extract(content, '$.timestamp')"
+_ROW_ID = "CAST(substr(source_id, instr(source_id, ':') + length(category) + 2) AS INTEGER)"
+# Round-trip the source ID so CAST cannot turn a malformed legacy ID into a cursor.
+_CURSOR_RECORD = f"""
+    typeof({_TIMESTAMP}) = 'integer' AND
+    source_id = {_DEVICE} || ':' || category || ':' || {_ROW_ID} ||
+        CASE WHEN category = 'calls' THEN ':' || {_TIMESTAMP} ELSE '' END
+"""
+_LATEST = f"""
+    SELECT {_TIMESTAMP}, {_ROW_ID} FROM records
+    WHERE {_DEVICE} = ? AND category = ? AND {_CURSOR_RECORD}
+    ORDER BY {_TIMESTAMP} DESC, {_ROW_ID} DESC LIMIT 1
+"""
+
+
 class Archive:
     def __init__(self, path: Path, environment: str):
         self.path = path
@@ -87,6 +105,9 @@ class Archive:
             if metadata["environment"] != environment:
                 raise ValueError("archive environment mismatch")
             self.archive_id = metadata["archive_id"]
+            db.execute(f"""CREATE INDEX IF NOT EXISTS record_latest ON records(
+                {_DEVICE}, category, {_TIMESTAMP} DESC, {_ROW_ID} DESC)
+                WHERE {_CURSOR_RECORD}""")
 
     @contextmanager
     def connect(self):
@@ -97,6 +118,15 @@ class Archive:
                 yield db
         finally:
             db.close()
+
+    def latest(self, device: str):
+        result = {}
+        with self.connect() as db:
+            db.execute("BEGIN")
+            for category in ("calls", "sms"):
+                row = db.execute(_LATEST, (device, category)).fetchone()
+                result[category] = {"timestamp": row[0], "id": row[1]} if row else None
+        return result
 
     def records_summary(self):
         digest = hashlib.sha256()
@@ -186,9 +216,9 @@ def install_archive(app: FastAPI, authorize, path: Path, environment: str):
             raise HTTPException(403, "wrong environment")
 
     @app.get("/archive", dependencies=[Depends(environment_guard)])
-    def identity():
-        return {"archive_id": archive.archive_id, "environment": environment, "max_batch": 128,
-                **archive.records_summary()}
+    def identity(x_bridge_device: str | None = Header(default=None, pattern=r"^[A-Za-z0-9._-]+$")):
+        details = archive.records_summary() if x_bridge_device is None else {"latest": archive.latest(x_bridge_device)}
+        return {"archive_id": archive.archive_id, "environment": environment, "max_batch": 128, **details}
 
     @app.post("/reconcile", dependencies=[Depends(environment_guard)])
     def reconcile(manifest: Manifest):

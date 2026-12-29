@@ -55,7 +55,7 @@ class ArchiveRecoveryTest {
     }
     private fun engine(remote: Remote, store: AttemptStore, attempt: String, phone: List<ArchiveRecord>) = ArchiveEngine(remote,
         { _, consume -> consume(ArchivePage(phone, 0)) }, { stage, count -> store.event(attempt, stage, count) },
-        { records, at -> store.acknowledge(attempt, "archive", records, at) }, store.journal(attempt))
+        { records, at -> store.acknowledge(attempt, "archive", records, at) })
 
     @Test fun `newly acknowledged ambiguous observation is visible in the attempt`() = runBlocking {
         context.deleteDatabase("bridge_history_v2.db")
@@ -65,7 +65,7 @@ class ArchiveRecoveryTest {
         assertTrue(store.list().single().getValue("events").jsonArray.any { it.jsonObject["stage"] == JsonPrimitive("AMBIGUOUS") })
     }
 
-    @Test fun `reinstall with stable source IDs observes existing multiplicity without new uploads`() = runBlocking {
+    @Test fun `empty cursor result after reinstall leaves saved duplicates alone`() = runBlocking {
         context.deleteDatabase("bridge_history_v2.db")
         val firstStore = AttemptStore(context, protector)
         val phone = listOf(item, item.copy(sourceId = "phone:sms:2"))
@@ -75,29 +75,16 @@ class ArchiveRecoveryTest {
         context.deleteDatabase("bridge_history_v2.db")
         val reinstalled = AttemptStore(context, protector)
         reinstalled.start("reinstalled", "manual", "https://example.com")
-        val result = engine(remote, reinstalled, "reinstalled", phone).sync("reinstalled", setOf("sms"))
+        val result = engine(remote, reinstalled, "reinstalled", emptyList()).sync("reinstalled", setOf("sms"))
         assertEquals("up_to_date", result.outcome)
         assertEquals(0, result.confirmed)
         assertEquals(1, remote.uploads)
-        assertEquals(2, reinstalled.known("archive").size)
+        assertEquals(0, reinstalled.known("archive").size)
         assertEquals(2, remote.records.size)
         assertTrue(reinstalled.details("reinstalled").isEmpty())
     }
 
-    @Test fun `unconfirmed missing batch stays uncertain rather than up to date`() = runBlocking {
-        context.deleteDatabase("bridge_history_v2.db")
-        val store = AttemptStore(context, protector)
-        store.start("first", "manual", "https://example.com")
-        store.journal("first").sending("archive", listOf(item))
-        store.finish("first", "interrupted")
-        store.start("second", "manual", "https://example.com")
-        val result = engine(Remote(), store, "second", emptyList()).sync("second", setOf("sms"))
-        assertEquals("partial", result.outcome)
-        assertTrue(result.completeCategories.isEmpty())
-        assertTrue(store.list().first().getValue("events").jsonArray.any { it.jsonObject["stage"] == JsonPrimitive("UNCERTAIN") })
-    }
-
-    @Test fun `rollback of deleted phone record is a gap not up to date and old history stays true`() = runBlocking {
+    @Test fun `old history is not audited when the provider has no newer rows`() = runBlocking {
         context.deleteDatabase("bridge_history_v2.db")
         val store = AttemptStore(context, protector)
         val remote = Remote()
@@ -107,18 +94,15 @@ class ArchiveRecoveryTest {
         remote.records.clear()
         store.start("second", "manual", "https://example.com")
         val result = engine(remote, store, "second", emptyList()).sync("second", setOf("sms"))
-        assertEquals("partial", result.outcome)
-        assertTrue(result.completeCategories.isEmpty())
+        assertEquals("up_to_date", result.outcome)
+        assertEquals(setOf("sms"), result.completeCategories)
         assertEquals(1, remote.uploads)
         assertEquals("successful", store.list().last().getValue("outcome").jsonPrimitive.content)
         assertEquals(1, store.details("first").size)
-        assertTrue(store.list().first().getValue("events").jsonArray.any { it.jsonObject["stage"] == JsonPrimitive("ARCHIVE_GAP") })
-        store.start("third", "manual", "https://example.com")
-        assertEquals("successful", engine(remote, store, "third", listOf(item)).sync("third", setOf("sms")).outcome)
-        assertEquals(item.revision, remote.records[item.sourceId])
+        assertFalse(store.list().first().getValue("events").jsonArray.any { it.jsonObject["stage"] == JsonPrimitive("ARCHIVE_GAP") })
     }
 
-    @Test fun `lost ack is reconciled after store restart even when phone record disappeared`() = runBlocking {
+    @Test fun `lost acknowledgement does not cause a reupload when receiver position advanced`() = runBlocking {
         context.deleteDatabase("bridge_history_v2.db")
         val original = AttemptStore(context, protector)
         val remote = Remote().apply { loseAck = true }
@@ -132,11 +116,9 @@ class ArchiveRecoveryTest {
         val result = engine(remote, reopened, "second", emptyList()).sync("second", setOf("sms"))
         assertEquals(1, remote.uploads)
         assertEquals(0, result.confirmed)
-        assertEquals(1, reopened.known("archive").size)
+        assertEquals(0, reopened.known("archive").size)
         assertEquals("failed", reopened.list().last().getValue("outcome").jsonPrimitive.content)
-        val recovery = reopened.list().first().getValue("events").jsonArray.map { it.jsonObject }.single { it["stage"] == JsonPrimitive("RECOVERED") }
-        assertEquals(1, recovery.getValue("count").jsonPrimitive.int)
-        assertEquals(JsonPrimitive("first"), recovery["related_attempt"])
+        assertEquals("up_to_date", result.outcome)
         assertTrue(reopened.details("first").isEmpty())
     }
 }

@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from evidence import assert_archive, assert_no_uploads, assert_emulator
+from evidence import assert_sync_trace, assert_archive, assert_no_uploads, assert_emulator
 
 
 class EvidenceTests(unittest.TestCase):
@@ -22,6 +22,20 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 assert_emulator(serial, qemu)
         assert_emulator('emulator-5554', '1')
+
+    def test_repeat_and_incremental_sync_require_exact_device_requests(self):
+        lookup = {'path': '/archive', 'status': 200, 'device_get': True}
+        upload = {'path': '/batches', 'status': 200, 'posted_records': 1}
+        assert_sync_trace([lookup], upload=False)
+        assert_sync_trace([lookup, upload], upload=True)
+        for trace in ([], [lookup, lookup], [lookup, upload], [dict(lookup, device_get=False)]):
+            with self.subTest(trace=trace), self.assertRaises(AssertionError):
+                assert_sync_trace(trace, upload=False)
+        for trace in ([lookup], [upload], [lookup, dict(upload, posted_records=2)],
+                      [lookup, {'path': '/reconcile', 'status': 200}, upload],
+                      [lookup, upload, upload], [lookup, dict(upload, status=503)]):
+            with self.subTest(trace=trace), self.assertRaises(AssertionError):
+                assert_sync_trace(trace, upload=True)
 
     def test_missing_upload_cannot_pass(self):
         with self.assertRaises(AssertionError):

@@ -13,12 +13,11 @@ Hermes Clients syncs calls and SMS to a persistent archive.
 - Calls include individual available provider rows, including unknown callers, with timestamp, address, available name, direction and duration.
 - SMS includes available provider history, including inbox, sent, draft, outbox, failed and queued records. Records include address, body, timestamp, state, direction, read state and the provider's delivery status. That status is not a guarantee of delivery.
 - Optional Contacts permission enriches matching records. Hermes Clients does not upload the address book. It does not collect MMS, RCS, recordings or voice.
-- Home and the sync notification show records processed out of the total calls and SMS in this run. The bar advances after each page, including unchanged and skipped rows. History counts newly acknowledged records separately.
-- During an automatic retry, Home keeps the previous count visible while the app rechecks records. If the total changes, the bar uses the new count. The count never authorizes skipping records.
-- When the authenticated receiver's digest matches the encrypted local list of record IDs and revisions, sync skips the separate checks for known records. It still reads the phone to catch older edits and reconciles uncertain writes. Older receivers and mismatches use individual batches. The first read after upgrading converts existing fingerprints to encrypted pages.
+- Hourly sync and Sync now ask the authenticated receiver for the latest saved timestamp and Android row ID for this device, separately for calls and SMS. Android reads only later rows, using the ID to break timestamp ties. An empty category starts at the beginning. A missing or malformed position stops sync.
+- Home and notifications count only rows selected for this run. A retry asks the receiver again. Sync does not revisit older changes, backdated imports or historical gaps.
 - Provider traversal and uploads use bounded batches. There is no 500-record total limit. Malformed records are skipped with a separate local reason; other valid records can continue.
 - Calls and SMS permissions are independent. A failure in one provider does not erase its receiver data or prevent the other category from completing. Partial outcomes remain visible.
-- Receiver reconciliation and transactional acknowledgements determine which records need uploading. Missing phone rows and empty reads do not delete the archive. Uncertain provider-ID changes remain separate observations, flagged as ambiguous rather than silently deduplicated.
+- The app uploads new rows directly. The receiver commits each batch and its acknowledgement together. Empty reads do not delete saved records.
 - Encrypted local History retains acknowledged changes and attempt details for 30 days. It is not a browser of the full receiver archive. Clearing local history does not delete receiver records or known synchronization progress.
 
 Universal duplicate-free reinstall or provider reconstruction is not guaranteed. Back up the receiver independently, especially for records no longer present on the phone.
@@ -85,7 +84,7 @@ Tokens, VPN keys and local history use Android Keystore-backed encryption. Appli
 - Hermes Clients installs separately from Call Log Companion. Old preferences, receipts, permissions and schedules are not migrated.
 - Receiver environment variables `CALL_LOG_INGEST_*` and the Python package/entry point `call-log-receiver` remain for compatibility.
 
-Hermes Clients uses one authenticated API: `GET /archive`, `POST /reconcile` and `POST /batches`. Requests must include the matching `X-Bridge-Environment` header. Configure the archive database before starting the receiver. Update the phone and receiver together. There are no versioned aliases or snapshot endpoints.
+Hermes Clients uses one authenticated API: `GET /archive`, `POST /reconcile` and `POST /batches`. Sync sends `X-Bridge-Device` on `GET /archive` and requires `latest` in the response. Deploy the receiver first. Requests must include the matching `X-Bridge-Environment` header. Configure the archive database before starting the receiver. Update the phone and receiver together. There are no versioned aliases or snapshot endpoints.
 
 Receiver deployment and sandbox compatibility are separate operational tasks. Merging this source does not deploy or restart a receiver, configure secrets or change phone data. See [receiver configuration](../receiver/README.md).
 

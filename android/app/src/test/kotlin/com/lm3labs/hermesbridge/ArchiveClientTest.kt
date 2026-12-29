@@ -35,27 +35,22 @@ class ArchiveClientTest {
         }
     }
 
-    @Test fun `matching receiver snapshot skips known requests but changed phone records still reconcile`() = runBlocking {
+    @Test fun `sync requests device positions and never treats missing positions as empty`() = runBlocking {
         MockWebServer().use { server ->
             server.start()
             val client = ArchiveClient(SyncClient(server.url("/").toString().removeSuffix("/"), "x".repeat(32),
-                SocketFactory.getDefault(), dns = object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getLoopbackAddress()) }), "sandbox")
-            val old = "a".repeat(64)
-            val item = ArchiveRecord.sms("phone:sms:1", 1, null, null, "changed", 1, true, -1)
-            val digest = "3b568d577a31630fbbd9137e95541c821850933346df9aa76b6106dbd8d53826"
-            val journal = object : ArchiveJournal {
-                override fun known(archive: String) = listOf(buildJsonObject { put("source_id", item.sourceId); put("revision", old) })
-            }
-            fun state(revision: String) = MockResponse().setBody("""{"archive_id":"archive","records":[{"source_id":"phone:sms:1","revision":"$revision","present":true,"ambiguous":false}]}""")
-            for (current in listOf(digest, "b".repeat(64))) {
-                server.enqueue(MockResponse().setBody("""{"archive_id":"archive","environment":"sandbox","max_batch":128,"records_digest":"$current","ambiguous_count":0}"""))
-                if (current != digest) server.enqueue(state(old))
-                server.enqueue(state(item.revision))
-                val before = server.requestCount
-                val result = ArchiveEngine(client, { _, consume -> consume(ArchivePage(listOf(item), 0)) },
-                    { _, _ -> }, { _, _ -> fail() }, journal).sync("run", setOf("sms"))
-                assertEquals("up_to_date", result.outcome)
-                assertEquals(if (current == digest) 2 else 3, server.requestCount - before)
+                SocketFactory.getDefault(), dns = object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getLoopbackAddress()) }), "sandbox", "phone")
+            fun enqueue(fields: String) = server.enqueue(MockResponse().setBody(
+                """{"archive_id":"archive","environment":"sandbox","max_batch":128$fields}"""))
+            enqueue(""","latest":{"calls":null,"sms":{"timestamp":1723456789123,"id":9}}""")
+            assertEquals("archive", client.identity())
+            assertEquals("phone", server.takeRequest().getHeader("X-Bridge-Device"))
+            assertEquals(mapOf("calls" to null, "sms" to LatestRecord(1723456789123, 9)), client.latest)
+            for (fields in listOf("", ""","latest":{"calls":null}""", ""","latest":{"sms":null,"calls":{"timestamp":3,"id":-1}}""")) {
+                enqueue(fields)
+                try { client.identity(); fail("bad position accepted") }
+                catch (e: ArchiveFailure) { assertEquals(ArchiveError.UNSUPPORTED, e.reason) }
+                assertTrue(client.latest.isEmpty())
             }
         }
     }

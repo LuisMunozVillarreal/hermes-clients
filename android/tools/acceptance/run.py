@@ -15,7 +15,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from evidence import (assert_archive, assert_no_uploads, assert_emulator,
+from evidence import (assert_archive, assert_sync_trace, assert_no_uploads, assert_emulator,
                       assert_cancelled_ui, SMS_ADDRESS, SMS_BODY, CANCEL_SMS_BODY)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,10 +81,10 @@ def finish_video(folder, result, future=None):
 def assert_automatic_retry(requests):
     # A new WorkManager attempt authenticates again, unlike a transport replay.
     assert all(e['phase'] == '04-sync' for e in requests), 'Unexpected phase during automatic retry'
-    sequence = [(e['path'], e['status']) for e in requests
-                if (e['path'], e['status']) != ('/reconcile', 200)]
-    assert sequence == [('/archive', 200), ('/batches', 503),
-                        ('/archive', 200), ('/batches', 200)], f'Unexpected retry sequence: {sequence}'
+    assert len(requests) == 4, requests
+    assert_sync_trace(requests[:1], upload=False)
+    assert (requests[1]['path'], requests[1]['status']) == ('/batches', 503), requests
+    assert_sync_trace(requests[2:], upload=True)
 
 
 METHODS = {
@@ -253,17 +253,15 @@ def run_sync(record):
     start = len(events())
     record('06-resume')
     resumed = events()[start:]
-    assert any(e['path'] == '/batches' and e['status'] == 200 and
-               e['phase'] == 'intentional-resume' for e in resumed), 'Intentional resume never uploaded pending SMS'
+    assert all(e['phase'] == 'intentional-resume' for e in resumed), resumed
+    assert_sync_trace(resumed, upload=True)
     archive = assert_archive(STATE / 'archive.sqlite', resumed=True)
     (STATE / 'phase').write_text('repeat-after-restart')
     start = len(events())
     record('06-persistence')
     repeated = events()[start:]
-    # An unchanged journal matches the authenticated digest after restart. It
-    # should require one identity request, no per-page checks and no uploads.
-    assert repeated == [{'path': '/archive', 'status': 200, 'phase': 'repeat-after-restart'}], \
-        'Expected exactly one authenticated archive check for unchanged records'
+    assert all(e['phase'] == 'repeat-after-restart' for e in repeated), repeated
+    assert_sync_trace(repeated, upload=False)
     assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
     return {**archive, 'automatic_retry_after_503': True, 'cancellation_no_upload': True,
             'cancellation': {**cancellation, **cancelled_archive},

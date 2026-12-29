@@ -17,8 +17,8 @@ rendering and recording load on the hosted runner.
 | 03 rejection | Reject a path in the origin locally, reject a wrong token at the receiver (401), restart and authenticate with the previous token (200); no uploads |
 | 04 sync | Synthetic SMS injected through the emulator modem, read from Android's real provider; the fixture rejects the first upload with HTTP 503, Home shows the retry state and WorkManager authenticates again and uploads without another tap; exact body/address/state verified in the real receiver archive and one durable receipt |
 | 05 cancellation | Inject a second, unsynced SMS; hold receiver identity, cancel through the UI, release the response, then require inactive owner/WorkManager controls and no upload for at least five seconds in the same live process, before any restart; archive remains one record/receipt |
-| 06 resume | Separately recorded intentional sync uploads the pending SMS; phase-tagged receiver requests and exactly two records/two receipts |
-| 06 persistence | Only after cancellation and intentional resume: force-stop/relaunch, retained history/configuration, visible progress at 0 and 1 of 1 preparation steps, bar hidden at completion, repeat sync with exactly one authenticated `/archive` digest check, no `/reconcile` or `/batches` requests, and no third record or receipt |
+| 06 resume | Tap Sync now after cancellation. Require one device lookup and one batch containing only the pending SMS. Verify both synthetic messages and exactly two receipts. |
+| 06 persistence | Force-stop and relaunch, check retained history and configuration, then sync again. Require exactly one authenticated device lookup, no other requests, no third record or receipt and an idle UI. |
 | 07 recording failure probe | Deliberately assert an absent sentinel control; require that exact failure, finalized MP4 and decoded video frames |
 | 08 VPN setup | Import a disposable tunnel in Settings, save a VPN-only receiver and authenticate without uploading |
 | 09 VPN test | Test Connection starts the embedded tunnel, contacts the receiver and releases the tunnel |
@@ -35,10 +35,14 @@ The runner checks peer traffic, Android tunnel state and receiver requests for
 each recording. The emulator preauthorizes VPN use; this does not test tapping
 Android's system consent dialog. No personal configuration is used.
 
-The emulator debug worker pauses for five seconds at each end of a single-page
-read so either driver can observe the real preparation callbacks. Neither phone flavor
-pauses. The two synthetic SMS share one encrypted page, so the preparation count
-is separate from the number of phone records.
+Manual and hourly sync use `GET /archive` with `X-Bridge-Device` to fetch separate
+latest cursors for calls and SMS. The app queries only rows newer than each cursor
+and sends new records directly to `POST /batches`. The runner rejects extra
+requests, including `/reconcile`, during sync. It records whether the lookup used
+the device header and counts records in successful batches without logging the
+header value or payload. This catches old rows sent again even if the receiver
+deduplicates them. The journeys exercise Sync now and automatic retry, not the
+hourly timer or the provider query plan.
 
 Maestro finalizes video with `onFlowComplete: stopRecording`. UI Automator uses
 Android `screenrecord` and stops it in a `finally` block, including on assertion

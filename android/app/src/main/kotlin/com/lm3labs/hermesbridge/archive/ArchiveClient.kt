@@ -3,21 +3,30 @@ package com.lm3labs.hermesbridge.archive
 import com.lm3labs.hermesbridge.data.SyncClient
 import kotlinx.serialization.json.*
 
-class ArchiveClient(private val transport: SyncClient, private val environment: String) : ArchiveRemote {
-    override var snapshot: ArchiveSnapshot? = null
+class ArchiveClient(private val transport: SyncClient, private val environment: String, private val device: String? = null) : ArchiveRemote {
+    override var latest: Map<String, LatestRecord?> = emptyMap()
         private set
 
     override suspend fun identity(): String {
-        snapshot = null
-        val data = transport.archiveRequest("/archive", environment)
+        latest = emptyMap()
+        val data = transport.archiveRequest("/archive", environment, device = device)
         if (data["max_batch"]?.jsonPrimitive?.intOrNull != 128)
             throw ArchiveFailure(ArchiveError.UNSUPPORTED)
         if (data["environment"]?.jsonPrimitive?.content != environment) throw ArchiveFailure(ArchiveError.WRONG_ENVIRONMENT)
         val archive = data["archive_id"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it.length <= 128 }
             ?: throw ArchiveFailure(ArchiveError.UNSUPPORTED)
-        val digest = (data["records_digest"] as? JsonPrimitive)?.contentOrNull
-        val ambiguous = (data["ambiguous_count"] as? JsonPrimitive)?.intOrNull
-        if (digest != null && ambiguous != null) snapshot = ArchiveSnapshot(archive, digest, ambiguous)
+        if (device != null) {
+            // An old receiver is not an empty archive. Never fall back to scanning the phone.
+            val positions = data["latest"] as? JsonObject ?: throw ArchiveFailure(ArchiveError.UNSUPPORTED)
+            latest = listOf("calls", "sms").associateWith { category ->
+                val value = positions[category]
+                if (value === JsonNull) return@associateWith null
+                val row = value as? JsonObject ?: throw ArchiveFailure(ArchiveError.UNSUPPORTED)
+                fun number(key: String) = (row[key] as? JsonPrimitive)?.takeUnless { it.isString }
+                    ?.longOrNull?.takeIf { it >= 0 } ?: throw ArchiveFailure(ArchiveError.UNSUPPORTED)
+                LatestRecord(number("timestamp"), number("id"))
+            }
+        }
         return archive
     }
     override suspend fun reconcile(archiveId: String, records: List<ArchiveRecord>): List<JsonObject> =

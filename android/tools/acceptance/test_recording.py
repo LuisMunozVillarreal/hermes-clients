@@ -107,8 +107,13 @@ class RecordingPipelineTests(unittest.TestCase):
                 '03-rejection': [('/archive', 401), ('/archive', 200), ('/reconcile', 200)],
                 '04-sync': [('/archive', 200), ('/batches', 503), ('/archive', 200), ('/batches', 200)],
             }.get(report.parent.name, [('/archive', 200)])
-            self.requests.extend({'phase': report.parent.name, 'path': path, 'status': code}
-                                 for path, code in trace)
+            for path, code in trace:
+                event = {'phase': report.parent.name, 'path': path, 'status': code}
+                if path == '/archive':
+                    event['device_get'] = True
+                elif path == '/batches' and code == 200:
+                    event['posted_records'] = 1
+                self.requests.append(event)
             report.write_text('<testsuite><testcase name="fixture"/></testsuite>')
             recordings = Path(args[args.index('--test-output-dir') + 1])
             recordings.mkdir()
