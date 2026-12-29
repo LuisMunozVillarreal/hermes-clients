@@ -89,9 +89,11 @@ class Workspace:
         row = {'seq': self.seq, 'session': event.get('session'), 'type': kind}
         if kind == 'delta':
             row['text'] = str(event.get('text') or '')[:65536]
+        if kind == 'attention' and event.get('request') is True:
+            row['request'] = True
         if kind in ('done', 'attention'):
             if not event.get('observed'):
-                self.signalled.add((row['session'], kind))
+                self.signalled.add((row['session'], 'request' if row.get('request') else kind))
             now = time.monotonic()
             self.readers = {k: v for k, v in self.readers.items() if v[1] > now}
             if any(s == row['session'] for s, _ in self.readers.values()):
@@ -143,11 +145,15 @@ class Workspace:
                 self.emit({'type': kind, 'session': sid, 'observed': True})
         self.tails = tails
         snapshot = (await self.activity.snapshot())['sessions']
-        requests = {(sid, item['id']) for sid, state in snapshot.items() for item in state.get('requests') or []}
+        # Waiting can be visible before the viewer has attached to see request IDs.
+        # Resolving those IDs after attachment is not a second question.
+        requests = {sid: {item['id'] for item in state.get('requests') or []}
+                    for sid, state in snapshot.items() if state.get('requests') or state.get('status') == 'waiting'}
         if self.requests is not None:
-            for sid in {sid for sid, _ in requests - self.requests}:
-                if (sid, 'attention') not in self.signalled:
-                    self.emit({'type': 'attention', 'session': sid, 'observed': True})
+            for sid, ids in requests.items():
+                previous = self.requests.get(sid)
+                if (previous is None or (previous and ids - previous)) and (sid, 'request') not in self.signalled:
+                    self.emit({'type': 'attention', 'session': sid, 'observed': True, 'request': True})
         self.requests = requests
         self.signalled.clear()
 

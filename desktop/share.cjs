@@ -1,4 +1,4 @@
-const { constants, lstatSync, realpathSync } = require('node:fs');
+const { constants } = require('node:fs');
 const { lstat, open } = require('node:fs/promises');
 const { basename, extname, isAbsolute } = require('node:path');
 
@@ -13,24 +13,6 @@ const types = {
 function local(path) {
   return isAbsolute(path) && !/^[/\\]{2}/.test(path) &&
     (process.platform !== 'win32' || /^[a-z]:[/\\][^:]+$/i.test(path));
-}
-
-// Keep the save-dialog path in the main process. Recheck it immediately
-// before handing it to the OS, without reading or copying download contents.
-function savedDownload(path, bytes) {
-  if (!local(path) || !Number.isSafeInteger(bytes) || bytes <= 0 || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(path)) return null;
-  function identity() {
-    try {
-      const stat = lstatSync(path, { bigint: true });
-      if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(bytes)) return null;
-      const canonical = realpathSync.native(path);
-      if (!local(canonical)) return null;
-      return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs, canonical].join(':');
-    } catch { return null; }
-  }
-  const original = identity();
-  if (!original) return null;
-  return { name: basename(path), resolve: () => identity() === original ? path : null };
 }
 
 function launch(argv) {
@@ -100,4 +82,4 @@ async function clipboardPNG(items) {
   return file('clipboard.png', Buffer.from(await png.arrayBuffer()));
 }
 
-module.exports = { launch, stage, image, text, clipboardPNG, cropBounds, savedDownload };
+module.exports = { launch, stage, image, text, clipboardPNG, cropBounds };

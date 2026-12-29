@@ -1,6 +1,6 @@
 # Hermes Clients desktop
 
-Drag the title bar to move a window. Open the menu at the left for **Settings…** (Ctrl+, or Cmd+, on Mac), chat activity, downloads and pinning. Use the arrow keys to move through the menu and Escape to close it. The operating system handles the window buttons.
+Drag the title bar to move a window. Open the menu at the left for **Settings…** (Ctrl+, or Cmd+, on Mac), chat activity and pinning. Use the arrow keys to move through the menu and Escape to close it. The operating system handles the window buttons.
 
 From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Chats opens once connected. Desktop does not use browser cookies. The gateway must have the Hermes Clients plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-clients/v1`. Each window signs in separately. Starting at login does not sign you in.
 
@@ -42,12 +42,6 @@ In the tray, choose **Desktop > Voice hold shortcut** to use Ctrl+Alt with V, M,
 
 Use **Toggle always on top** to pin the current window. Adjust opacity under **Window** in the tray. On Debian, opacity needs X11, `xprop` and a compositor. Wayland does not expose release state or X11 opacity. Use the composer microphone there. Other global shortcuts depend on the desktop portal.
 
-## Drag files out
-
-Save a download in the workspace. Choose **Window > Drag downloaded files…** or the same tray command, then drag a filename into another app or file manager. The receiving app decides whether to copy or move the file.
-
-The list shows up to ten recent completed downloads from that connected window, newest first. Disconnecting or reloading clears the list, not the saved files. Hermes Clients checks the saved file's identity and metadata again when you drag. Missing, changed, empty or linked files are unavailable. The isolated panel receives only filenames, never paths. The workspace cannot request a drag or access the full screen preview.
-
 ## Tray and settings
 
 In a connected workspace, open **Settings** to change the Quick voice silence delay (3 seconds by default), manage notifications or edit and disconnect the current server under **Connections**. The delay survives reconnecting. The tray’s **Desktop** menu controls system integration and shortcuts.
@@ -63,4 +57,4 @@ Send to Hermes Clients asks before reading files into a connected draft. Review 
 
 ## Checks
 
-`npm test` uses temporary fixtures for file actions and desktop launchers. `npm run smoke` checks the local workspace in a fresh Electron profile, using a fake microphone. On Debian, `npm run smoke -- --xvfb` also tests X11 shortcut changes, clipboard, file forwarding, full and cropped screenshots, download dragging and window opacity inside a private Xvfb display. It intercepts `startDrag` rather than dropping into another app. It needs Xvfb, xauth, libXtst, xprop and Python 3. No gateway, credentials or live messages are required.
+`npm test` uses temporary fixtures for file actions and desktop launchers. `npm run smoke` checks the local workspace in a fresh Electron profile, using a fake microphone. On Debian, `npm run smoke -- --xvfb` also tests X11 shortcut changes, clipboard, file forwarding, full and cropped screenshots, saving a download and window opacity inside a private Xvfb display. It needs Xvfb, xauth, libXtst, xprop and Python 3. No gateway, credentials or live messages are required.

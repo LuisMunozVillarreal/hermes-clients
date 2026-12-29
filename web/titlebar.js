@@ -11,7 +11,6 @@ if (location.protocol === 'bridge:' && window.bridgeHost) {
     <div id="desktop-actions" role="menu" aria-labelledby="desktop-menu" popover>
       <button type="button" role="menuitem" tabindex="-1" id="desktop-settings">Settings…</button>
       <button type="button" role="menuitem" tabindex="-1" id="desktop-activity">Chat activity and requests</button>
-      <button type="button" role="menuitem" tabindex="-1" id="desktop-downloads">Drag downloaded files…</button>
       <button type="button" role="menuitem" tabindex="-1" id="desktop-pin">Toggle always on top</button>
       <button type="button" role="menuitem" tabindex="-1" id="desktop-quit">Quit</button>
     </div>

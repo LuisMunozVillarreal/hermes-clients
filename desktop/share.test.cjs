@@ -3,30 +3,7 @@ const test = require('node:test');
 const { mkdtempSync, rmSync, writeFileSync, symlinkSync, truncateSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { stage, launch, image, text, cropBounds, savedDownload } = require('./share.cjs');
-
-test('outbound drag is limited to the same unchanged, completed local file', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'clients-drag-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, 'saved.txt');
-  writeFileSync(path, 'hello');
-  const entry = savedDownload(path, 5);
-  assert.equal(entry.name, 'saved.txt');
-  assert.equal(entry.resolve(), path);
-  for (const invalid of [dir, 'relative', '//host/share', join(dir, 'missing')]) assert.equal(savedDownload(invalid, 5), null);
-  assert.equal(savedDownload(path, 4), null);
-  writeFileSync(path, 'changed');
-  assert.equal(entry.resolve(), null);
-  rmSync(path);
-  assert.equal(entry.resolve(), null);
-  if (process.platform !== 'win32') {
-    const target = join(dir, 'another.txt');
-    writeFileSync(target, 'hello');
-    symlinkSync(target, path);
-    assert.equal(savedDownload(path, 5), null);
-    assert.equal(entry.resolve(), null);
-  }
-});
+const { stage, launch, image, text, cropBounds } = require('./share.cjs');
 
 test('region selection scales reverse drags to the captured pixels and rejects invalid or empty areas', () => {
   const size = { width: 2048, height: 1024 };

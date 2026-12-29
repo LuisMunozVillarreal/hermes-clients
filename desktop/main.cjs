@@ -7,9 +7,9 @@ const {
   net, Notification, protocol, screen, session, shell, Tray,
 } = require('electron');
 const { quickEntry } = require('./quick-entry.cjs');
-const { assets, audio, external, isWorkspace, workspace, origin } = require('./policy.cjs');
+const { assets, audio, external, isWorkspace, workspace } = require('./policy.cjs');
 const { integrations } = require('./integration.cjs');
-const { launch, text, image, stage, clipboardPNG, cropBounds, savedDownload } = require('./share.cjs');
+const { launch, text, image, stage, clipboardPNG, cropBounds } = require('./share.cjs');
 const { holdVoice, voiceKeys, voiceShortcut } = require('./voice.cjs');
 
 const linux = process.platform === 'linux';
@@ -72,12 +72,12 @@ async function draft(capture, win = target()) {
 }
 
 // The preview has its own origin and no workspace or filesystem API.
-function openPanel(parent, data, downloads) {
+function openPanel(parent, data) {
   const state = windows.get(parent);
   if (!state?.ready || state.panel) return null;
   show(parent);
   const panel = new BrowserWindow({
-    parent, modal: true, show: false, width: downloads ? 480 : 1000, height: downloads ? 420 : 740,
+    parent, modal: true, show: false, width: 1000, height: 740,
     minWidth: 380, minHeight: 250, icon,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       devTools: false, preload: join(__dirname, 'panel-preload.cjs') },
@@ -100,15 +100,6 @@ function openPanel(parent, data, downloads) {
     page.ipc.on('panel:select', (event, value) => {
       if (!state.ready || !event.senderFrame || event.senderFrame !== page.mainFrame ||
           page.getURL() !== panelURL || !panel.isFocused()) return;
-      if (downloads) {
-        if (!Number.isInteger(value) || value < 0 || value >= downloads.length) return;
-        const file = downloads[value].resolve();
-        try {
-          if (file) return page.startDrag({ file, icon });
-        } catch { /* Report the same error without disclosing the path. */ }
-        message(panel, 'Cannot drag this file. Check that it still exists and has not changed.');
-        return;
-      }
       resolve(value);
       close();
     });
@@ -118,32 +109,6 @@ function openPanel(parent, data, downloads) {
       show(panel);
     }).catch(error => { reject(error); close(); });
   });
-}
-
-function trackDownload(_event, item, page, frame) {
-  if (!frame || frame !== page?.mainFrame || item.getInitiatorOrigin() !== origin ||
-      !item.getURL().startsWith(`blob:${origin}/`)) return;
-  const win = BrowserWindow.fromWebContents(page);
-  if (!ready(win)) return;
-  const state = windows.get(win);
-  const subscription = state.ready;
-  item.once('done', (_event, result) => {
-    if (result !== 'completed' || windows.get(win)?.ready !== subscription || !ready(win)) return;
-    const entry = savedDownload(item.getSavePath(), item.getReceivedBytes());
-    if (entry) {
-      state.downloads.unshift(entry);
-      state.downloads.splice(10);
-    }
-  });
-}
-
-async function showDownloads() {
-  const win = target();
-  if (!ready(win)) return message(win, 'Connect to a Hermes server first.');
-  const entries = windows.get(win).downloads.filter(entry => entry.resolve());
-  if (!entries.length) return message(win, 'Download a file in this workspace first.');
-  try { await openPanel(win, { names: entries.map(entry => entry.name) }, entries); }
-  catch { message(win, 'Could not open the download list.'); }
 }
 
 async function screenshot(win, region = false) {
@@ -243,10 +208,13 @@ function report(status = {}) {
 }
 
 function notify(win, data) {
-  if (!notifications || !Notification.isSupported() || typeof data?.session !== 'string' ||
+  if (!notifications || typeof data?.session !== 'string' ||
       typeof data.title !== 'string' || typeof data.body !== 'string') return;
+  const cue = data.cue === 'done' || data.cue === 'request' ? data.cue : null;
+  if (cue) action(win, { type: 'chime', cue });
+  if (!Notification.isSupported()) return;
   const subscription = windows.get(win).ready;
-  const notice = new Notification({ icon, title: data.title.slice(0, 96), body: data.body.slice(0, 240) });
+  const notice = new Notification({ icon, silent: !!cue, title: data.title.slice(0, 96), body: data.body.slice(0, 240) });
   notice.once('click', () => {
     if (windows.get(win)?.ready !== subscription || !ready(win)) return;
     show(win);
@@ -260,7 +228,6 @@ function bind(win, state) {
   function disconnect() {
     if (recording === win) voice.stop();
     state.ready = null;
-    state.downloads.length = 0;
     state.panel?.destroy();
   }
   page.on('render-process-gone', disconnect);
@@ -329,7 +296,6 @@ function bind(win, state) {
     switch (id) {
       case 'settings': return win.webContents.send('bridge:action', { type: 'connections' });
       case 'activity': return draft(() => [{ type: 'activity' }], win);
-      case 'downloads': return showDownloads();
       case 'pin': return win.setAlwaysOnTop(!win.isAlwaysOnTop());
       case 'quit': return app.quit();
     }
@@ -353,7 +319,7 @@ function createWindow(floating = false, hidden = false, entry = workspace, resum
       additionalArguments: dev ? ['--bridge-dev'] : [],
     },
   });
-  const state = { ready: null, pending: [], downloads: [], status: report() };
+  const state = { ready: null, pending: [], status: report() };
   windows.set(win, state);
   active = win;
   bind(win, state);
@@ -424,8 +390,6 @@ function commands() {
     { label: 'Window opacity', enabled: !wayland, submenu: [100, 90, 75, 60, 45].map(percent => ({
       label: `${percent}%`, id: `opacity-${percent}`, click: () => opacity(target(), percent),
     })) },
-    { type: 'separator' },
-    { label: 'Drag downloaded files…', id: 'downloads', click: showDownloads },
   ];
   return {
     appItems,
@@ -499,7 +463,6 @@ function start() {
     const file = files.get(url.href);
     return file && request.method === 'GET' ? net.fetch(file) : new Response(null, { status: 404 });
   });
-  session.defaultSession.on('will-download', trackDownload);
   session.defaultSession.setPermissionCheckHandler((page, permission, requester, details) =>
     audio(page?.getURL(), permission, details, requester));
   session.defaultSession.setPermissionRequestHandler((page, permission, respond, details) =>

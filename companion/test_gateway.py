@@ -158,6 +158,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             for frame in (event("reasoning.delta", text="private"),
                           event("message.delta", text="visible", reasoning="private"),
                           event("approval.request", text="private"),
+                          event("message.complete", status="error"),
                           event("session.updated", operation="compress", target_session_id="next"),
                           event("message.complete", text="private")):
                 await transport.write_many_if_current_async([frame], lambda: True)
@@ -168,6 +169,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("private", repr(self.raw))
         self.assertNotIn("private", repr(self.events))
         self.assertIn({"type": "delta", "text": "visible", "session": "tip"}, self.events)
+        self.assertIn({"type": "attention", "session": "tip", "request": True}, self.events)
         self.assertIn({"type": "attention", "session": "tip"}, self.events)
         self.assertIn({"type": "done", "session": "next"}, self.events)
         self.assertEqual(self.gateway.bindings["next"], "root")

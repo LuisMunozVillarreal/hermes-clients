@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 // Run the module in a throwaway Chromium profile. No service, account or Node DOM shim.
-function browser(name, exercise) {
+function browser(name, exercise, flags = []) {
   test(name, t => {
     const dir = mkdtempSync(join(tmpdir(), 'clients-transcript-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,7 +45,7 @@ function browser(name, exercise) {
       } catch (error) { document.body.textContent = 'Failed: ' + error.message; }
     </script>`);
     const html = execFileSync(process.env.CHROME_BIN || 'google-chrome', [
-      '--headless', '--disable-background-networking', `--user-data-dir=${join(dir,'profile')}`,
+      '--headless', '--disable-background-networking', ...flags, `--user-data-dir=${join(dir,'profile')}`,
       '--dump-dom', '--virtual-time-budget=2000', pathToFileURL(page).href + '?view=test',
     ], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(html.match(/<body>([^<]*)/s)?.[1], 'passed');
@@ -69,16 +69,30 @@ browser('short history sits at the bottom and follows appended replies until scr
   check(root.scrollTop === top, 'preserve scroll just above bottom');
 });
 
-browser('renders a playable Ogg Opus attachment with native controls', async () => {
+browser('renders compact audio controls and starts a playable Ogg Opus attachment on demand', async () => {
   // 100 ms of mono silence encoded with ffmpeg/libopus.
   const ogg = 'T2dnUwACAAAAAAAAAAC/ENu7AAAAALAVpJUBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAL8Q27sBAAAAcfe68wE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABPgTAAAAAAAAvxDbuwIAAAAHXMtUBgMDAwMDA/j//vj//vj//vj//vj//vj//g==';
   const file = {id:'voice', name:'voice.ogg', type:'audio/ogg'};
   ctx.api = {download:async () => new Blob([Uint8Array.from(atob(ogg), c => c.charCodeAt(0))])};
   state.messages = [{id:'reply',role:'assistant',files:[file]}];
   const dispose = mountTranscript(root, ctx);
-  await button('Play audio').onclick();
+  const play = button('Play audio');
+  const bar = root.querySelector('.turn-audio');
+  check(bar && !root.querySelector('audio'), 'inline controls before download');
+  check(root.scrollWidth === root.clientWidth, 'narrow player fits');
+  root.style.width = '900px';
+  check(bar.offsetWidth === 384 && bar.offsetHeight === 54, 'compact player');
+  check(play.offsetWidth === 32 && play.offsetHeight === 32 &&
+    getComputedStyle(play).backgroundColor === 'rgb(255, 196, 145)', 'peach play button');
+  const speed = bar.querySelector('select');
+  check(speed.value === '1' && speed.getAttribute('aria-label') === 'Playback speed', 'named speed control');
+  speed.value = '1.25';
+  speed.dispatchEvent(new Event('change'));
+  play.focus();
+  await play.onclick();
   const player = root.querySelector('audio');
-  check(player?.controls, 'native controls');
+  check(player && !player.controls && player.playbackRate === 1.25, 'custom controls apply selected speed');
+  check(document.activeElement === play, 'retain keyboard focus');
   const response = await fetch(player.src);
   check(response.headers.get('Content-Type') === 'audio/ogg', 'Ogg media type');
   const decoder = new OfflineAudioContext(1, 4800, 48000);
@@ -86,6 +100,69 @@ browser('renders a playable Ogg Opus attachment with native controls', async () 
   check(decoded.duration > 0, 'decodable voice note');
   dispose();
 });
+
+browser('audio waveform follows decoded volume and seeks the same clip across history refreshes', async () => {
+  // Two seconds of 8-bit mono PCM, quiet in the first half and loud in the second.
+  const bytes = new Uint8Array(44 + 16000);
+  const view = new DataView(bytes.buffer);
+  const tag = (offset, text) => bytes.set(new TextEncoder().encode(text), offset);
+  tag(0, 'RIFF');
+  view.setUint32(4, bytes.length - 8, true);
+  tag(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 8000, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  tag(36, 'data');
+  view.setUint32(40, bytes.length - 44, true);
+  for (let i = 0; i < 16000; i++) bytes[44+i] = 128 + (i < 8000 ? 10 : 100) * Math.sin(i * Math.PI / 8);
+  const clip = new Blob([bytes]);
+  const files = ['first', 'second'].map(id => ({id, name:id+'.wav', type:'audio/wav'}));
+  ctx.api = {download:async id => { calls.push(id); return clip; }};
+  ctx.download = (blob, name) => calls.push({blob, name});
+  state.messages = [{id:'voice',role:'user',files}];
+  const dispose = mountTranscript(root, ctx);
+  const card = root.querySelector('.turn-file');
+  const seek = card.querySelector('input[type=range]');
+  check(seek?.disabled && !calls.length && !card.querySelector('.turn-wave i'), 'no invented waveform or eager fetch');
+  await button('Play audio', card).onclick();
+  const audio = card.querySelector('audio');
+  check(calls.join() === 'first', 'only requested clip loaded');
+  const once = type => new Promise(resolve => audio.addEventListener(type, resolve, {once:true}));
+  await once('play');
+  check(!audio.paused && button('Pause audio', card).classList.contains('playing'), 'playing shows pause');
+  button('Pause audio', card).click();
+  await once('pause');
+  check(audio.paused && button('Play audio', card), 'pause with the same control');
+  if (!card.querySelector('.turn-wave i')) await new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (card.querySelector('.turn-wave i')) { observer.disconnect(); resolve(); }
+    });
+    observer.observe(card, {childList:true, subtree:true});
+  });
+  const bars = card.querySelectorAll('.turn-wave i');
+  check(bars.length === 43 && bars[6].offsetHeight < bars[34].offsetHeight, 'decoded amplitude per time slice');
+  check(card.querySelector('.turn-duration').textContent === '0:02', 'duration from clip');
+  check(!seek.disabled && seek.getAttribute('aria-label') === 'Seek audio', 'keyboard seek available');
+  seek.focus();
+  seek.value = '1';
+  seek.dispatchEvent(new Event('input'));
+  check(document.activeElement === seek && audio.currentTime === 1, 'seek to one second');
+  check(getComputedStyle(bars[6]).backgroundColor === 'rgb(255, 196, 145)' &&
+    getComputedStyle(bars[34]).backgroundColor !== getComputedStyle(bars[6]).backgroundColor, 'partial peach progress');
+  emit('history');
+  check(audio.isConnected && bars[0].isConnected && seek.value === '1', 'seek and waveform retained');
+  button('Play audio', card).click();
+  await once('play');
+  check(!audio.paused && calls.join() === 'first', 'resume without another download');
+  await button('Download', card).onclick();
+  check(calls.at(-1).blob === clip && calls.at(-1).name === 'first.wav', 'original audio download');
+  dispose();
+  check(audio.paused && !audio.hasAttribute('src'), 'released media');
+}, ['--autoplay-policy=no-user-gesture-required']);
 
 browser('uses the visible firstUnreadId before readId and count', () => {
   Object.assign(state.current, {firstUnreadId:'6',readId:'1',unread:1});
@@ -161,6 +238,28 @@ browser('tool-only replies disclose names without arguments and refresh with his
   message.toolCalls = ['web_search'];
   emit('history');
   check(root.querySelector('details li').textContent === 'web_search', 'refresh names');
+});
+
+browser('switching chats during a recorder audio download cannot start orphan playback', async () => {
+  state.messages = [{id:'m',role:'user',files:[{id:'clip',type:'audio/webm;codecs=opus'}]}];
+  let finish;
+  ctx.api = {download: id => {
+    calls.push(id);
+    return new Promise(resolve => { finish = resolve; });
+  }};
+  const create = URL.createObjectURL;
+  URL.createObjectURL = blob => { calls.push('url'); return create(blob); };
+  mountTranscript(root, ctx);
+  const play = button('Play audio');
+  const pending = play.onclick();
+  play.click();
+  check(calls.join() === 'clip' && play.getAttribute('aria-busy') === 'true', 'one pending request');
+  state.current = {id:'other'};
+  state.messages = [];
+  emit('open');
+  finish(new Blob(['late']));
+  await pending;
+  check(!play.isConnected && calls.join() === 'clip', 'no object URL after switch');
 });
 
 browser('missing audio keeps transcripts without exposing private errors or requesting empty ids', async () => {
@@ -414,8 +513,8 @@ browser('previews attachments on request, controls audio, downloads the original
   await button('Play audio', cards[0]).onclick();
   check(played && played === cards[0].querySelector('audio'), 'one click starts inline playback');
   const audio = root.querySelector('audio');
-  const speed = root.querySelector('.turn-preview select');
-  check(audio?.controls && audio.src.startsWith('blob:') && calls[0] === 'a', 'native audio via authenticated blob');
+  const speed = cards[0].querySelector('select');
+  check(audio.src.startsWith('blob:') && calls[0] === 'a', 'audio via authenticated blob');
   speed.value = '1.5';
   speed.dispatchEvent(new Event('change'));
   state.messages[0] = {...state.messages[0], acknowledgement:'processing'};

@@ -43,9 +43,13 @@ async function client(width) {
 }
 try {
   const desktop = await client(1200);
-  for (const trigger of ['#settings', '.nav-row button[aria-haspopup=dialog]', '#inbox']) {
-    if (trigger.startsWith('.nav-row')) await desktop.locator('.nav-row').first().hover();
-    await desktop.locator(trigger).first().click({timeout:3000});
+  assert.ok(await desktop.isVisible('#inbox svg'));
+  assert.equal(await desktop.locator('#rail .lower').evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
+  for (const trigger of ['#settings', '.nav-row a', '#inbox']) {
+    if (trigger.startsWith('.nav-row')) {
+      await desktop.locator(trigger).first().click({button:'right',timeout:3000});
+      await desktop.getByRole('menuitem', {name:'Rename'}).click({timeout:3000});
+    } else await desktop.locator(trigger).first().click({timeout:3000});
     const modal = desktop.locator('dialog[open]');
     await modal.waitFor({timeout:3000});
     assert.equal(await modal.locator('button[aria-label=Close]').first().textContent({timeout:3000}), '×');
