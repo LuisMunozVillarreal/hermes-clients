@@ -23,17 +23,75 @@ permissions:
 
 concurrency:
   group: bridge-acceptance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false # Keep failing journey finalization/upload alive.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  guards:
+    name: Acceptance evidence tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: python3 -m unittest discover -s tools/acceptance -v
+        working-directory: android
+
+  emulator-lint:
+    name: Hermes Clients (Android, lintEmulatorDebug)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Lint with the disposable receiver certificate
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          python3 tools/acceptance/prepare.py
+          code=$(python3 -c 'import json; print(json.load(open("build/acceptance-private/build.json"))["version_code"])')
+          ./gradlew --build-cache lintEmulatorDebug -PbridgeCiVersionCode="$code"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bridge-android-reports-lintEmulatorDebug-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: android/app/build/reports/lint-results-emulatorDebug.*
+          retention-days: 7
+          if-no-files-found: error
+
   emulator:
-    name: Hermes Clients (installed APK acceptance)
+    name: Installed APK (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [setup, sync, probe]
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
       run:
         working-directory: android
     env:
+      BRIDGE_SHARD: ${{ matrix.shard }}
+      BRIDGE_BUILD_WORKERS: '4'
       MAESTRO_CLI_NO_ANALYTICS: '1'
       MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
     steps:
@@ -45,7 +103,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || matrix.shard != 'setup' }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -64,17 +124,23 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h "$HOME"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/maestro.zip
+          key: maestro-2.12.0-a6044a84542f522f
       - name: Install pinned tools and receiver dependencies
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
-          curl -fL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' &
+          sdk=$!
+          (sudo apt-get update -qq && sudo apt-get install -y ffmpeg) &
+          media=$!
+          test -f "$RUNNER_TEMP/maestro.zip" || curl -fL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
           echo 'a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e  '"$RUNNER_TEMP/maestro.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
           uv sync --project ../receiver --frozen --extra dev
-          python3 -m unittest discover -s tools/acceptance -v
+          wait "$sdk"
+          wait "$media"
       - name: Build and identify exact APKs
         run: bash tools/acceptance/build.sh
       - name: Release build memory before recording
@@ -100,21 +166,22 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-apk-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-apk-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/apk/
             android/build/acceptance/identity.json
+          compression-level: 0
           retention-days: 7
           if-no-files-found: error
       - name: Publish journey MP4s and reports (seven days)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-journeys-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-journeys-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/journeys/
             android/build/acceptance/*.json
             android/build/acceptance/*.log
-            android/app/build/reports/lint-results-emulatorDebug.*
+          compression-level: 0
           retention-days: 7
           if-no-files-found: error

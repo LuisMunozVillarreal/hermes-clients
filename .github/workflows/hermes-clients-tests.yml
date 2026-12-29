@@ -20,10 +20,32 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android:
-    name: Hermes Clients (Android)
+    name: Hermes Clients (Android, ${{ matrix.task }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: testProductionDebugUnitTest
+          - task: testProductionReleaseUnitTest
+          - task: testSandboxDebugUnitTest
+          - task: testSandboxReleaseUnitTest
+          - task: testEmulatorDebugUnitTest
+          - task: testEmulatorReleaseUnitTest
+          - task: lintProductionDebug
+          - task: lintSandboxDebug
+          - task: assembleProductionDebug
+            flavor: production
+          - task: assembleSandboxDebug
+            flavor: sandbox
+          - task: assembleEmulatorDebug
+            flavor: emulator
     defaults:
       run:
         working-directory: android
@@ -36,7 +58,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Only one main-branch job populates the shared Gradle cache.
+          cache-read-only: ${{ github.event_name != 'push' || matrix.task != 'testProductionDebugUnitTest' }}
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -47,25 +72,23 @@ jobs:
           python-version: '3.12'
       - name: Install Android platform, build tools and NDK
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - name: Run Android tests
-        run: ./gradlew test
-      - name: Run Android lint
-        run: ./gradlew lintProductionDebug lintSandboxDebug
-      - name: Assemble debug APK
-        run: ./gradlew assembleDebug
+      - name: Run ${{ matrix.task }}
+        run: ./gradlew --build-cache ${{ matrix.task }}
       - name: Verify calls/SMS/VPN APK scope
-        run: |
-          for flavor in production sandbox; do
-            HERMES_CLIENTS_APK="app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" python3 tools/test_apk_scope.py || exit 1
-          done
-      - name: Publish Android test and lint reports
+        if: startsWith(matrix.task, 'assemble')
+        env:
+          HERMES_CLIENTS_APK: app/build/outputs/apk/${{ matrix.flavor }}/debug/app-${{ matrix.flavor }}-debug.apk
+        run: python3 tools/test_apk_scope.py 2>&1 | tee apk-scope.txt
+        shell: bash
+      - name: Publish Android reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-unit-reports-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-android-reports-${{ matrix.task }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/app/build/reports/
             android/app/build/test-results/
+            android/apk-scope.txt
           retention-days: 7
           if-no-files-found: error
 

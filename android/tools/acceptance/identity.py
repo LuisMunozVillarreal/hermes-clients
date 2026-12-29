@@ -11,7 +11,7 @@ out = root / 'build/acceptance'
 identity = json.loads((root / 'build/acceptance-private/build.json').read_text())
 identity.update(source_sha=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                 run_id=os.environ.get('GITHUB_RUN_ID'), run_attempt=os.environ.get('GITHUB_RUN_ATTEMPT'),
-                maestro='2.12.0', apk={})
+                shard=os.environ.get('BRIDGE_SHARD', 'all'), maestro='2.12.0', apk={})
 for name in ('baseline', 'tested'):
     apk = out / f'apk/{name}.apk'
     metadata = subprocess.check_output([str(Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0/aapt'),
