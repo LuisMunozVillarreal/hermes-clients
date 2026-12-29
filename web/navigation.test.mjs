@@ -20,7 +20,8 @@ function ids(view, activity = {}) {
 }
 
 test('open shows pins first, then recent, including elapsed snoozes', () => {
-  assert.deepEqual(ids({}), ['closed', 'pinned', 'latest', 'asleep', 'awake']);
+  assert.deepEqual(ids({}), ['pinned', 'latest', 'awake']);
+  assert.deepEqual(ids({ tab: 'all' }), ['closed', 'pinned', 'latest', 'asleep', 'awake']);
   assert.deepEqual(ids({ tab: 'open' }), ['pinned', 'latest', 'awake']);
   assert.deepEqual(ids({ tab: 'open', folder: 'Travel' }), ['pinned', 'latest']);
   assert.deepEqual(ids({ tab: 'closed' }), ['closed']);
@@ -35,7 +36,7 @@ test('Discord archive state is independent of local closing', () => {
   assert.deepEqual(conversations(rows, {}, {tab:'closed'}, 100), [rows[0], rows[1]]);
   assert.deepEqual(conversations(rows, {}, {tab:'discord archived'}, 100), [rows[0]]);
   assert.deepEqual(conversations(rows, {}, {tab:'open'}, 100), [rows[2]]);
-  assert.deepEqual(conversations(rows, {}, {}, 100), rows);
+  assert.deepEqual(conversations(rows, {}, {}, 100), [rows[2]]);
 });
 test('activity filters use the session snapshot and combine with folder and tab', () => {
   const activity = {
@@ -129,7 +130,14 @@ async function exercise(nav, sessions) {
     check(badges.length === 5 && badges.every((badge, i) => badge.textContent === String(expected[i]) &&
       badge.querySelector('svg') && badge.getAttribute('aria-label') === badge.title), 'workspace totals: ' + expected);
   };
-  totals(5, 5, '?', '?', '?');
+  check(find('.nav-tabs [aria-pressed=true]').textContent === 'Open' && !find('a[title=closed]'), 'Open by default');
+  totals(4, 5, '?', '?', '?');
+  Object.assign(state.current, {threadId:'101', discordArchived:true});
+  listener(state, 'sessions');
+  check(!find('a[href$=latest]'), 'Discord closure disappears on refresh');
+  state.current.discordArchived = false;
+  listener(state, 'sessions');
+  check(find('a[href$=latest]'), 'reopened Discord thread returns');
   check(find('.nav-totals').nextElementSibling === find('.nav-search'), 'counts above search');
   check(parseFloat(getComputedStyle(document.querySelector('#rail h1')).fontSize) >= 24 &&
     find('.nav-totals').offsetHeight <= 32, 'large Chats title and compact counters');
@@ -138,8 +146,6 @@ async function exercise(nav, sessions) {
   state.sessions = [...sessions, sessions[1]];
   state.activity.sessions = {latest:live, closed:live, unlisted:live};
   listener(state, 'activity');
-  totals(5, 5, 2, 2, 4);
-  click('Open');
   totals(4, 5, 2, 2, 4);
   click('All');
   state.sessions = sessions.map(s => ({...s, unread:0}));
@@ -157,7 +163,7 @@ async function exercise(nav, sessions) {
   listener(state, 'activity');
   totals(5, 5, 0, 0, 0);
   panel.open = true;
-  check(find('.nav-tabs [aria-pressed=true]').textContent === 'All', 'All by default');
+  check(find('.nav-tabs [aria-pressed=true]').textContent === 'All', 'explicit All survives refresh');
   Object.assign(state.current, {source:'discord', discordArchived:true});
   click('Discord archived');
   totals(1, 5, 0, 0, 0);
@@ -306,6 +312,7 @@ async function exercise(nav, sessions) {
   check(first.path === '/sessions' && first.params.session === 'pinned' &&
     first.params.scope === 'message' && first.params.query === 'first', 'scoped request');
   click('Clear search');
+  check(find('.nav-tabs [aria-pressed=true]').textContent === 'Open', 'clear restores Open');
   const second = search('second');
   check(second.params.scope === 'all' && !second.params.session, 'global request');
   second.resolve({ sessions: [{ id: 'old', title: 'Archives', closed: true }],
@@ -314,6 +321,8 @@ async function exercise(nav, sessions) {
   first.resolve({ sessions: [], matches: [] });
   await Promise.resolve();
   listener(state, 'activity');
+  check(!find('.nav-link'), 'default search excludes closed titles and messages');
+  click('All');
   check(root.innerText.includes('Archives') && !find('img'), 'safe results and stale query');
   click('Open');
   check(!find('.nav-link'), 'exclude archived messages and titles in open search');
@@ -430,6 +439,7 @@ async function exercise(nav, sessions) {
   state.activity.sessions = {closed:{requests:[{kind:'clarify'}]}, pinned:{status:'waiting', requests:null}};
   listener(state, 'activity');
   check(document.activeElement === find('a[aria-current]'), 'resolved request restores focus to its chat');
+  click('All');
   change('Filter conversations', 'requests');
   check(root.querySelectorAll('.nav-row').length === 2 && find('a[title=closed]') && find('a[href$=pinned]'),
     'needs input includes unattached waiting and closed chats');
