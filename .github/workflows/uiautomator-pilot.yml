@@ -1,0 +1,103 @@
+name: uiautomator paired pilot
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'ci/benchmark-uiautomator'
+    name: uiautomator versus Maestro
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: android
+    env:
+      PILOT: uiautomator
+      BRIDGE_SHARD: uiautomator
+      BRIDGE_BUILD_WORKERS: '4'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Test/report the actual PR head rather than an unnamed merge checkout.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v5
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Reserve disk for the disposable AVD
+        run: |
+          # GitHub's image includes unrelated SDKs; never run this on a local host.
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if (( $(df --output=avail -k "$HOME" | tail -1) < 20 * 1024 * 1024 )); then
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          fi
+          df -h "$HOME"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/maestro.zip
+          key: maestro-2.12.0-a6044a84542f522f
+      - uses: ./android/tools/setup-android-ci
+      - name: Start APK builds and tools in parallel with the emulator
+        run: |
+          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+          mkdir "$RUNNER_TEMP/bridge-prepare"
+          bash tools/acceptance/ci-prepare.sh > "$RUNNER_TEMP/bridge-prepare/log" 2>&1 < /dev/null &
+      - name: Run recorded installed-APK journeys
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 4
+          # Leave room for Maestro and screenrecord during cold-start memory pressure.
+          ram-size: 4096M
+          disable-animations: true
+          force-avd-creation: true
+          emulator-boot-timeout: 240
+          disk-size: 2048M
+          emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: android
+          script: bash tools/acceptance/ci-run.sh
+      - name: Publish exact APKs and identity (seven days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-apk-uiautomator-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            android/build/acceptance/apk/
+            android/build/acceptance/identity.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish journey MP4s and reports (seven days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-journeys-uiautomator-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            android/build/acceptance/journeys/
+            android/build/acceptance/*.json
+            android/build/acceptance/*.log
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
