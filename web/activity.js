@@ -170,6 +170,13 @@ export function mountActivity(root, ctx) {
   document.body.append(dialog);
   ctx.palette = palette;
   ctx.showActivity = overview;
+  ctx.showRequests = async id => {
+    // An unattached thread reports waiting without disclosing the prompt.
+    if (!workFor(id).requests?.length) {
+      try { await ctx.open(id); } catch { ctx.notify('Could not open thread.', true); return; }
+    }
+    detail(id);
+  };
   let refresh, pending = false, view = 0;
 
   function panel(label, ...content) {
@@ -600,6 +607,7 @@ export function mountActivity(root, ctx) {
     document.removeEventListener('focusin', blur);
     delete ctx.palette;
     delete ctx.showActivity;
+    delete ctx.showRequests;
     close();
     hidePicker();
     if (picker) picker.onclick = null;

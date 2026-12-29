@@ -172,10 +172,25 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         await self.workspace.observe()
         await self.workspace.observe()
         self.assertEqual([r['type'] for r in self.workspace.events], ['done', 'attention'])
+        self.assertTrue(self.workspace.events[-1]['request'])
         row['lastId'] = 'c'
         self.history.history.return_value = {'messages': [{'id': 'c', 'role': 'user'}]}
         await self.workspace.observe()
         self.assertEqual(self.workspace.events[-1]['type'], 'refresh')
+
+    async def test_waiting_before_attach_alerts_once_without_prompt_content(self):
+        self.history.sessions.return_value = {'sessions': []}
+        await self.workspace.observe()
+        state = {'status': 'waiting', 'requests': None}
+        self.activity.snapshot.return_value = {'sessions': {'one': state}}
+        await self.workspace.observe()
+        self.assertTrue(self.workspace.events[-1]['request'])
+        state['requests'] = [{'id': 'x', 'question': 'private'}]
+        await self.workspace.observe()
+        alerts = [r for r in self.workspace.events if r['type'] == 'attention']
+        self.assertEqual(len(alerts), 1)
+        self.assertTrue(alerts[0]['request'])
+        self.assertNotIn('private', str(alerts))
 
     async def test_tool_progress_is_not_a_finished_reply(self):
         self.workspace.tails = {'one': 'a'}

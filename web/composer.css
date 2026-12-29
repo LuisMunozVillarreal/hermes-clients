@@ -15,7 +15,7 @@
 }
 #compose.dragging .composer-dock { border-color: var(--accent); }
 #compose .compose-row { display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; }
-#compose .compose-status:empty, #compose .compose-row:empty { display: none; }
+#compose .compose-status:empty, #compose .compose-voice-hint:empty, #compose .compose-row:empty { display: none; }
 #compose .compose-row > * { max-width: 100%; min-width: 0; box-sizing: border-box; }
 #compose .compose-main { flex-wrap: nowrap; }
 #compose :is(button, input, select) {
@@ -34,12 +34,24 @@
 #compose .compose-icon { display: grid; place-content: center; flex: 0 0 2.5rem; background: transparent; }
 #compose svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 #compose .compose-primary { background: var(--ink); color: var(--paper); font-weight: 600; }
-#compose .compose-mode {
-  flex: none;
-  font-size: .8rem;
-  padding-inline: .3rem;
+#compose .compose-mode-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(16rem, 100vw - .5rem);
+  max-height: calc(100dvh - .5rem);
+  padding: .4rem;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  box-shadow: 0 .5rem 1.5rem #0004;
 }
-#compose .compose-mode:enabled { cursor: pointer; }
+#compose .compose-mode-menu p { margin: .4rem .6rem .6rem; color: var(--muted); }
+#compose .compose-mode-menu button { display: flex; align-items: center; width: 100%; gap: .65rem; background: transparent; }
+#compose .compose-mode-menu [aria-checked=true] { background: var(--soft); color: var(--accent); }
+#compose .compose-mode-menu [aria-checked=true]::after { content: '✓' / ''; margin-left: auto; }
 #compose textarea {
   font: 1rem/1.4 system-ui, sans-serif;
   padding: .55rem .1rem;
@@ -56,7 +68,7 @@
   max-height: min(25dvh, 10rem);
   field-sizing: content;
 }
-#compose .compose-status, #compose .compose-help, #compose summary { color: var(--muted); padding-inline: .4rem; }
+#compose .compose-status, #compose .compose-help, #compose .compose-voice-hint, #compose summary { color: var(--muted); padding-inline: .4rem; }
 #compose .compose-chip { display: flex; align-items: center; background: var(--soft); border-radius: .8rem; padding-left: .55rem; }
 #compose .compose-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #compose .compose-chip button { min-width: 2.5rem; }
@@ -90,8 +102,13 @@
   #compose #model-effort span:not(:last-child) { display: none; }
   #compose #model-effort span:last-child { flex: 1 1 auto; max-width: none; }
 }
-#compose .compose-recording:not([hidden]) ~ .compose-main .compose-mic { color: var(--paper); background: var(--danger); }
-#compose canvas { flex: 1 1 4rem; width: 8rem; height: 2rem; color: var(--accent); }
+/* Replace model and text send with the live controls, keeping the mic in place. */
+#compose .compose-recording { display: contents; }
+#compose .compose-recording:not([hidden]) ~ :is(#model-effort, .compose-primary) { display: none; }
+#compose .compose-recording:not([hidden]) ~ .compose-mic { color: var(--paper); background: var(--danger); }
+#compose .compose-cancel { order: 1; }
+#compose canvas { flex: 1 1 0; min-width: 0; max-width: 14rem; height: 2rem; color: var(--accent); }
 #compose time { font-variant-numeric: tabular-nums; }
-#compose .compose-recording:not([hidden]) { background: var(--soft); padding: .3rem; border-radius: .85rem; }
-#compose .compose-now { color: var(--paper); background: var(--ink); }
+@container (max-width: 22rem) {
+  #compose .compose-main:has(.compose-recording:not([hidden])) .compose-add { display: none; }
+}

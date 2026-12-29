@@ -47,21 +47,164 @@ function previewKind(type) {
   if (type === 'application/pdf') return 'pdf';
   if (/^application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)$/.test(type)) return 'office';
   if (/^image\/(png|gif|jpeg|webp)$/.test(type)) return 'img';
-  if (/^audio\/(webm|ogg|wav|mpeg|mp4|flac)$/.test(type)) return 'audio';
+  if (/^audio\/(webm|ogg|wav|mpeg|mp4|flac)(;|$)/i.test(type)) return 'audio';
   if (/^video\/(webm|mp4)$/.test(type)) return 'video';
   if (/^(text\/(plain|csv|markdown|tab-separated-values)|application\/json)$/.test(type)) return 'text';
   return null;
 }
 
-function playbackSpeed(player) {
-  const label = element('label', '', 'Speed ');
+function playbackSpeed() {
   const select = element('select');
+  select.setAttribute('aria-label', 'Playback speed');
   for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
     select.add(new Option(`${rate}×`, String(rate), rate === 1, rate === 1));
   }
-  select.onchange = () => { player.playbackRate = Number(select.value); };
-  label.append(select);
-  return label;
+  return select;
+}
+
+function audioTime(value) {
+  const seconds = Math.floor(value);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+async function waveform(blob) {
+  // Downsample for display only. Playback keeps the original, full-quality blob.
+  const decoder = new OfflineAudioContext(1, 1, 8000);
+  const buffer = await decoder.decodeAudioData(await blob.arrayBuffer());
+  const peaks = new Float32Array(43);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    const data = buffer.getChannelData(channel);
+    for (let bin = 0; bin < peaks.length; bin++) {
+      const end = Math.floor((bin + 1) * data.length / peaks.length);
+      for (let i = Math.floor(bin * data.length / peaks.length); i < end; i++) {
+        peaks[bin] = Math.max(peaks[bin], Math.abs(data[i]));
+      }
+    }
+  }
+  const max = Math.max(...peaks) || 1;
+  const bars = Array.from(peaks, peak => {
+    const bar = element('i');
+    bar.style.height = `${3 + Math.round(24 * peak / max)}px`;
+    return bar;
+  });
+  return {bars, seconds: buffer.duration};
+}
+
+function audioPlayer(card, file, download) {
+  const bar = element('div', 'turn-audio');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', file.name || 'Audio');
+  const play = element('button', 'turn-play', 'Play audio');
+  play.type = 'button';
+  const track = element('div', 'turn-wave');
+  const seek = element('input');
+  seek.type = 'range';
+  seek.step = '0.1';
+  seek.value = '0';
+  seek.disabled = true;
+  seek.setAttribute('aria-label', 'Seek audio');
+  track.append(seek);
+  const duration = element('span', 'turn-duration', '--:--');
+  const speed = playbackSpeed();
+  const status = element('div', 'turn-audio-status');
+  status.setAttribute('role', 'status');
+  bar.append(play, track, duration, speed);
+  card.append(bar, status);
+
+  let media;
+  let decodedSeconds;
+  let bars = [];
+  function update() {
+    if (!media) return;
+    // Some recorder WebMs report Infinity until playback reaches the end.
+    const seconds = Number.isFinite(media.duration) ? media.duration : decodedSeconds;
+    if (!seconds) return;
+    const progress = Math.min(1, media.currentTime / seconds);
+    if (seek.disabled || seek.max !== String(seconds)) {
+      seek.disabled = false;
+      seek.max = String(seconds);
+      duration.textContent = audioTime(seconds);
+    }
+    seek.value = String(media.currentTime);
+    seek.setAttribute('aria-valuetext', `${audioTime(media.currentTime)} of ${duration.textContent}`);
+    track.style.setProperty('--progress', `${progress * 100}%`);
+    bars.forEach((bar, i) => bar.classList.toggle('played', i < progress * bars.length));
+  }
+  seek.oninput = () => {
+    media.currentTime = seek.valueAsNumber;
+    update();
+  };
+  function clear() {
+    if (!media) return;
+    media.pause();
+    URL.revokeObjectURL(media.src);
+    media.removeAttribute('src');
+    media.load();
+    media.remove();
+    media = null;
+    decodedSeconds = null;
+    bars = [];
+    track.replaceChildren(seek);
+    track.style.removeProperty('--progress');
+    seek.disabled = true;
+    seek.value = '0';
+    seek.removeAttribute('aria-valuetext');
+    duration.textContent = '--:--';
+    play.textContent = 'Play audio';
+    play.classList.remove('playing');
+  }
+  function unavailable() {
+    clear();
+    status.textContent = 'Audio unavailable.';
+  }
+  function applySpeed() {
+    if (media) media.defaultPlaybackRate = media.playbackRate = Number(speed.value);
+  }
+  speed.onchange = applySpeed;
+  play.onclick = async () => {
+    if (play.hasAttribute('aria-busy')) return;
+    if (!media) {
+      play.setAttribute('aria-busy', 'true');
+      status.textContent = '';
+      try {
+        const blob = await download(file.id);
+        if (!card.isConnected) return;
+        media = element('audio');
+        media.src = URL.createObjectURL(blob.slice(0, blob.size, file.type));
+        applySpeed();
+        bar.append(media);
+        media.ondurationchange = media.ontimeupdate = update;
+        // Don't decode large attachments into PCM in memory. A plain seek track
+        // also works when this browser can play a codec but Web Audio can't.
+        if (blob.size <= 16 * 1024 * 1024) {
+          const source = media;
+          waveform(blob).then(result => {
+            if (media !== source) return;
+            decodedSeconds = result.seconds;
+            bars = result.bars;
+            track.append(...bars);
+            update();
+          }).catch(() => {});
+        }
+        media.onerror = event => { if (event.target === media) unavailable(); };
+        media.onplay = media.onpause = media.onended = event => {
+          if (event.target !== media) return;
+          const playing = !media.paused && !media.ended;
+          play.textContent = playing ? 'Pause audio' : 'Play audio';
+          play.classList.toggle('playing', playing);
+        };
+      } catch {
+        unavailable();
+        return;
+      } finally {
+        play.removeAttribute('aria-busy');
+      }
+    }
+    // A browser can require a second gesture after the asynchronous download.
+    if (media.paused) media.play().catch(() => {});
+    else media.pause();
+  };
+  return clear;
 }
 
 function messageMenu(node, menu) {
@@ -141,16 +284,13 @@ export function mountTranscript(root, ctx) {
     return node;
   }
 
-  function attachment(parent, file) {
-    const card = element('div', 'turn-file');
-    const title = element('div', 'turn-file-title');
+  function filePreview(card, title, file, kind) {
     title.append(element('bdi', '', file.name));
     if (Number.isFinite(file.size)) title.append(element('small', '', `${file.size.toLocaleString()} bytes`));
     const preview = element('div', 'turn-preview');
-    const kind = previewKind(file.type);
     let url;
     function clear() {
-      preview.querySelector('audio, video')?.pause();
+      preview.querySelector('video')?.pause();
       preview.replaceChildren();
       if (url) URL.revokeObjectURL(url);
       url = null;
@@ -184,11 +324,7 @@ export function mountTranscript(root, ctx) {
       controls.append(previous, label, next);
       preview.replaceChildren(controls, image);
     }
-    const audio = kind === 'audio';
-    const unavailable = () => { preview.textContent = 'Audio unavailable.'; };
-    if (audio && !file.id) unavailable();
-    else if (kind) title.append(button(audio ? 'Play audio' : 'Preview', async toggle => {
-      if (audio) clear();
+    if (kind) title.append(button('Preview', async toggle => {
       if (preview.hasChildNodes()) {
         clear();
         toggle.textContent = 'Preview';
@@ -199,13 +335,7 @@ export function mountTranscript(root, ctx) {
         if (card.isConnected) toggle.textContent = 'Hide preview';
         return;
       }
-      let blob;
-      try { blob = await ctx.api.download(file.id); }
-      catch (error) {
-        if (!audio) throw error;
-        if (card.isConnected) unavailable();
-        return;
-      }
+      const blob = await ctx.api.download(file.id);
       if (!card.isConnected) return;
       if (kind === 'text') {
         const limit = 64 * 1024;
@@ -217,42 +347,51 @@ export function mountTranscript(root, ctx) {
         url = URL.createObjectURL(blob.slice(0, blob.size, file.type));
         media.src = url;
         media.onerror = () => {
-          if (!preview.contains(media)) return;
-          if (audio) {
-            clear();
-            unavailable();
-            toggle.hidden = false;
-          } else preview.append('Preview unavailable. Download to open the file.');
+          if (preview.contains(media)) preview.append('Preview unavailable. Download to open the file.');
         };
         preview.append(media);
         if (kind === 'img') media.alt = file.name;
         else {
           media.controls = true;
           media.preload = 'metadata';
-          media.setAttribute('aria-label', file.name || 'Audio');
-          preview.append(playbackSpeed(media));
-          if (audio) {
-            toggle.hidden = true;
-            // If autoplay policy blocks the delayed start, native controls remain usable.
-            media.play().catch(() => {});
-            return;
-          }
+          media.setAttribute('aria-label', file.name || 'Video');
+          const label = element('label', '', 'Speed ');
+          const speed = playbackSpeed();
+          speed.onchange = () => { media.playbackRate = Number(speed.value); };
+          label.append(speed);
+          preview.append(label);
         }
       }
       toggle.textContent = 'Hide preview';
     }, 'Could not preview the file.'));
-    if (file.id) title.append(button('Download', async () => {
+    card.append(title, preview);
+    return clear;
+  }
+
+  function attachment(parent, file) {
+    const kind = previewKind(file.type);
+    const card = element('div', 'turn-file');
+    let actions = card;
+    let dispose = () => {};
+    if (kind === 'audio') {
+      card.classList.add('turn-voice');
+      if (file.id) dispose = audioPlayer(card, file, id => ctx.api.download(id));
+      else card.append('Audio unavailable.');
+    } else {
+      actions = element('div', 'turn-file-title');
+      dispose = filePreview(card, actions, file, kind);
+    }
+    if (file.id) actions.append(button('Download', async () => {
       const blob = await ctx.api.download(file.id);
       if (card.isConnected) await ctx.download(blob, file.name);
     }, 'Could not download the file.'));
-    card.append(title, preview);
     if (file.transcript) {
       const caption = element('div', 'turn-caption');
       caption.append(element('b', '', 'Transcript'), file.transcript);
       card.append(caption);
     }
     parent.append(card);
-    return clear;
+    return dispose;
   }
 
   const list = element('div', 'turns');

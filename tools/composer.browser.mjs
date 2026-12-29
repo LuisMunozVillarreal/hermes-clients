@@ -185,7 +185,7 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
         padding: (input.top - dock.top) - (dock.bottom - input.bottom),
         margin: (dock.top - rect('#transcript').bottom) - (innerHeight - dock.bottom),
         title: rect('#desktop-title').left - dock.left,
-        ...Object.fromEntries([...document.querySelectorAll('.compose-main button')].map(button => {
+        ...Object.fromEntries([...document.querySelectorAll('.compose-main > button')].map(button => {
           const box = button.getBoundingClientRect();
           return [button.title, box.top + box.height / 2 - input.top - input.height / 2];
         })),
@@ -194,6 +194,10 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
     for (const [name, delta] of Object.entries(offsets)) assert.ok(Math.abs(delta) < 0.1, `${name}: ${delta}px`);
   }
   assert.equal(await page.locator('#transcript').evaluate(el => getComputedStyle(el).scrollbarWidth), 'thin');
+  await selectMode(page, 'Steer');
+  await page.locator('.compose-primary').click();
+  await page.waitForFunction(() => calls.length === 1);
+  assert.equal(await page.evaluate(() => calls[0].mode), 'steer');
   const border = () => page.locator('.composer-dock').evaluate(el => getComputedStyle(el).borderColor);
   await input.evaluate(el => el.blur());
   const idleBorder = await border();
@@ -240,15 +244,36 @@ test('the activity picker stays beside the mic across composer remounts', async 
   assert.equal(await page.getByLabel('Reasoning level').inputValue(), 'high');
 });
 
-test('busy composer offers a compact delivery selector after Attach and local help on slash', async t => {
+const modeButton = page => page.getByRole('button', { name: /When busy/ });
+async function selectMode(page, name) {
+  await modeButton(page).click();
+  assert.equal(await modeButton(page).getAttribute('aria-expanded'), 'true');
+  await page.getByRole('menuitemradio', { name, exact: true }).click();
+  assert.equal(await modeButton(page).getAttribute('aria-expanded'), 'false');
+}
+
+test('busy composer offers an icon menu after Attach and local help on slash', async t => {
   const page = await mounted(t);
   await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
-  assert.deepEqual(await page.locator('#compose :is(button,textarea,select):visible').evaluateAll(
-    els => els.map(el => el.placeholder || el.getAttribute('aria-label'))), ['Attach files', 'When busy', 'Message', 'Record voice message', 'Send']);
-  const mode = page.locator('.compose-add + select');
-  assert.equal(await mode.inputValue(), 'queue');
-  assert.deepEqual(await mode.locator('option').allTextContents(), ['Queue', 'Steer', 'Interrupt']);
-  assert.ok((await mode.boundingBox()).width < 100);
+  const mode = modeButton(page);
+  assert.ok(await mode.isVisible());
+  assert.deepEqual(await page.locator('#compose :is(button,textarea):visible').evaluateAll(
+    els => els.map(el => el.placeholder || el.getAttribute('aria-label'))),
+  ['Attach files', 'When busy: Queue', 'Message', 'Record voice message', 'Send']);
+  assert.equal(await mode.innerText(), '');
+  assert.equal(await mode.locator('svg:visible').count(), 1);
+  assert.ok((await mode.boundingBox()).width <= 44);
+  await mode.press('ArrowDown');
+  const menu = page.getByRole('menu', { name: 'When busy' });
+  const options = menu.getByRole('menuitemradio');
+  assert.deepEqual(await options.allInnerTexts(), ['Queue', 'Steer', 'Interrupt']);
+  assert.equal(await options.locator('svg:visible').count(), 3);
+  assert.equal(await menu.getByRole('menuitemradio', { checked: true }).innerText(), 'Queue');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator(':focus').innerText(), 'Interrupt');
+  await page.keyboard.press('Escape');
+  assert.ok(await mode.evaluate(el => el === document.activeElement));
+  assert.ok(await menu.isHidden());
   await page.getByPlaceholder('Message').fill('/');
   const help = await page.locator('#compose').innerText();
   for (const name of ['/schedule', '/quickvoice', '/queue', '/steer', '/interrupt']) assert.ok(help.includes(name));
@@ -340,11 +365,11 @@ test('mic clicks record then send one voice note without touching the draft', as
     await ctx.reply({ id: 'private' });
     await ctx.attach(new File(['draft'], 'local.txt'));
   });
-  const mode = page.getByRole('combobox', { name: 'When busy' });
-  await mode.selectOption('interrupt');
+  const mode = modeButton(page);
+  await selectMode(page, 'Interrupt');
   const mic = page.locator('.compose-mic');
   await mic.click();
-  await page.getByText('Recording', { exact: true }).waitFor({ timeout: 2000 });
+  await page.waitForSelector('.compose-pause:enabled');
   await page.evaluate(() => ctx.record(false)); // A stray shortcut release must not stage this note.
   await page.waitForFunction(() => document.querySelector('time').textContent === '00:01');
   assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
@@ -355,12 +380,109 @@ test('mic clicks record then send one voice note without touching the draft', as
   assert.equal(files.length, 1);
   assert.ok(files[0][1] > 100 && files[0][2]);
   assert.deepEqual(sent, [{ requestId: sent[0].requestId, session: 'a', mode: 'interrupt', text: '', files: [files[0][0]] }]);
-  assert.equal(await mode.inputValue(), 'queue');
+  assert.match(await mode.getAttribute('aria-label'), /Queue/);
   await page.evaluate(() => { cleanup(); mount(); });
   await page.getByText('local.txt').waitFor();
   assert.equal(await page.locator('textarea').inputValue(), 'personal draft');
   assert.equal(await page.getByText('Reply to private').count(), 1);
 });
+test('a turn ending during voice upload cannot leave an interrupt armed', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    emit('connection');
+    const upload = ctx.api.upload;
+    ctx.api.upload = async (...args) => {
+      const file = await upload(...args);
+      ctx.state.activity.sessions.a.running = false;
+      emit('activity');
+      return file;
+    };
+  });
+  await selectMode(page, 'Interrupt');
+  const mic = page.locator('.compose-mic');
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector('time').textContent === '00:01');
+  await mic.click();
+  await page.waitForFunction(() => window.voiceSent);
+  assert.deepEqual(await page.evaluate(() => calls.map(c => c.mode)), ['queue']);
+});
+
+test('recording controls share the mic row at phone and desktop widths', async t => {
+  const page = await mounted(t);
+  await page.addStyleTag({ path: fileURLToPath(new URL('../web/workspace.css', import.meta.url)) });
+  await page.evaluate(() => {
+    cleanup();
+    document.body.insertAdjacentHTML('afterbegin', '<button id="model-effort">long-model-name · high</button>');
+    ctx.state.online = true;
+    mount();
+  });
+  const mic = page.locator('.compose-mic');
+  await page.locator('textarea').fill('private draft');
+  await mic.click();
+  await page.waitForSelector('.compose-pause:enabled');
+  for (const width of [320, 390, 900]) {
+    await page.setViewportSize({ width, height: 560 });
+    const bounds = await mic.boundingBox();
+    for (const selector of ['time', 'canvas', '.compose-mode', '.compose-pause', '.compose-cancel']) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box && box.width >= 32 && box.x >= 0 && box.x + box.width <= width, `${selector} at ${width}`);
+      assert.ok(Math.abs(box.y + box.height / 2 - bounds.y - bounds.height / 2) < 1, `${selector} wraps at ${width}`);
+    }
+    assert.ok(await page.locator('#compose').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.doesNotMatch(await page.locator('#compose').innerText(), /recording/i);
+  }
+  await modeButton(page).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Record voice message' }).waitFor();
+  assert.equal(await page.locator('textarea').inputValue(), 'private draft');
+  assert.ok(await page.locator('#model-effort').isVisible());
+  assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
+});
+
+test('live bars track current sound, clear on silence and pause, then recover on resume', async t => {
+  const page = await mounted(t);
+  await page.setViewportSize({ width: 900, height: 560 });
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    emit('connection');
+    const audio = new AudioContext(), sink = audio.createMediaStreamDestination();
+    const tone = audio.createOscillator(), gain = audio.createGain();
+    window.volume = level => { gain.gain.value = level; };
+    volume(0);
+    tone.connect(gain).connect(sink);
+    tone.start();
+    navigator.mediaDevices.getUserMedia = async () => sink.stream;
+    const canvas = document.querySelector('.compose-recording canvas');
+    const pen = canvas.getContext('2d');
+    window.pixels = () => {
+      const image = pen.getImageData(0, 0, canvas.width, canvas.height);
+      return image.data.filter((v, i) => i % 4 === 3 && v).length;
+    };
+  });
+  const mic = page.locator('.compose-mic');
+  await mic.click();
+  await page.waitForSelector('.compose-pause:enabled');
+  await selectMode(page, 'Steer');
+  await page.evaluate(() => volume(.04));
+  await page.waitForFunction(() => pixels() > 300, null, { timeout: 1000 });
+  const quiet = await page.evaluate(() => pixels());
+  await page.evaluate(() => volume(.5));
+  await page.waitForFunction(low => pixels() > low * 2, quiet, { timeout: 1000 });
+  await page.evaluate(() => volume(0));
+  await page.waitForFunction(() => pixels() === 0, null, { timeout: 1000 });
+  await page.evaluate(() => volume(.5));
+  await page.waitForFunction(low => pixels() > low * 2, quiet);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.waitForFunction(() => pixels() === 0, null, { timeout: 1000 });
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.waitForFunction(low => pixels() > low * 2, quiet);
+  await mic.click();
+  await page.waitForFunction(() => window.voiceSent);
+  assert.deepEqual(await page.evaluate(() => [calls.map(c => c.mode), uploads.length]), [['steer'], 1]);
+});
+
 test('keyboard controls pause, resume and cancel the live recorder', async t => {
   const page = await mounted(t);
   await page.evaluate(() => {
@@ -373,12 +495,11 @@ test('keyboard controls pause, resume and cancel the live recorder', async t => 
     emit('connection');
   });
   await page.getByRole('button', { name: 'Record voice message' }).press('Space');
-  await page.getByText('Recording', { exact: true }).waitFor();
+  await page.waitForSelector('.compose-pause:enabled');
   const pause = page.getByRole('button', { name: 'Pause', exact: true });
   assert.ok(await pause.isVisible());
   await pause.press('Enter');
   assert.equal(await page.evaluate(() => recorder.state), 'paused');
-  await page.getByText('Paused', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Resume' }).press('Space');
   assert.equal(await page.evaluate(() => recorder.state), 'recording');
   await page.waitForFunction(() => document.querySelector('time').textContent === '00:01');
@@ -391,7 +512,7 @@ test('keyboard controls pause, resume and cancel the live recorder', async t => 
 });
 test('busy delivery applies once, follows slash actions and resets on chat or activity change', async t => {
   const page = await mounted(t);
-  const mode = page.getByRole('combobox', { name: 'When busy' });
+  const mode = modeButton(page);
   assert.ok(await mode.isVisible());
   await page.evaluate(() => {
     ctx.state.online = true;
@@ -404,29 +525,38 @@ test('busy delivery applies once, follows slash actions and resets on chat or ac
     await input.press('Enter');
     await page.waitForSelector('textarea:enabled');
   }
-  await mode.selectOption('steer');
+  await selectMode(page, 'Steer');
   await submit('adjust');
-  assert.equal(await mode.inputValue(), 'queue');
+  assert.match(await mode.getAttribute('aria-label'), /Queue/);
   await submit('/interrupt');
-  assert.equal(await mode.inputValue(), 'interrupt');
+  assert.match(await mode.getAttribute('aria-label'), /Interrupt/);
   await page.evaluate(() => chat('b'));
   await submit('other chat');
-  await mode.selectOption('interrupt');
+  await selectMode(page, 'Interrupt');
   await page.evaluate(() => { ctx.state.activity.sessions.b.running = false; emit('activity'); });
   assert.ok(await mode.isVisible());
-  assert.ok(await mode.isDisabled());
-  assert.match(await mode.getAttribute('title'), /when .*busy/i);
+  assert.ok(await mode.isEnabled());
+  await mode.click();
+  await page.getByRole('menu').getByText(/active turn/i).waitFor();
+  await page.getByRole('menuitemradio', { name: 'Interrupt' }).click();
+  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  await submit('send while idle');
   const attach = await page.locator('.compose-add').boundingBox();
   const idle = await mode.boundingBox();
   assert.ok(idle.x >= attach.x + attach.width && Math.abs(idle.y - attach.y) < 1);
   await page.evaluate(() => { ctx.state.activity.sessions.b.running = true; emit('activity'); });
-  assert.equal(await mode.inputValue(), 'queue');
-  await mode.selectOption('interrupt');
+  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  await selectMode(page, 'Interrupt');
   await submit('stop');
+  await page.evaluate(() => { ctx.state.activity.sessions.b.started = 1; emit('activity'); });
+  await selectMode(page, 'Interrupt');
+  await page.evaluate(() => { ctx.state.activity.sessions.b.started = 2; emit('activity'); });
+  await submit('new turn');
   await submit('/steer refocus');
   await page.evaluate(() => ctx.flush());
   assert.deepEqual(await page.evaluate(() => calls.map(c => [c.session, c.mode, c.text])), [
-    ['a', 'steer', 'adjust'], ['b', 'queue', 'other chat'], ['b', 'interrupt', 'stop'], ['b', 'steer', 'refocus'],
+    ['a', 'steer', 'adjust'], ['b', 'queue', 'other chat'], ['b', 'queue', 'send while idle'],
+    ['b', 'interrupt', 'stop'], ['b', 'queue', 'new turn'], ['b', 'steer', 'refocus'],
   ]);
 });
 test('an interrupted recording returns as an unsent draft, never an automatic send', async t => {

@@ -156,6 +156,38 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("discordArchived", rows["unknown"])
         self.assertNotIn("discordArchived", rows["desktop"])
 
+    async def test_filter_state_on_refresh_never_infers_closure_or_discord_status(self):
+        self.store.sessions.end("a", "idle")
+        statuses = AsyncMock(side_effect=[{"101": True}, {"101": False}, {}, {}])
+
+        async def refresh():
+            item, = (await self.history_api.sessions())["sessions"]
+            return item
+
+        with patch.object(self.history_api._discord, "statuses", statuses):
+            idle = await refresh()
+            self.assertIs(idle["discordArchived"], True)
+            self.assertIs(idle["closed"], False)
+            self.assertIsNone(idle["snooze"])
+
+            await self.history_api.meta("a", {"closed": True, "snooze": 3000000000})
+            manual = await refresh()
+            self.assertIs(manual["discordArchived"], False)
+            self.assertIs(manual["closed"], True)
+            self.assertEqual(manual["snooze"], 3000000000)
+
+            self.store.sessions.set_archived("a", True)
+            await self.history_api.meta("a", {"closed": False, "snooze": None})
+            archived = await refresh()
+            self.assertNotIn("discordArchived", archived)
+            self.assertIs(archived["closed"], True)
+            self.assertIsNone(archived["snooze"])
+
+            self.store.sessions.set_archived("a", False)
+            reopened = await refresh()
+            self.assertNotIn("discordArchived", reopened)
+            self.assertIs(reopened["closed"], False)
+
     async def test_discord_pages_once_per_cache_window(self):
         from gateway.config import Platform
         try:

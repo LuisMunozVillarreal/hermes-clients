@@ -179,47 +179,7 @@ async function checkDownload(window, evaluate) {
     link.click();
   }`);
   assert.equal(await saved, 'completed');
-  const created = once(app, 'browser-window-created');
-  click('downloads', window);
-  const [, panel] = await created;
-  const page = panel.webContents;
-  await once(page, 'did-finish-load');
-  const drags = [];
-  const dragged = new Promise(resolve => {
-    page.startDrag = item => { drags.push(item.file); resolve(); };
-  });
-  const [x, y] = await page.executeJavaScript(`new Promise(resolve => {
-    function loaded() {
-      const row = document.querySelector('[draggable=true]');
-      if (!row) return requestAnimationFrame(loaded);
-      row.dispatchEvent(new DragEvent('dragstart'));
-      const r = row.getBoundingClientRect();
-      resolve([Math.ceil(r.left + 15), Math.ceil(r.top + 10)]);
-    }
-    loaded();
-  })`);
-  assert.deepEqual(drags, []);
-  assert.equal(await page.executeJavaScript('document.body.innerText.includes("saved-fixture.txt")'), true);
-  assert.equal(await page.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(file)})`), false);
-  page.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-  page.sendInputEvent({ type: 'mouseMove', x: x + 50, y, button: 'left', modifiers: ['leftButtonDown'] });
-  page.sendInputEvent({ type: 'mouseUp', x: x + 50, y, button: 'left', clickCount: 1 });
-  await dragged;
-  assert.deepEqual(drags, [file]);
-  const closed = once(panel, 'closed');
-  await evaluate('bridgeHost.update({connected:false})');
-  await closed;
-  const { dialog } = require('electron');
-  const original = dialog.showMessageBox;
-  const status = once(window.webContents.ipc, 'bridge:status');
-  await evaluate('bridgeHost.update({connected:true})');
-  await status;
-  try {
-    let message;
-    dialog.showMessageBox = async (_, options) => { message = options.message; };
-    click('downloads', window);
-    assert.match(message, /Download a file/);
-  } finally { dialog.showMessageBox = original; }
+  assert.equal(require('node:fs').readFileSync(file, 'utf8'), 'smoke fixture');
 }
 
 async function checkConnections(window, evaluate) {
@@ -237,10 +197,13 @@ async function checkConnections(window, evaluate) {
           options.headers.Authorization !== 'Bearer smoke-access-secret') return new Response(null, {status:503});
       switch (url.pathname.split('/').pop()) {
         case 'hello': return Response.json({version:1, identity:'smoke', seq:0});
-        case 'sessions': return Response.json({sessions:[]});
-        case 'activity': return Response.json({sessions:{}, commands:[]});
+        case 'sessions': return Response.json({sessions:window.testChats || []});
+        case 'activity': return Response.json({sessions:window.testActivity || {}, commands:[]});
         case 'events': return new Response(new ReadableStream({
-          start(controller) { options.signal.onabort = () => controller.close(); }
+          start(controller) {
+            window.sendEvent = event => controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\\n\\n'));
+            options.signal.onabort = () => controller.close();
+          }
         }));
         default: return Response.json({});
       }
@@ -303,10 +266,36 @@ async function checkConnections(window, evaluate) {
   assert.equal(await evaluate(`field('key').value`), '');
   await evaluate(`joinServer('http://localhost:8012')`);
   assert.match(await evaluate(`field('problem').innerText`), /503.*plugin/i);
+  assert.equal(await evaluate(`field('key').value`), 'smoke-access-secret', 'retry after server failure');
+  assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
+  await evaluate(`field('origin').value = 'http://localhost:8011'; field('origin').dispatchEvent(new Event('input'))`);
+  assert.equal(await evaluate(`field('key').value`), '', 'do not transfer the token to another server');
   await evaluate(`joinServer('http://localhost:8011');`);
+  assert.equal(await evaluate(`field('key').value`), '');
   await evaluate(`field('settings').click()`);
   await ready();
   assert.equal(await evaluate(`field('voice-silence').value`), '5', 'Quick voice delay after reconnect');
+  // Test the real stream -> desktop IPC -> renderer path without posting a system notification.
+  const { Notification } = require('electron');
+  const supported = Notification.isSupported;
+  Notification.isSupported = () => false;
+  try {
+    assert.deepEqual(await evaluate(`(async () => {
+      const seen = [];
+      field('alerts').checked = true;
+      window.testChats = [{id:'sample', title:'Sample', unread:1, firstUnreadId:'m', lastId:'m'}];
+      window.testActivity = {sample:{running:false, status:'idle', agents:[], processes:[], requests:[]}};
+      return new Promise(resolve => {
+        const off = bridgeHost.onAction(event => {
+          if (event.type !== 'chime') return;
+          seen.push(event.cue);
+          if (seen.length === 1) sendEvent({seq:2, session:'sample', type:'done'});
+          else { off(); resolve(seen); }
+        });
+        sendEvent({seq:1, session:'sample', type:'attention', request:true});
+      });
+    })()`), ['request', 'done']);
+  } finally { Notification.isSupported = supported; }
   await evaluate(`field('disconnect').click()`);
   assert.equal(await evaluate(`field('server-status').innerText`), 'Disconnected');
   await evaluate(`joinServer('http://localhost:8012')`);
@@ -347,7 +336,9 @@ async function check(window) {
   assert.equal(await evaluate(`document.activeElement.getAttribute('role')`), 'menuitem');
   const labels = await evaluate(`document.querySelector('#desktop-actions').innerText`);
   assert.match(labels, /Settings/);
-  assert.doesNotMatch(labels, /Draft|Show Hermes Clients|New window|New floating assistant|Inbox/i);
+  assert.doesNotMatch(labels, /Draft|Show Hermes Clients|New window|New floating assistant|Inbox|Drag downloaded files/i);
+  const { appItems, groups } = commands();
+  assert.ok(!Menu.buildFromTemplate([...appItems, ...groups]).getMenuItemById('downloads'));
   const press = async keyCode => {
     await evaluate(`window.keyReleased = new Promise(resolve =>
       window.addEventListener('keyup', () => resolve(), {capture:true, once:true})); void 0`);

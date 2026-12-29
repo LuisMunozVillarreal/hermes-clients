@@ -237,7 +237,8 @@ class Gateway:
         if kind == "message.complete":
             signal = "attention" if payload.get('status') == 'error' else "done"
         elif kind in ("approval.request", "clarify.request", "clarify"):
-            signal = "attention"
+            self._emit({"type": "attention", "session": session, "request": True})
+            return
         elif kind == "session.replay_gap":
             # A missed chunk may contain the start of a private section.
             self._tails[runtime] = None

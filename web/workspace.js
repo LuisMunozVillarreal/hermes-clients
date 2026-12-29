@@ -5,6 +5,7 @@ import { mountNavigation } from './navigation.js';
 import { mountTranscript } from './transcript.js';
 import { mountComposer } from './composer.js';
 import { mountActivity } from './activity.js';
+import { conversationAlerts, playCue } from './alerts.js';
 
 const $ = id => document.getElementById(id);
 const host = window.bridgeHost;
@@ -20,7 +21,11 @@ if (desktop) {
   $('disconnect-detail').textContent = 'Editing disconnects this window. You can forget the address after disconnecting.';
   $('origin').value = localStorage.getItem(serverKey) || '';
   $('forget').hidden = !$('origin').value;
-  $('origin').oninput = () => { $('forget').hidden = !$('origin').value.trim(); };
+  $('origin').oninput = () => {
+    // Never carry a recovered token over to a different server.
+    $('key').value = '';
+    $('forget').hidden = !$('origin').value.trim();
+  };
   $('forget').onclick = async () => {
     const server = URL.parse($('origin').value.trim())?.origin;
     if (server?.startsWith('https://') && !(await host.certificate('forget', server)).forgotten) {
@@ -94,6 +99,7 @@ async function dispatch(action) {
     return;
   }
   if (action.type === 'alertsChanged') return ctx?.syncAlerts?.();
+  if (action.type === 'chime') return ctx?.chime?.(action.cue);
   if (!ctx) {
     if (pending.length < 16 && action.type !== 'voiceStart' && action.type !== 'voiceStop') pending.push(action);
     return;
@@ -122,7 +128,11 @@ function showCounts({online, sessions, activity}) {
   const running = field => rows.flatMap(r => r[field] ?? []).filter(r => r.status === 'running').length;
   const unread = sessions.filter(r => r.unread && !r.closed).length;
   const label = requests.length ? `Activity (${requests.length})` : 'Activity';
-  $('inbox').textContent = $('global').textContent = label;
+  $('global').textContent = label;
+  const inbox = $('inbox');
+  inbox.classList.toggle('pending', requests.length > 0);
+  inbox.title = requests.length ? `${label} and requests` : 'Activity and requests';
+  inbox.setAttribute('aria-label', inbox.title);
   $('current-status').textContent = $('connection').textContent = online ? 'Connected' : 'Reconnecting…';
   $('connection').classList.toggle('off', !online);
   document.title = (unread ? `(${unread}) ` : '') + 'Hermes Clients';
@@ -200,22 +210,45 @@ function mount(ctx, hello, token) {
     pendingRefresh = setTimeout(async () => {
       pendingRefresh = null;
       refreshing = true;
-      try { await ctx.refresh(); } catch { if (!stopped) report(); }
+      const previous = state.activity;
+      try {
+        await ctx.refresh();
+        if (!stopped && previous !== state.activity) notices.refresh();
+      } catch { if (!stopped) report(); }
       finally { refreshing = false; if (repeat) { repeat = false; scheduleRefresh(); } }
     }, 300);
   }
-  function alert(event) {
-    const session = state.sessions.find(s => s.id === event.session);
-    if (!$('alerts').checked || event.quiet || (reading() && state.current?.id === event.session) ||
-        session?.snooze > Date.now() / 1000 || host?.configureAlerts) return;
-    const title = 'Hermes Clients';
-    const body = event.type === 'done' ? 'A reply is ready.' : 'A chat needs your attention.';
-    if (host?.notify) host.notify({title,body,session:event.session});
-    else if (window.Notification?.permission === 'granted') {
-      const notification = new Notification(title, {body,tag:`hermes-clients-${event.session}`});
-      notification.onclick = () => { window.focus(); ctx.open(event.session).catch(report); };
-    }
+  let audio;
+  function unlockAudio() {
+    if (!$('alerts').checked || host?.configureAlerts || !window.AudioContext) return;
+    try {
+      audio ??= new AudioContext();
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
+    } catch { /* Visual notifications still work without an audio device. */ }
   }
+  on(document, 'pointerdown', unlockAudio);
+  on(document, 'keydown', unlockAudio);
+  disposers.push(() => audio?.close().catch(() => {}));
+  ctx.chime = cue => {
+    if (!$('alerts').checked || !cue) return;
+    unlockAudio();
+    if (audio?.state === 'running') playCue(audio, cue);
+  };
+  function muted(session) {
+    return !$('alerts').checked || host?.configureAlerts || (reading() && state.current?.id === session);
+  }
+  const notices = conversationAlerts(state, ({session, cue}) => {
+    if (muted(session)) return;
+    const title = 'Hermes Clients';
+    const body = cue === 'done' ? 'A chat is ready for review.' :
+      cue === 'request' ? 'Hermes is waiting for your answer.' : 'A chat needs your attention.';
+    if (host?.notify) host.notify({title, body, session, cue});
+    else if (window.Notification?.permission === 'granted') {
+      const notification = new Notification(title, {body, tag:`hermes-clients-${session}`, silent:!!cue});
+      notification.onclick = () => { window.focus(); ctx.open(session).catch(report); };
+      ctx.chime(cue);
+    }
+  });
   function accept(event) {
     if (stopped) return;
     seq = event.seq;
@@ -226,7 +259,7 @@ function mount(ctx, hello, token) {
       }
       return;
     }
-    if (event.type === 'done' || event.type === 'attention') alert(event);
+    if (!muted(event.session) && (event.type === 'done' || event.type === 'attention')) notices.receive(event);
     if (event.type === 'reset' || (event.type === 'done' && event.session === state.current?.id)) {
       state.delta = '';
       ctx.publish('delta');
@@ -262,16 +295,21 @@ function mount(ctx, hello, token) {
       delay = Math.min(delay * 2, 15000);
     }
   }
+  let checkingActivity = false;
   const changeCheck = setInterval(() => {
     if (state.online && !refreshing && !pendingRefresh && document.visibilityState === 'visible') {
       // The full pulse reports persistent failures.
-      ctx.checkChanges().catch(() => {});
+      if (checkingActivity) return;
+      checkingActivity = true;
+      ctx.checkChanges().then(() => stopped ? null : ctx.activity())
+        .then(() => { if (!stopped && !refreshing && !pendingRefresh) notices.refresh(); })
+        .catch(() => {}).finally(() => { checkingActivity = false; });
     }
   }, 3000);
   const pulse = setInterval(() => {
     if (!state.online) return;
     presence();
-    if (document.visibilityState === 'visible') scheduleRefresh();
+    if (document.visibilityState === 'visible' || notices.waiting) scheduleRefresh();
   }, 20000);
   $('desk').hidden = false;
   $('desk').classList.remove('reading');
@@ -334,9 +372,10 @@ function mount(ctx, hello, token) {
   on(document,'visibilitychange',() => { if (!document.hidden) ctx.syncAlerts(); });
   $('alert-detail').textContent = host?.configureAlerts ?
     'Android keeps an encrypted Hermes server access token for background alerts until you turn them off. Alerts continue after disconnecting.' :
-    'Receive alerts while this window is open.';
+    'While this window is open, two falling notes mean ready for review. Three rising notes mean Hermes needs your answer.';
   on(alerts, 'change', async () => {
     const enabled = alerts.checked;
+    if (enabled) unlockAudio();
     savingAlerts = alerts.disabled = true;
     ++alertRevision;
     try {
@@ -425,6 +464,12 @@ async function connect(origin, token) {
   let problem;
   if (connecting || active) return;
   $('problem').textContent = '';
+  function restoreForRetry() {
+    if (!desktop) return;
+    $('origin').value = origin;
+    $('key').value = token;
+    $('forget').hidden = !origin;
+  }
   $('server-status').textContent = 'Connecting…';
   $('origin').readOnly = $('key').readOnly = $('forget').disabled = $('join').disabled = true;
   $('cancel').hidden = false;
@@ -440,6 +485,7 @@ async function connect(origin, token) {
         problem = certificateError(response.headers.get('X-Bridge-TLS'));
         if (active?.api === client) {
           shutdown();
+          restoreForRetry();
           $('problem').textContent = problem;
         }
       }
@@ -478,6 +524,7 @@ async function connect(origin, token) {
   } catch (error) {
     shutdown?.();
     connecting?.close();
+    restoreForRetry();
     $('problem').textContent = problem || ([401, 403, 404, 503].includes(error.status) ? error.message :
       'Unable to connect. Check the server address, access token and Hermes Clients plugin permissions.');
   } finally {

@@ -43,6 +43,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
     } else if (name === 'probe.js') {
       res.setHeader('Content-Type', 'text/javascript');
       res.end(`import {WorkspaceClient} from './client.js';
+        import {playCue} from './alerts.js';
         const field = id => document.getElementById(id);
         const origin = field('origin');
         const key = field('key');
@@ -52,6 +53,8 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
           check(field('start').previousElementSibling?.matches('h1') && !field('rail').querySelector('.sunset'), 'new chat beside Chats without logo');
           check(field('settings').closest('.lower') && field('settings').querySelector('svg') &&
             field('settings').previousElementSibling === field('inbox'), 'activity beside settings gear');
+          check(field('inbox').querySelector('svg') && !field('inbox').textContent.trim(), 'pulse icon');
+          check(getComputedStyle(field('inbox').closest('.lower')).borderTopWidth === '0px', 'unboxed footer');
           check(field('title').textContent === 'New chat', 'new chat');
           check(field('model-effort').hidden && field('typing').hidden, 'inactive chat');
           check(!field('model-effort').closest('.top'), 'model picker is not a title action');
@@ -75,6 +78,14 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
           check(!field('login').hidden && !field('join').disabled, 'manual plugin sign-in');
           check(field('problem').textContent.includes('Sign in'), 'Webapp sign-in prompt');
           await new WorkspaceClient(location.origin).post('/presence', {}).catch(() => {});
+          for (const cue of ['done', 'request']) {
+            const audio = new OfflineAudioContext(1, 24000, 40000);
+            playCue(audio, cue);
+            const samples = (await audio.startRendering()).getChannelData(0);
+            const audible = offset => samples.slice(offset, offset+1500).some(value => Math.abs(value) > 0.02);
+            check(audible(0) && audible(5400) && audible(10800) === (cue === 'request'), 'distinct tones: ' + cue);
+            check(!audible(21000), 'chime ends');
+          }
           document.body.textContent = 'passed';
         } catch (error) { document.body.textContent = error.message; }`);
     } else if (/^(?:[a-z]+|vendor\/markdown)\.(?:js|css)$/.test(name)) {

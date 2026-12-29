@@ -6,22 +6,6 @@ if (process.isMainFrame && location.href === 'bridge://tools/panel.html') {
     const close = () => ipcRenderer.send('panel:close');
     document.querySelector('button').onclick = close;
     window.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-    const label = document.querySelector('header span');
-    if (data.names) {
-      label.textContent = 'Drag a download to another app. Newest first.';
-      data.names.forEach((name, index) => {
-        const row = document.createElement('div');
-        row.draggable = true;
-        row.textContent = name;
-        row.ondragstart = event => {
-          event.preventDefault();
-          if (event.isTrusted) ipcRenderer.send('panel:select', index);
-        };
-        document.body.append(row);
-      });
-      return;
-    }
-    label.textContent = 'Drag to attach a region. Press Escape to cancel.';
     const img = new Image();
     img.draggable = false;
     img.alt = 'Screenshot preview';

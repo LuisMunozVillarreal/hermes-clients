@@ -30,6 +30,64 @@ function icon(name, path, cls = '') {
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
 }
 
+const modes = {
+  queue: ['Queue', 'M4 6h16M4 12h16M4 18h10'],
+  steer: ['Steer', 'M6 21v-5a8 8 0 0 1 8-8h6m-5-5 5 5-5 5'],
+  interrupt: ['Interrupt', 'M5 5h14v14H5z'],
+};
+
+function deliveryMenu(trigger, menu, choose) {
+  const items = [...menu.querySelectorAll('button')];
+  function open(index) {
+    const rect = trigger.getBoundingClientRect();
+    menu.showPopover({ source: trigger });
+    const above = rect.top - menu.offsetHeight - 4;
+    menu.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, above >= 4 ? above : Math.min(rect.bottom + 4, innerHeight - menu.offsetHeight - 4))}px`;
+    items.at(index).focus({ preventScroll: true });
+  }
+  function close() {
+    menu.hidePopover();
+    trigger.focus({ preventScroll: true });
+  }
+  menu.onbeforetoggle = event => trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
+  trigger.popoverTargetElement = menu;
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-controls', menu.id);
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.onclick = event => {
+    event.preventDefault();
+    if (menu.matches(':popover-open')) close();
+    else open(items.findIndex(item => item.value === trigger.value));
+  };
+  trigger.onkeydown = event => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    open(event.key === 'ArrowUp' ? -1 : 0);
+  };
+  menu.onkeydown = event => {
+    if (event.key === 'Tab') return close();
+    const i = items.indexOf(document.activeElement);
+    const next = { ArrowDown: (i + 1) % items.length, ArrowUp: i - 1, Home: 0, End: -1 }[event.key];
+    if (next === undefined && event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') close();
+    else items.at(next).focus();
+  };
+  for (const item of items) item.onclick = () => {
+    choose(item.value);
+    close();
+  };
+  return busy => {
+    const [name, path] = modes[trigger.value];
+    trigger.querySelector('path').setAttribute('d', path);
+    trigger.setAttribute('aria-label', trigger.title = `When busy: ${name}`);
+    menu.querySelector('p').hidden = busy;
+    for (const item of items) item.setAttribute('aria-checked', String(item.value === trigger.value));
+  };
+}
+
 const dock = `<div class="composer-dock">
   <div class="compose-status" role="status"></div>
   <details hidden><summary></summary><div class="compose-list"></div></details>
@@ -39,21 +97,23 @@ const dock = `<div class="composer-dock">
     <button type="button">Clear time</button>
   </div>
   <div class="compose-help" role="status" hidden></div>
-  <div class="compose-row compose-recording" hidden>
-    <span role="status"></span><time></time><canvas width="240" height="48" aria-hidden="true"></canvas>
-    <button type="button" class="compose-pause">Pause</button>
-    <button type="button" class="compose-now">Send now</button>
-    <button type="button" class="compose-cancel">Cancel</button>
+  <div class="compose-voice-hint" role="status"></div>
+  <div id="compose-modes" class="compose-mode-menu" role="menu" aria-label="When busy" aria-describedby="compose-mode-hint" popover>
+    <p id="compose-mode-hint">Steer and Interrupt apply only during an active turn. While idle, messages send normally with Queue.</p>
+    ${Object.entries(modes).map(([value, [name, path]]) => `
+      <button type="button" role="menuitemradio" tabindex="-1" value="${value}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${name}</button>`).join('')}
   </div>
   <div class="compose-row compose-main">
     <input type="file" multiple hidden>
     ${icon('Attach files', 'M21 11l-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6', 'compose-add')}
-    <select class="compose-mode" aria-label="When busy" title="How to send the next message when this chat is busy" disabled>
-      <option value="queue">Queue</option>
-      <option value="steer">Steer</option>
-      <option value="interrupt">Interrupt</option>
-    </select>
+    ${icon('When busy', modes.queue[1], 'compose-mode')}
     <textarea rows="1" placeholder="Message" aria-label="Message"></textarea>
+    <div class="compose-recording" hidden>
+      <time role="timer"></time><canvas width="240" height="48" aria-hidden="true"></canvas>
+      ${icon('Pause', 'M8 5v14M16 5v14', 'compose-pause')}
+      ${icon('Cancel', 'M6 6l12 12M18 6 6 18', 'compose-cancel')}
+    </div>
     ${icon('Record voice message', 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6', 'compose-mic')}
     ${icon('Send', 'M12 20V4M5 11l7-7 7 7', 'compose-primary')}
   </div>
@@ -66,7 +126,11 @@ export function mountComposer(root, ctx) {
   const $ = selector => root.querySelector(selector);
   const input = $('textarea'), help = $('.compose-help');
   const mode = $('.compose-mode');
-  mode.onchange = controls;
+  const menu = $('.compose-mode-menu');
+  const updateMode = deliveryMenu(mode, menu, value => {
+    mode.value = value;
+    controls();
+  });
   const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
   const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
   const storageError = () => {
@@ -80,14 +144,19 @@ export function mountComposer(root, ctx) {
   }).catch(storageError);
   const session = () => ctx.state.current?.id ?? null;
   const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
+  function syncTurn() {
+    const work = ctx.state.activity.sessions[current.id];
+    if (!work?.running || current.started !== work.started) mode.value = 'queue';
+    current.started = work?.started;
+    return !!work?.running;
+  }
   function controls() {
     const disabled = !current.draft || current.pending || locked();
     input.disabled = when.disabled = !!disabled;
     $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
-    const busy = ctx.state.activity.sessions[current.id]?.running;
-    mode.disabled = !!disabled || !busy;
-    if (!busy) mode.value = 'queue';
+    const busy = syncTurn();
+    updateMode(busy);
     help.hidden = input.value !== '/' || !!ctx.palette;
     help.textContent = '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
     if (box) status.textContent = locked() ? 'This chat is read-only.'
@@ -129,6 +198,7 @@ export function mountComposer(root, ctx) {
   }
   function switchChat() {
     recording?.stop('cancel');
+    menu.hidePopover();
     const target = current = { id: session() };
     mode.value = 'queue';
     renderDraft();
@@ -231,7 +301,16 @@ export function mountComposer(root, ctx) {
     // A previous drain can still be waiting for an upload or receipt.
     if (activeId) await refreshOutbox().catch(storageError);
     if (disposed) return;
-    await box.flush(ctx, refreshOutbox, (receipt, item) => {
+    // A voice upload can outlast the turn selected in the composer.
+    const { id, started } = current;
+    const dispatch = payload => {
+      const work = ctx.state.activity.sessions[payload.session];
+      if (!payload.at && (!work?.running || (payload.session === id && work.started !== started))) {
+        payload.mode = 'queue';
+      }
+      return ctx.send(payload);
+    };
+    await box.flush({ state: ctx.state, api: ctx.api, send: dispatch }, refreshOutbox, (receipt, item) => {
       if (disposed) return;
       if (!receipt.warning && receipt.status === 'scheduled') ctx.notify('Scheduled');
       if (item.files.some(file => file.voice)) {
@@ -247,6 +326,7 @@ export function mountComposer(root, ctx) {
     const { draft, id } = target;
     const text = draft.text.trim();
     const local = /^\/(quickvoice|schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
+    const busy = syncTurn();
     let outgoing = draft, delivery = mode.value;
     if (local) {
       const [, name, message = ''] = local;
@@ -258,7 +338,7 @@ export function mountComposer(root, ctx) {
         if (name === 'quickvoice') return ctx.quickVoice();
         return when.focus();
       }
-      if (!ctx.state.activity.sessions[id]?.running) return ctx.notify('This chat is not busy.', true);
+      if (!busy) return ctx.notify('This chat is not busy.', true);
       if (!message) {
         mode.value = name;
         draft.text = '';
@@ -328,7 +408,7 @@ export function mountComposer(root, ctx) {
       if (disposed || current !== target || recording || locked() || current.pending) return;
       delay = Number.isInteger(seconds) && seconds >= 1 && seconds <= 30 ? seconds : 3;
     }
-    const note = capture(meter, delay, async (outcome, file) => {
+    const note = capture(meter, $('.compose-voice-hint'), delay, async (outcome, file) => {
       if (disposed || recording !== note) return;
       recording = null;
       mic.setAttribute('aria-label', mic.title = 'Record voice message');
@@ -349,7 +429,7 @@ export function mountComposer(root, ctx) {
     });
     note.source = source;
     recording = note;
-    mic.setAttribute('aria-label', mic.title = 'Send voice message');
+    mic.setAttribute('aria-label', mic.title = source === 'click' ? 'Send voice message' : 'Send now');
     controls();
     await note.start();
   }
@@ -357,12 +437,12 @@ export function mountComposer(root, ctx) {
     if (start) return startRecording('shortcut');
     if (recording?.source === 'shortcut') recording.stop('stage');
   };
-  const sendNow = $('.compose-now');
-  const sendRecording = () => { if (!sendNow.disabled) recording?.stop('send'); };
-  sendNow.onclick = sendRecording;
   const cancel = () => recording?.stop('cancel');
   $('.compose-cancel').onclick = cancel;
-  mic.onclick = () => recording ? sendRecording() : startRecording('click');
+  mic.onclick = () => {
+    if (!recording) return startRecording('click');
+    recording.stop('send');
+  };
   mic.onkeydown = event => {
     if (event.repeat && event.key === 'Enter') event.preventDefault();
   };
@@ -392,12 +472,42 @@ export function mountComposer(root, ctx) {
     root.replaceChildren();
   };
 }
+
+// Every bar measures part of the same live audio frame. Retain only a short
+// release envelope so each bar falls back to zero without scrolling history.
+function liveMeter(pen, samples) {
+  const { width, height } = pen.canvas;
+  const levels = new Float32Array(16);
+  const stride = samples.length / levels.length, step = width / levels.length;
+  pen.fillStyle = getComputedStyle(pen.canvas).color;
+  return analyser => {
+    if (analyser) analyser.getFloatTimeDomainData(samples);
+    else samples.fill(0);
+    pen.clearRect(0, 0, width, height);
+    let total = 0;
+    for (let i = 0; i < levels.length; i++) {
+      let energy = 0;
+      for (let j = i * stride; j < (i + 1) * stride; j++) energy += samples[j] * samples[j];
+      total += energy;
+      const rms = Math.sqrt(energy / stride);
+      const level = Math.max(levels[i] * .65, Math.min(height, (rms - .005) * 300));
+      levels[i] = level < 1 ? 0 : level;
+      if (levels[i]) pen.fillRect(i * step + 2, (height - level) / 2, step - 4, level);
+    }
+    return Math.sqrt(total / samples.length);
+  };
+}
+
 // The recording owns its resources, including a permission request that
 // may complete after the user releases the button or leaves this chat.
-function capture(meter, delay, complete) {
-  const label = meter.querySelector('span'), time = meter.querySelector('time');
+function capture(meter, label, delay, complete) {
+  const time = meter.querySelector('time');
   const canvas = meter.querySelector('canvas'), pen = canvas.getContext('2d');
-  const sendNow = meter.querySelector('.compose-now'), pause = meter.querySelector('.compose-pause');
+  const pause = meter.querySelector('.compose-pause');
+  function pauseIcon(paused) {
+    pause.setAttribute('aria-label', pause.title = paused ? 'Resume' : 'Pause');
+    pause.querySelector('path').setAttribute('d', paused ? 'M7 4l12 8-12 8Z' : 'M8 5v14M16 5v14');
+  }
   const chunks = [];
   let stream, recorder, context, timer, outcome;
   function release() {
@@ -409,6 +519,7 @@ function capture(meter, delay, complete) {
   function finish() {
     release();
     pause.onclick = null;
+    label.textContent = '';
     meter.hidden = true;
     if (outcome === 'cancel') return complete('cancel');
     if (!chunks.length) return complete('error');
@@ -418,7 +529,7 @@ function capture(meter, delay, complete) {
     return complete(outcome, new File(chunks, `voice-${Date.now()}.${extension}`, { type }));
   }
   function stop(reason) {
-    if (outcome) return;
+    if (outcome || (reason === 'send' && !recorder)) return;
     outcome = reason;
     if (!recorder || recorder.state === 'inactive') return finish();
     recorder.stop();
@@ -426,10 +537,10 @@ function capture(meter, delay, complete) {
   }
   async function start() {
     meter.hidden = false;
-    pause.disabled = sendNow.disabled = true;
-    pause.textContent = 'Pause';
+    pause.disabled = true;
+    pauseIcon(false);
     label.textContent = 'Starting microphone…';
-    time.textContent = '';
+    time.textContent = '00:00';
     pen.clearRect(0, 0, canvas.width, canvas.height);
     try {
       context = new AudioContext();
@@ -439,7 +550,7 @@ function capture(meter, delay, complete) {
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
       context.createMediaStreamSource(stream).connect(analyser);
-      const samples = new Float32Array(analyser.fftSize);
+      const draw = liveMeter(pen, new Float32Array(analyser.fftSize));
       recorder = new MediaRecorder(stream);
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
       recorder.onerror = () => stop('error');
@@ -447,41 +558,35 @@ function capture(meter, delay, complete) {
       recorder.start(1000);
       let startTime = performance.now(), pausedAt;
       let shouldSend = speechGate(delay);
-      const recordingLabel = delay ? `Auto-send after ${delay} s of silence` : 'Recording';
-      label.textContent = recordingLabel;
-      pause.disabled = sendNow.disabled = false;
+      label.textContent = delay ? `Auto-send after ${delay} s of silence` : '';
+      pause.disabled = false;
       pause.onclick = () => {
         if (outcome || recorder.state === 'inactive') return;
         if (recorder.state === 'recording') {
           recorder.pause();
           pausedAt = performance.now();
-          label.textContent = 'Paused';
-          pause.textContent = 'Resume';
+          pauseIcon(true);
         } else {
           recorder.resume();
           startTime += performance.now() - pausedAt;
           shouldSend = speechGate(delay);
-          label.textContent = recordingLabel;
-          pause.textContent = 'Pause';
+          pauseIcon(false);
         }
       };
-      pen.fillStyle = getComputedStyle(canvas).color;
+      let displayed = 0;
       timer = setInterval(() => {
-        if (recorder.state !== 'recording') return;
+        const active = recorder.state === 'recording';
+        const live = active && context.state === 'running';
+        const rms = draw(live ? analyser : null);
+        if (!active) return;
         const elapsed = performance.now() - startTime;
         const seconds = Math.floor(elapsed / 1000);
-        time.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
-        if (context.state !== 'running') return;
-        analyser.getFloatTimeDomainData(samples);
-        let energy = 0;
-        for (const sample of samples) energy += sample * sample;
-        const rms = Math.sqrt(energy / samples.length);
-        const height = Math.min(48, 2 + rms * 300);
-        pen.drawImage(canvas, -5, 0);
-        pen.clearRect(235, 0, 5, 48);
-        pen.fillRect(235, (48 - height) / 2, 3, height);
-        if (delay && shouldSend(elapsed, rms)) stop('send');
-      }, 50);
+        if (seconds !== displayed) {
+          displayed = seconds;
+          time.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+        }
+        if (live && delay && shouldSend(elapsed, rms)) stop('send');
+      }, 33);
       navigator.vibrate?.(35);
     } catch { stop('error'); }
   }

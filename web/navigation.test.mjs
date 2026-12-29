@@ -74,11 +74,13 @@ test('navigate, organise and search at sidebar width', t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const read = name => readFileSync(new URL(name, import.meta.url));
   const client = 'data:text/javascript;base64,' + read('./client.js').toString('base64');
-  const nav = read('./navigation.js').toString().replace('./client.js', client);
+  const alerts = 'data:text/javascript;base64,' + read('./alerts.js').toString('base64');
+  const nav = read('./navigation.js').toString().replace('./client.js', client).replace('./alerts.js', alerts);
   const page = join(dir, 'test.html');
   writeFileSync(page, `<!doctype html><style>
+    .bar h1 {font-size:1rem;margin:0}
     #navigation {width:300px;height:540px} ${read('./navigation.css')}
-  </style><nav id="navigation"></nav><script type="module">
+  </style><aside id="rail"><div class="bar"><h1>Chats</h1></div><nav id="navigation"></nav></aside><script type="module">
     import * as nav from 'data:text/javascript;base64,${Buffer.from(nav).toString('base64')}';
     try { await (${exercise})(nav, ${JSON.stringify(sessions)}); document.body.textContent = 'passed'; }
     catch (error) { document.body.textContent = 'Failed: ' + error.message; }
@@ -94,9 +96,10 @@ async function exercise(nav, sessions) {
   const root = document.querySelector('nav');
   const state = { online:true, sessions, current: sessions[0], activity: { sessions: {} } };
   state.current.title = '<img src=no>';
-  let listener, opened;
+  let listener, opened, requested;
   const check = (ok, label) => { if (!ok) throw Error(label); };
   const find = selector => root.querySelector(selector);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const click = label => {
     const button = [...root.querySelectorAll('button,a')].find(el =>
       el.getAttribute('aria-label') === label || el.title === label || el.textContent.trim() === label);
@@ -106,6 +109,7 @@ async function exercise(nav, sessions) {
   const ctx = {
     state, api: {origin:'https://clients.invalid'}, subscribe(fn) { listener = fn; return () => listener = null; },
     async open(...args) { opened = args; },
+    async showRequests(id) { requested = id; },
     async meta(id, patch) {
       Object.assign(sessions.find(s => s.id === id), patch);
       listener(state, 'sessions');
@@ -117,14 +121,53 @@ async function exercise(nav, sessions) {
   check(root.scrollWidth === root.clientWidth, 'sidebar overflow');
   const panel = find('details');
   check(root.getAttribute('aria-label') === 'Chats' && !panel.open && panel.contains(find('.nav-tabs')) &&
-    !find('.nav-count') && find('.nav-clear').offsetWidth > 0 && !root.innerText.includes('Recent'), 'simple Chats list');
+    find('.nav-clear').offsetWidth > 0 && !root.innerText.includes('Recent'), 'simple Chats list');
+  const totals = (...expected) => {
+    const badges = [...root.querySelectorAll('.nav-totals .nav-indicator')];
+    check(badges.length === 5 && badges.every((badge, i) => badge.textContent === String(expected[i]) &&
+      badge.querySelector('svg') && badge.getAttribute('aria-label') === badge.title), 'workspace totals: ' + expected);
+  };
+  totals(5, 5, '?', '?', '?');
+  check(find('.nav-totals').nextElementSibling === find('.nav-search'), 'counts above search');
+  check(parseFloat(getComputedStyle(document.querySelector('#rail h1')).fontSize) >= 24 &&
+    find('.nav-totals').offsetHeight <= 32, 'large Chats title and compact counters');
+  const live = {running:true, status:'working', agents:[{status:'running'}, {status:'queued'}],
+    processes:[{status:'running'}, {status:'exited'}, {status:'starting'}]};
+  state.sessions = [...sessions, sessions[1]];
+  state.activity.sessions = {latest:live, closed:live, unlisted:live};
+  listener(state, 'activity');
+  totals(5, 5, 2, 2, 4);
+  state.sessions = sessions.map(s => ({...s, unread:0}));
+  listener(state, 'sessions');
+  totals(5, 0, 2, 2, 4);
+  check(find('.nav-totals [aria-label="0 unread messages"]'), 'zero is labelled');
+  state.sessions = sessions;
+  state.activity.sessions = {latest:{...live, processes:null}};
+  listener(state, 'activity');
+  totals(5, 5, 1, 1, '?');
+  state.activity.sessions.latest.stale = true;
+  listener(state, 'activity');
+  totals(5, 5, '?', '?', '?');
+  state.activity.sessions = {};
+  listener(state, 'activity');
+  totals(5, 5, 0, 0, 0);
   panel.open = true;
   check(find('.nav-tabs [aria-pressed=true]').textContent === 'All', 'All by default');
   Object.assign(state.current, {source:'discord', discordArchived:true});
   click('Discord archived');
+  totals(5, 5, 0, 0, 0);
   check(root.querySelectorAll('.nav-link').length === 1 && find('.nav-link').innerText.includes('Discord archived') &&
     find('.nav-platform[aria-label=Discord] svg'), 'Discord archive label and icon');
+  state.current.threadId = '101';
+  delete state.current.discordArchived;
+  listener(state, 'sessions');
+  check(!find('.nav-link') && root.innerText.includes('Discord archive status unavailable') &&
+    !root.innerText.includes('No Discord archived'), 'unknown is not an empty archive');
   state.current.discordArchived = false;
+  listener(state, 'sessions');
+  check(root.innerText.includes('No Discord archived chats'), 'known empty archive');
+  click('Snoozed');
+  check(root.innerText.includes('No snoozed chats'), 'snoozed empty state');
   click('Closed');
   click('closed');
   check(opened[0] === 'closed', 'open closed conversation');
@@ -142,39 +185,78 @@ async function exercise(nav, sessions) {
   check(opened[0] === 'pinned', 'open conversation');
   check(root.querySelectorAll('.nav-unread').length === 1, 'one unread conversation');
   const pinned = find('a[title=pinned]');
-  const options = pinned.closest('.nav-row').querySelector('.nav-more');
-  if (matchMedia('(hover:hover) and (pointer:fine)').matches && !pinned.matches(':hover')) {
-    check(getComputedStyle(options).opacity === '0', 'options hidden at rest');
-  }
-  pinned.focus();
-  check(getComputedStyle(options).opacity === '1', 'options on focus');
-  pinned.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}));
-  check(find('dialog[open]'), 'context menu opens options');
-  find('.nav-dialog [aria-label=Close]').click();
-  pinned.dispatchEvent(new KeyboardEvent('keydown', {key:'F10', shiftKey:true, bubbles:true}));
-  check(find('dialog[open]'), 'options dialog');
   const field = label => find('[aria-label="' + label + '"]');
+  const key = (el, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent('keydown',
+    {key, shiftKey, bubbles:true, cancelable:true}));
+  const context = el => el.dispatchEvent(new MouseEvent('contextmenu',
+    {bubbles:true, cancelable:true, clientX:35, clientY:45}));
+  const chatLink = () => find('a[href$=pinned]');
+  check(!find('.nav-more, [aria-label^="Options for"]') && !root.innerText.includes('•••'), 'no options triggers');
+  pinned.focus();
+  check(!context(pinned), 'replace native menu');
+  const menu = find('[role=menu]:popover-open');
+  check(menu && !find('dialog[open]') && menu.contains(document.activeElement) &&
+    menu.getBoundingClientRect().left === 35 && menu.getBoundingClientRect().top === 45,
+    'anchored context menu, not a modal');
+  const items = menu.querySelectorAll('[role=menuitem]');
+  key(document.activeElement, 'ArrowDown');
+  check(document.activeElement === items[1], 'menu arrow navigation');
+  key(document.activeElement, 'End');
+  check(document.activeElement === items[items.length - 1], 'end of menu');
+  key(document.activeElement, 'Escape');
+  check(!find(':popover-open') && document.activeElement === pinned, 'Escape restores the chat link');
+  const touch = (type, x = 40) => pinned.dispatchEvent(new PointerEvent(type,
+    {pointerId:1, pointerType:'touch', bubbles:true, clientX:x, clientY:52}));
+  touch('pointerdown');
+  touch('pointermove', 65);
+  await wait(600);
+  check(!find(':popover-open'), 'scroll cancels long press');
+  touch('pointerup');
+  opened = null;
+  touch('pointerdown');
+  await wait(600);
+  touch('pointerup');
+  pinned.click();
+  check(!opened && find('[role=menu]:popover-open'), 'long press opens menu without navigating');
+  key(document.activeElement, 'Escape');
+  touch('pointerdown');
+  touch('pointerup');
+  pinned.click();
+  check(opened?.[0] === 'pinned', 'a subsequent tap opens the chat');
+  key(pinned, 'F10', true);
+  check(find('[role=menu]:popover-open'), 'keyboard menu');
+  click('Rename');
+  check(find('dialog:modal') && !find(':popover-open') && !field('Folder name') &&
+    document.activeElement === field('Title'), 'dedicated rename modal');
   field('Title').value = '  Itinerary  ';
-  field('Folder name').value = 'School';
   listener(state, 'activity');
   click('Save');
   await Promise.resolve();
-  check(sessions[2].title === 'Itinerary' && sessions[2].folder === 'School', 'rename and move');
+  check(sessions[2].title === 'Itinerary' && sessions[2].folder === 'Travel', 'rename only');
   const action = async label => {
-    click('Options for Itinerary');
+    key(chatLink(), 'ContextMenu');
     click(label);
     await Promise.resolve();
   };
+  await action('Move to folder');
+  check(find('dialog:modal') && !field('Title') && field('Folder name').list.options.length, 'folder chooser');
+  field('Folder name').value = 'School';
+  click('Save');
+  await Promise.resolve();
+  check(sessions[2].folder === 'School', 'create folder and move');
   await action('Unpin');
   await action('Mark unread');
   check(sessions[2].unread === true && !sessions[2].pinned, 'pin and read state');
   await action('Snooze');
+  check(find('dialog:modal') && field('Snooze for') && !field('Title'), 'snooze duration modal');
+  find('dialog form').requestSubmit();
+  await Promise.resolve();
   check(sessions[2].snooze > Date.now() / 1000, 'snooze');
   click('Snoozed');
   await action('Unsnooze');
   click('Open');
   await action('Close conversation');
-  check(sessions[2].closed && !field('Options for Itinerary'), 'close conversation');
+  check(sessions[2].closed && !chatLink(), 'close conversation');
   click('Closed');
   await action('Reopen');
   check(!sessions[2].closed, 'reopen');
@@ -190,10 +272,8 @@ async function exercise(nav, sessions) {
   const advanced = field('Search scope').closest('details');
   check(advanced && !advanced.open && advanced.querySelector('summary').textContent === 'Advanced search' &&
     advanced.contains(field('Filter conversations')) && advanced.contains(field('Folder')), 'collapsed options');
-  click('Options for Itinerary');
-  click('Search here');
+  await action('Search here');
   check(advanced.open && field('Search scope').value === 'session', 'show selected scope');
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const type = text => {
     input.value = text;
     input.dispatchEvent(new Event('input'));
@@ -263,6 +343,20 @@ async function exercise(nav, sessions) {
   field('Clear search').focus();
   click('Clear search');
   check(document.activeElement === input, 'clear restores focus');
+  click('Open');
+  const statusSearch = search('status');
+  statusSearch.resolve({sessions:[{...state.current, closed:true}, {id:'awake', snooze:Date.now()/1000 + 60},
+    {id:'asleep', threadId:'102', discordArchived:true}, {id:'unknown', threadId:'104'}],
+    matches:[{session:'asleep', id:'match', text:'status'}]});
+  await Promise.resolve();
+  click('Closed');
+  check(find('a[href$=latest]') && root.querySelectorAll('a').length === 1, 'search response supersedes open snapshot');
+  click('Snoozed');
+  check(find('a[href$=awake]') && root.querySelectorAll('a').length === 1, 'snoozed search ignores Open');
+  click('Discord archived');
+  check(find('.nav-snippet') && root.querySelectorAll('a').length === 2 &&
+    root.innerText.includes('Discord archive status unavailable'), 'partial archived search includes verified hits');
+  click('Clear search');
   const pending = search('early');
   type('later');
   pending.resolve({ sessions: [{id: 'stale'}], matches: [] });
@@ -281,10 +375,9 @@ async function exercise(nav, sessions) {
   type('');
   sessions[2].title = 'International trip '.repeat(12);
   listener(state, 'sessions');
-  const more = field('Options for ' + sessions[2].title);
-  more.focus();
+  chatLink().focus();
   listener(state, 'activity');
-  check(document.activeElement.getAttribute('aria-label') === more.getAttribute('aria-label'), 'retain focus');
+  check(document.activeElement === chatLink(), 'retain focus');
   state.activity.sessions.latest = { running: true, status: 'working',
     agents: [{status:'running'}, {status:'queued'}, {status:'completed'}],
     processes: [{status:'working'}, {status:'starting'}, {status:'exited'}] };
@@ -313,6 +406,24 @@ async function exercise(nav, sessions) {
   check(!field('Main agent working') && field('Needs input') &&
     find('[aria-current]').closest('.nav-row').querySelectorAll('.nav-indicator svg').length === 2,
     'waiting is not typing, finished work has no badges');
+  const request = find('.nav-request');
+  check(request?.offsetWidth && request.textContent.includes('Review approval') &&
+    getComputedStyle(request.closest('.nav-row')).boxShadow !== 'none', 'distinct approval action');
+  request.focus();
+  request.click();
+  check(requested === 'latest', 'route approval to its chat');
+  state.activity.sessions = {closed:{requests:[{kind:'clarify'}]}, pinned:{status:'waiting', requests:null}};
+  listener(state, 'activity');
+  check(document.activeElement === find('a[aria-current]'), 'resolved request restores focus to its chat');
+  change('Filter conversations', 'requests');
+  check(root.querySelectorAll('.nav-row').length === 2 && find('a[title=closed]') && find('a[href$=pinned]'),
+    'needs input includes unattached waiting and closed chats');
+  click('Answer question');
+  check(requested === 'closed', 'route a question in another chat');
+  state.activity.stale = true;
+  listener(state, 'activity');
+  check(!find('.nav-request') && !find('.nav-link'), 'stale requests are not actionable');
+  change('Filter conversations', '');
   const idle = {running:false, status:'idle', agents:[], processes:[], requests:[]};
   const refresh = work => {
     state.activity = {sessions:{latest:work}};
@@ -343,13 +454,13 @@ async function exercise(nav, sessions) {
   Date.now = () => originalNow() + 60000;
   listener(state, 'sessions');
   check(field('Activity stale') && !field('Main agent working'), 'expired work is not live');
+  totals(5, 6, '?', '?', '?');
   Date.now = originalNow;
   delete state.current.firstUnreadId;
   refresh(idle);
   let copied;
   Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { copied = text; } } });
-  click('Options for ' + sessions[2].title);
-  click('Copy link');
+  await action('Copy link');
   await Promise.resolve();
   check(copied === 'https://clients.invalid/api/plugins/hermes-clients/ui/workspace.html#session=pinned', 'session deep link');
   find('[aria-current]').closest('.nav-row').querySelector('.nav-unread').click();
@@ -368,10 +479,12 @@ async function exercise(nav, sessions) {
     'envelope opens supplied first unread without fetching history');
   let finish;
   ctx.meta = () => new Promise(resolve => { finish = resolve; });
-  click('Options for ' + sessions[2].title);
-  click('Pin');
+  await action('Rename');
+  field('Title').value = 'In flight';
+  click('Save');
   find('.nav-dialog [aria-label=Close]').click();
-  click('Options for ' + state.current.title);
+  key(find('[aria-current]'), 'F2');
+  check(field('Title').value === state.current.title, 'F2 renames the focused chat');
   finish();
   await Promise.resolve();
   check(find('dialog[open]'), 'late save should not close another editor');
@@ -382,8 +495,8 @@ async function exercise(nav, sessions) {
   await Promise.resolve();
   state.sessions[0] = { ...original, title: 'Revised' };
   listener(state, 'sessions');
-  check(field('Options for Revised'), 'fresh metadata in server search results');
-  click('Options for Revised');
+  check(find('a[title=Revised]'), 'fresh metadata in server search results');
+  key(find('a[title=Revised]'), 'F2');
   field('Title').value = '    ';
   click('Save');
   check(find('[role=alert]').textContent.includes('title'), 'reject blank titles');

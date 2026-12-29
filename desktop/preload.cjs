@@ -13,7 +13,7 @@ if (dev) ipcRenderer.on('bridge:css', () => {
 if (process.isMainFrame && location.href.split('#', 1)[0] === 'bridge://app/workspace.html') {
   // Do not expose a command API or accept IDs supplied by the page.
   document.addEventListener('DOMContentLoaded', () => {
-    for (const id of ['settings', 'activity', 'downloads', 'pin', 'quit']) {
+    for (const id of ['settings', 'activity', 'pin', 'quit']) {
       document.getElementById(`desktop-${id}`)?.addEventListener('click', event => {
         if (event.isTrusted && event.currentTarget.closest('#desktop-actions:popover-open')) {
           ipcRenderer.send('bridge:menu', id);
