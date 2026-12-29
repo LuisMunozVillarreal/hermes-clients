@@ -19,6 +19,7 @@ onFlowComplete:
     direction: UP
 - tapOn:
     id: btn_sync
+    waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
     visible: "(?s).*Waiting to retry.*"
     timeout: 30000

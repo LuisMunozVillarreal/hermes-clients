@@ -25,6 +25,7 @@ appId: com.lm3labs.hermesbridge.ci
     direction: DOWN
 - tapOn:
     id: btn_save
+    waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
     visible: "Configuration saved.*"
     timeout: 30000

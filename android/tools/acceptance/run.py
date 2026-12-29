@@ -1,6 +1,6 @@
 """Installed-APK acceptance. Run only on a fresh disposable Android emulator."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import vpn
 import json
@@ -15,7 +15,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from evidence import (assert_archive, assert_no_uploads, assert_emulator,
+from evidence import (timed, assert_archive, assert_no_uploads, assert_emulator,
                       assert_cancelled_ui, SMS_ADDRESS, SMS_BODY, CANCEL_SMS_BODY)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,13 +56,24 @@ def verify_video(folder, bounded=False):
     return {'file': destination.name, 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(), **probe}
 
 
-def finish_video(folder, result, future=None):
+def timed_video(folder, started, seconds):
+    # End at actual completion (including queue time), not the later drain.
+    try:
+        with timed(seconds, 'video'):
+            return verify_video(folder, bounded=True)
+    finally:
+        seconds['total'] = time.monotonic() - started
+
+
+def finish_video(folder, result, future=None, seconds=None):
     # Only the device thread updates results. A pending video is never a pass.
     try:
         result['video'] = future.result() if future is not None else verify_video(folder)
         result['passed'] = 'error' not in result
     except Exception as error:
         result.update(passed=False, video_error=str(error))
+    if seconds is not None:
+        result['timings_seconds'] = seconds
     try:
         (folder / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     except OSError as error:
@@ -87,8 +98,12 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
     result = {'journey': name, 'expected_failure_probe': expected_failure, 'passed': False}
     try:
         start = len(events()) if name == '04-sync' else 0
+        # In 2.12.0 AndroidDriver installs missing APKs even with false, but
+        # true uninstalls both on close. Retain them from the first flow,
+        # including the probe whose expected assertion exits nonzero.
+        driver = ['--reinstall-driver=false'] if os.environ.get('GITHUB_ACTIONS') == 'true' else []
         with (folder / 'maestro.log').open('w') as log:
-            process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
+            process = subprocess.run(['maestro', 'test', *driver, '--format', 'junit', '--output', str(folder / 'junit.xml'),
                 '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
                 str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
                 stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
@@ -229,6 +244,7 @@ JOURNEYS = {None: SETUP + SYNC + (PROBE,), 'setup': SETUP,
 
 
 def main():
+    started = time.monotonic()
     shard = os.environ.get('BRIDGE_SHARD')
     if shard not in JOURNEYS:
         raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for local journeys')
@@ -245,16 +261,23 @@ def main():
     results = []
     checks = {}
     pending = []
-
-    def defer_video(folder, result):
-        assert worker is not None
-        pending.append((folder, result, worker.submit(verify_video, folder, bounded=True)))
+    stages = {'device_setup': time.monotonic() - started}
 
     def drain():
-        while pending:
-            finish_video(*pending.pop(0))
+        if pending:
+            with timed(stages, 'video_drain'):
+                while pending:
+                    finish_video(*pending.pop(0))
 
     def record(name, expected_failure=False, *, checkpoint=False):
+        flow_start = time.monotonic()
+
+        def defer_video(folder, result):
+            assert worker is not None
+            seconds = {'maestro': time.monotonic() - flow_start}
+            future = worker.submit(timed_video, folder, flow_start, seconds)
+            pending.append((folder, result, future, seconds))
+
         result = journey(name, token, expected_failure, defer_video=defer_video if worker else None)
         results.append(result)
         if checkpoint:
@@ -262,31 +285,40 @@ def main():
         return result
 
     def no_upload_journey(name):
-        start = len(events())
-        record(name)
-        assert_no_uploads(events()[start:])
+        with timed(stages, 'setup'):
+            start = len(events())
+            record(name)
+            assert_no_uploads(events()[start:])
 
     try:
         background = os.environ.get('GITHUB_ACTIONS') == 'true'
         if background:
             # Never attribute an earlier run's JUnit, MP4 or result to this shard.
             (OUT / 'journeys').mkdir()
+            installed = subprocess.check_output(
+                ['adb', 'shell', 'pm', 'list', 'packages', 'dev.mobile.maestro'], text=True)
+            assert not installed.strip(), 'Refusing preinstalled Maestro packages on CI emulator'
         with (
             (ThreadPoolExecutor(max_workers=1) if background else nullcontext()) as worker,
-            receiver(token),
+            ExitStack() as stack,
         ):
+            with timed(stages, 'receiver_start'):
+                stack.enter_context(receiver(token))
+            stack.callback(drain)  # Account for pending work even on a guard failure.
             upgrade = shard in (None, 'setup')
             if upgrade:
-                run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
+                with timed(stages, 'baseline_install'):
+                    run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
                 no_upload_journey('01-configuration')
             # Replace the baseline in place only for the upgrade test. Otherwise
             # refuse an existing installation, including any retained app data.
-            run('adb', 'install', '-r' if upgrade else '-R', '-g', str(OUT / 'apk/tested.apk'))
-            # Verify the bytes on the device match the APK we publish.
-            remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', PACKAGE], text=True).strip().removeprefix('package:')
-            run('adb', 'pull', remote, str(STATE / 'installed.apk'))
-            assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
-            checks['installed_apk_hash_matches'] = True
+            with timed(stages, 'tested_install_and_verify'):
+                run('adb', 'install', '-r' if upgrade else '-R', '-g', str(OUT / 'apk/tested.apk'))
+                # Verify the bytes on the device match the APK we publish.
+                remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', PACKAGE], text=True).strip().removeprefix('package:')
+                run('adb', 'pull', remote, str(STATE / 'installed.apk'))
+                assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
+                checks['installed_apk_hash_matches'] = True
             if upgrade:
                 for name in SETUP[1:]:
                     start = len(events())
@@ -302,11 +334,14 @@ def main():
                 checks['bootstrap_no_upload'] = True
 
             if shard in (None, 'sync'):
-                checks.update(run_sync(record))
+                with timed(stages, 'sync'):
+                    checks.update(run_sync(record))
             if shard in (None, 'probe'):
-                record(PROBE, expected_failure=True)
+                with timed(stages, 'probe'):
+                    record(PROBE, expected_failure=True)
             if shard == 'probe':
-                checks.update(vpn.run_vpn(STATE, token, results, journey, events))
+                with timed(stages, 'vpn'):
+                    checks.update(vpn.run_vpn(STATE, record, events))
             drain()
             assert tuple(r['journey'] for r in results) == JOURNEYS[shard], 'Unexpected journey sequence'
             assert all(r['passed'] for r in results), 'One or more journeys failed'
@@ -317,8 +352,11 @@ def main():
         (OUT / 'receiver-requests.json').write_text(json.dumps(events(), indent=2) + '\n')
         # Fresh synthetic emulator diagnostics include adb/ANR/low-memory
         # evidence, but never the runner's environment or private receiver files.
-        with (OUT / 'android-diagnostics.log').open('w') as log:
+        with timed(stages, 'diagnostics'), (OUT / 'android-diagnostics.log').open('w') as log:
             subprocess.run(['adb', 'logcat', '-d', '-b', 'all'], stdout=log, stderr=subprocess.STDOUT, timeout=30)
+        if background:
+            stages['total'] = time.monotonic() - started
+            (OUT / 'timings.json').write_text(json.dumps({'stages_seconds': stages}, indent=2) + '\n')
 
 
 if __name__ == '__main__':

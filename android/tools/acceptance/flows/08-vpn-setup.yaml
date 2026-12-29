@@ -63,6 +63,7 @@ onFlowComplete:
     direction: DOWN
 - tapOn:
     id: btn_save
+    waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
     visible: "Configuration saved. The bearer token remains encrypted.*"
     timeout: 90000

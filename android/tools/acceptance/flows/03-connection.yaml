@@ -13,6 +13,7 @@ onFlowComplete:
     id: open_receiver
 - tapOn:
     id: btn_test
+    waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
     visible: "Connection test passed.*"
     timeout: 30000

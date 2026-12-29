@@ -58,6 +58,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: android
+          # Sandbox shares the emulator client environment without its generated CA.
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB_INSTANCE: lintSandboxDebug
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -105,7 +109,11 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ matrix.shard != 'setup' }}
+          # Only the ordinary assembly job seeds this cache, never a disposable CA build.
+          cache-read-only: true
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: android
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB_INSTANCE: assembleEmulatorDebug
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -113,6 +121,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'setup' }}
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -126,7 +136,8 @@ jobs:
             sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           fi
           df -h "$HOME"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: maestro
         with:
           path: ${{ runner.temp }}/maestro.zip
           key: maestro-2.12.0-a6044a84542f522f
@@ -135,6 +146,7 @@ jobs:
         run: |
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
           mkdir "$RUNNER_TEMP/bridge-prepare"
+          date +%s > "$RUNNER_TEMP/bridge-prepare/start"
           bash tools/acceptance/ci-prepare.sh > "$RUNNER_TEMP/bridge-prepare/log" 2>&1 < /dev/null &
       - name: Run recorded installed-APK journeys
         uses: reactivecircus/android-emulator-runner@v2
@@ -150,9 +162,34 @@ jobs:
           force-avd-creation: true
           emulator-boot-timeout: 240
           disk-size: 2048M
-          emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -no-snapshot -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: bash tools/acceptance/ci-run.sh
+          script: |
+            date +%s > "$RUNNER_TEMP/bridge-prepare/ready"
+            bash tools/acceptance/ci-run.sh
+      - name: Report overlapping APK preparation and emulator startup
+        if: always()
+        run: |
+          state="$RUNNER_TEMP/bridge-prepare"
+          [[ -f "$state/start" ]] || exit 0
+          start=$(<"$state/start")
+          if [[ -f "$state/ready" ]]; then
+            ready=$(<"$state/ready")
+            echo "Emulator ready including SDK setup and boot: $((ready - start))s"
+          fi
+          if [[ -f "$state/status" ]]; then
+            done_at=$(stat -c %Y "$state/status")
+            echo "APK builds and tools complete: $((done_at - start))s"
+            if [[ -n ${ready:-} ]]; then
+              echo "Preparation remaining at emulator readiness: $((done_at > ready ? done_at - ready : 0))s"
+            fi
+            grep -E '^BUILD (SUCCESSFUL|FAILED) in |^[0-9]+ actionable tasks:' "$state/log" || true
+          fi
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'setup' && steps.maestro.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/maestro.zip
+          key: ${{ steps.maestro.outputs.cache-primary-key }}
       - name: Publish exact APKs and identity (seven days)
         if: always()
         uses: actions/upload-artifact@v4

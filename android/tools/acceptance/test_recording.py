@@ -84,6 +84,9 @@ class RecordingPipelineTests(unittest.TestCase):
         self.requests = []
         self.bad_video = None
         self.failed_flow = None
+        self.drivers = set()
+        self.driver_installs = []
+        self.maestro_commands = []
         self.real_run = subprocess.run
         self.enterContext(patch.dict(os.environ, BRIDGE_SHARD='setup', GITHUB_ACTIONS='true'))
         self.enterContext(patch.object(acceptance, 'OUT', self.root))
@@ -94,13 +97,24 @@ class RecordingPipelineTests(unittest.TestCase):
 
     def execute(self, args, **kwargs):
         if args[0] == 'adb':
+            if args[1:] == ['shell', 'pm', 'list', 'packages', 'dev.mobile.maestro']:
+                return subprocess.CompletedProcess(args, 0, stdout=''.join(f'package:{p}\n' for p in self.drivers))
             if args[1] == 'pull':
                 Path(args[-1]).write_bytes(b'tested')
             output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123'}
             return subprocess.CompletedProcess(args, 0, stdout=output.get(args[2] if args[1] == 'shell' else args[1]))
         if args[0] == 'maestro':
             report = Path(args[args.index('--output') + 1])
-            if report.parent.name in ('02-upgrade', '04-sync'):
+            self.maestro_commands.append(args)
+            # 2.12.0 installs missing APKs even with reinstall disabled.
+            # Default close() removes both, so a later flag alone cannot reuse them.
+            for package in ('dev.mobile.maestro', 'dev.mobile.maestro.test'):
+                if package not in self.drivers:
+                    self.driver_installs.append((report.parent.name, package))
+                    self.drivers.add(package)
+            if '--reinstall-driver=false' not in args:
+                self.drivers.clear()
+            if report.parent.name in ('02-upgrade', '04-sync', '08-vpn-setup'):
                 self.assertTrue(self.started.wait(5))
                 self.next_flow.set()
             trace = {
@@ -113,6 +127,10 @@ class RecordingPipelineTests(unittest.TestCase):
             recordings = Path(args[args.index('--test-output-dir') + 1])
             recordings.mkdir()
             shutil.copyfile(self.video, recordings / 'recording.mp4')
+            if report.parent.name == acceptance.PROBE:
+                report.write_text('<testsuite><testcase><failure>RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL'
+                                  '</failure></testcase></testsuite>')
+                return subprocess.CompletedProcess(args, 1)
             return subprocess.CompletedProcess(args, int(report.parent.name == self.failed_flow))
         self.workers.add(threading.current_thread())
         if threading.current_thread() is not threading.main_thread():
@@ -146,10 +164,60 @@ class RecordingPipelineTests(unittest.TestCase):
         self.assertEqual([row['journey'] for row in rows], list(acceptance.SETUP))
         self.assertTrue(all(row['passed'] and row['video'] for row in rows))
 
+    def test_actions_installs_driver_pair_once(self):
+        acceptance.main()
+        self.assertEqual(self.driver_installs, [('01-configuration', 'dev.mobile.maestro'),
+                                               ('01-configuration', 'dev.mobile.maestro.test')])
+        self.assertTrue(all(cmd[:3] == ['maestro', 'test', '--reinstall-driver=false']
+                            for cmd in self.maestro_commands))
+
+    def test_actions_refuses_preexisting_driver_before_any_flow(self):
+        self.drivers.add('dev.mobile.maestro.test')
+        with self.assertRaisesRegex(AssertionError, 'preinstalled Maestro'):
+            acceptance.main()
+        self.assertFalse(self.maestro_commands)
+
+    def test_probe_retains_driver_and_vpn_guard_drains_pending_videos(self):
+        os.environ['BRIDGE_SHARD'] = 'probe'
+        self.bad_video = '08-vpn-setup'
+        traffic = iter([(0, 0), (1, 0), (1, 0), (1, 0)])
+        with (patch.object(acceptance.vpn, 'peers', return_value=nullcontext(('config', traffic.__next__))),
+              patch.object(acceptance.vpn, 'cmd', return_value=''),
+              self.assertRaisesRegex(AssertionError, 'No inbound traffic')):
+            acceptance.main()
+        probe, setup, connection = self.summary()
+        self.assertTrue(probe['passed'] and probe['expected_failure_probe'])
+        self.assertEqual(self.driver_installs, [(acceptance.PROBE, 'dev.mobile.maestro'),
+                                               (acceptance.PROBE, 'dev.mobile.maestro.test')])
+        self.assertIn('decoder failed', setup['video_error'])
+        self.assertFalse(setup['passed'])
+        self.assertTrue(connection['passed'] and connection['video'])
+        self.assertNotIn(threading.main_thread(), self.workers)
+        self.assertEqual(len(self.workers), 1)
+
+    def test_actions_times_journeys_and_stages_on_failure(self):
+        self.bad_video = '02-upgrade'
+        with self.assertRaisesRegex(AssertionError, 'One or more journeys failed'):
+            acceptance.main()
+        for row in self.summary():
+            self.assertIn('timings_seconds', row)
+            times = row['timings_seconds']
+            self.assertGreater(times['maestro'], 0)
+            self.assertGreater(times['video'], 0)
+            self.assertGreaterEqual(times['total'], times['maestro'] + times['video'])
+        stages = json.loads((self.root / 'timings.json').read_text())['stages_seconds']
+        for stage in ('receiver_start', 'baseline_install', 'tested_install_and_verify', 'setup',
+                      'video_drain', 'diagnostics'):
+            self.assertGreater(stages[stage], 0)
+            self.assertGreaterEqual(stages['total'], stages[stage])
+
     def test_local_shard_stays_serial(self):
         os.environ.pop('GITHUB_ACTIONS')
         acceptance.main()
         self.assertEqual(self.workers, {threading.main_thread()})
+        self.assertFalse((self.root / 'timings.json').exists())
+        self.assertTrue(all('timings_seconds' not in row for row in self.summary()))
+        self.assertTrue(all('--reinstall-driver=false' not in cmd for cmd in self.maestro_commands))
         self.assertTrue(all(row['passed'] and row['video'] for row in self.summary()))
 
     def test_worker_error_fails_gate_and_preserves_later_evidence(self):

@@ -1,11 +1,22 @@
 """Assertions against the real isolated receiver's durable SQLite archive."""
+from contextlib import contextmanager
 import json
+import time
 import sqlite3
 import xml.etree.ElementTree as ET
 
 CANCEL_SMS_BODY = 'Hermes synthetic pending cancellation message'
 SMS_BODY = 'Hermes synthetic acceptance message'
 SMS_ADDRESS = '15555550123'
+
+
+@contextmanager
+def timed(seconds, stage):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        seconds[stage] = seconds.get(stage, 0.0) + (time.monotonic() - start)
 
 
 def assert_emulator(serial, qemu):

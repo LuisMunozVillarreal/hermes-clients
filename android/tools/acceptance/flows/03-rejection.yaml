@@ -82,6 +82,7 @@ onFlowComplete:
     text: '(?s)https://10\.0\.2\.2:8443.*Stored and encrypted.*'
 - tapOn:
     id: btn_test
+    waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
     visible:
       id: tv_settings_feedback

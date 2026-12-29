@@ -60,8 +60,9 @@ class ShardTests(unittest.TestCase):
                                          'status': 200, 'phase': (root / 'phase').read_text()})
                     return {'journey': name, 'passed': True, 'expected_failure_probe': expected_failure}
 
-                def vpn_suite(state, token, results, journey, events):
-                    results.extend(journey(name, token) for name in acceptance.vpn.JOURNEYS)
+                def vpn_suite(state, record, events):
+                    for name in acceptance.vpn.JOURNEYS:
+                        record(name)
                     return {'verified_call_and_sms': True}
 
                 with (patch.object(acceptance.vpn, 'run_vpn', vpn_suite), patch.dict(os.environ), patch.object(acceptance, 'OUT', root),
@@ -74,6 +75,7 @@ class ShardTests(unittest.TestCase):
                       patch.object(acceptance, 'journey', flow),
                       patch.object(acceptance, 'finish_cancellation', return_value={}) as cancel,
                       patch.object(acceptance, 'assert_archive', return_value={}) as archive):
+                    os.environ.pop('GITHUB_ACTIONS', None)
                     os.environ.pop('BRIDGE_SHARD', None)
                     if shard is not None:
                         os.environ['BRIDGE_SHARD'] = shard
