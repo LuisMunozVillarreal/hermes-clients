@@ -1,4 +1,4 @@
-"""Real receiver with test-only request counters and a controllable identity delay.
+"""Real receiver with test-only request counters and controlled upload failure and identity delay.
 
 The control is a host filesystem flag, never an unauthenticated HTTP endpoint.
 No bearer value, request body, or production data is logged.
@@ -36,6 +36,15 @@ async def app(scope, receive, send):
                 log.write(json.dumps({'path': path, 'status': message['status'], 'phase': phase}) + '\n')
         await send(message)
 
+    if phase == '04-sync' and path == '/batches' and scope['method'] == 'POST':
+        try:
+            (state / 'fail-first-upload').unlink()  # Only one request can consume the flag.
+        except FileNotFoundError:
+            pass
+        else:
+            await counted_send({'type': 'http.response.start', 'status': 503})
+            await counted_send({'type': 'http.response.body', 'body': b''})
+            return
     await receiver(scope, receive, counted_send)
     if held:
         # Completion is distinct from entering the hold or merely deleting its flag.

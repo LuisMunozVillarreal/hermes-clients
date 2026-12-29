@@ -18,8 +18,11 @@ onFlowComplete:
 - tapOn:
     id: btn_sync
 - extendedWaitUntil:
+    visible: "(?s).*Waiting to retry.*"
+    timeout: 30000
+- extendedWaitUntil:
     visible: ".*Sync completed successfully.*"
-    timeout: 60000
+    timeout: 90000
 - assertNotVisible:
     id: progress_sync
 - tapOn: "History"
