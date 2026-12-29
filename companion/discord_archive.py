@@ -16,7 +16,8 @@ def _channels(adapter, known, ignored):
     allowed = set(adapter._get_allowed_channels())
     if "*" in ignored:
         return {}
-    if not allowed or "*" in allowed:
+    unrestricted = not allowed or "*" in allowed
+    if unrestricted:
         allowed.update(adapter._discord_free_response_channels())
         # A restart evicts archived threads from the gateway cache. Use
         # persisted parents as hints, never as authority to bypass a list.
@@ -34,14 +35,31 @@ def _channels(adapter, known, ignored):
         if home:
             allowed.add(str(home.chat_id))
     channels = {}
+    guilds = {}
     for key in sorted(allowed - ignored):
         if not re.fullmatch(r"[1-9][0-9]{0,19}", key):
             continue
         channel = client.get_channel(int(key))
-        if (channel and str(channel.id) == key and hasattr(channel, "archived_threads")
-                and not {channel.name, "#" + channel.name} & ignored):
+        if channel and str(channel.id) == key and hasattr(channel, "guild"):
             channels[channel.id] = channel
-    return channels
+            guilds[channel.guild.id] = channel.guild
+    # Parent IDs can be missing from older history. Discover sibling channels
+    # only in the workspace's own guilds, not every server the bot has joined.
+    if unrestricted:
+        for guild in guilds.values():
+            for channel in getattr(guild, "channels", ()):
+                channels[channel.id] = channel
+    readable = {}
+    for channel in channels.values():
+        if not hasattr(channel, "archived_threads") or {str(channel.id), channel.name, "#" + channel.name} & ignored:
+            continue
+        member = getattr(channel.guild, "me", None)
+        if member and hasattr(channel, "permissions_for"):
+            permissions = channel.permissions_for(member)
+            if not permissions.view_channel or not permissions.read_message_history:
+                continue
+        readable[channel.id] = channel
+    return readable
 
 
 async def _archived(channel):
