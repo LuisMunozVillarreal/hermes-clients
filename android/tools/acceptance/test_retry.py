@@ -50,6 +50,13 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(requests=requests), self.assertRaises(AssertionError):
                 acceptance.assert_automatic_retry(requests)
 
+    def test_sync_launches_target_app_home_not_android_launcher_home(self):
+        for journey in ('04-sync', '10-vpn-sync', '11-existing-vpn'):
+            with self.subTest(journey=journey):
+                flow = Path(__file__).with_name('flows').joinpath(f'{journey}.yaml').read_text()
+                first_tap = flow.split('- launchApp:', 1)[1].split('- tapOn:', 1)[1].split('\n-', 1)[0]
+                self.assertIn('id: nav_overview', first_tap)
+
     def test_maestro_waits_for_retry_then_success_without_another_tap(self):
         flow = Path(__file__).with_name('flows').joinpath('04-sync.yaml').read_text()
         sync = flow.split('- tapOn:\n    id: btn_sync', 1)[1]

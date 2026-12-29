@@ -9,7 +9,9 @@ onFlowComplete:
       all: deny
       android.permission.READ_SMS: allow
       android.permission.POST_NOTIFICATIONS: allow
-- tapOn: "Home"
+- tapOn:
+    id: nav_overview
+    text: "Home"
 - scrollUntilVisible:
     timeout: 60000
     element:
