@@ -134,7 +134,8 @@
   -webkit-touch-callout: none;
   gap: .6rem;
 }
-#navigation .nav-text { min-width: 0; display: grid; flex: 1; gap: .12rem; }
+/* Wrap activity badges before squeezing the title into a few characters. */
+#navigation .nav-text { min-width: 0; display: grid; flex: 1 0 min(6em, 55%); gap: .12rem; }
 #navigation .nav-platform { color: var(--muted); display: flex; }
 #navigation [aria-current] .nav-platform { color: var(--teal); }
 #navigation .nav-link bdi {

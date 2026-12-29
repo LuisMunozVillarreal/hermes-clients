@@ -127,6 +127,42 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["bookmarks"], [first])
         self.assertEqual((item["unread"], item["firstUnreadId"], item["lastId"]), (2, first, last))
 
+    async def test_discord_title_and_parent_lookup_follow_grouped_thread(self):
+        from tests.fixtures.storage_seed import seed_session
+
+        seed_session(self.store, "first", "discord", thread_id="111", origin={
+            "parent_chat_id": "88", "chat_name": "Server / #general / Hermes",
+            "auto_thread_initial_name": "Hermes", "auto_thread_created": True,
+        }, title="Save the report")
+        seed_session(self.store, "second", "discord", thread_id="111", origin={
+            "chat_name": "Server / #general / Hermes",
+        })
+        seed_session(self.store, "separate", "discord", thread_id="112", origin={
+            "chat_name": "Server / #general / Design / notes",
+        })
+        seed_session(self.store, "third", "discord", thread_id="113", title="Updated title", origin={
+            "chat_name": "Server / #general / Voice input", "auto_thread_initial_name": "Voice input",
+            "auto_thread_created": True,
+        })
+        lookup = AsyncMock(return_value={"111": True, "112": False})
+        with patch.object(self.history_api._discord, "statuses", lookup), patch.object(
+                self.history_api._discord, "names", {}, create=True) as names:
+            rows = {s["threadId"]: s for s in (await self.history_api.sessions())["sessions"]}
+            self.assertEqual(rows["111"]["title"], "Save the report")
+            self.assertEqual(rows["112"]["title"], "Design / notes")
+            self.assertEqual(rows["113"]["title"], "Updated title")
+            self.assertEqual(lookup.await_args_list[-1].args[0]["111"], "88")
+            names["111"] = "Report / January"
+            match, = (await self.history_api.sessions("january", "title"))["sessions"]
+            self.assertEqual(match["title"], "Report / January")
+            await self.history_api.meta("first", {"title": "My title"})
+            item, = (await self.history_api.sessions(session="second"))["sessions"]
+            self.assertEqual(item["title"], "My title")
+            await self.history_api.meta("first", {"title": ""})
+            names["111"] = "Hermes"
+            item, = (await self.history_api.sessions(session="second"))["sessions"]
+            self.assertEqual(item["title"], "Save the report")
+
     async def test_discord_status_is_independent_of_closed_and_missing_is_unknown(self):
         from gateway.config import Platform
         from tests.fixtures.storage_seed import seed_session

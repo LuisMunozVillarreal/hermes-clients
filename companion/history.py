@@ -195,6 +195,38 @@ class _Chat:
                 self.aliases.update(entry.lineage_ids)
                 self.aliases.add(entry.lineage_root_id)
 
+    @property
+    def discord_parent(self):
+        # Newer generations can lack routing metadata that the starter has.
+        for entry in self.entries:
+            parent = str((entry.session.origin or {}).get("parent_chat_id") or "")
+            if re.fullmatch(r"[1-9][0-9]{0,19}", parent) and parent != self.thread_id:
+                return parent
+        return None
+
+    def discord_title(self, live):
+        # Auto-thread names are captured before the conversation is titled.
+        # Prefer the current Discord name; never replace a title with a stub.
+        def useful(name):
+            return isinstance(name, str) and name.strip().casefold() not in ("", "hermes")
+
+        if useful(live):
+            return live
+        initial = None
+        for entry in self.entries:
+            row = entry.session
+            origin = row.origin or {}
+            path = origin.get("chat_name") or row.display_name
+            if isinstance(path, str):
+                name = path.split(" / ", 2)[-1].strip()
+                if useful(name) and name != origin.get("auto_thread_initial_name"):
+                    return name
+                if useful(name) and not initial:
+                    initial = name
+            if useful(row.title):
+                return row.title
+        return initial
+
     def state(self, states):
         # Before grouping, each generation could have its own marks. Keep
         # all marks and prefer the newest explicit setting for scalar fields.
@@ -246,6 +278,7 @@ class History:
         )
 
     async def close(self):
+        await self._discord.close()
         self._db.close()
 
     async def sessions(self, query="", scope="all", session=""):
@@ -253,7 +286,8 @@ class History:
             raise ValueError("Invalid search.")
         needle = query.strip().casefold()
         rows = await self._rows()
-        archive = await self._discord.statuses({chat.thread_id for chat in rows if chat.thread_id})
+        parents = {chat.thread_id: chat.discord_parent for chat in rows if chat.thread_id}
+        archive = await self._discord.statuses(parents)
         states = {
             key: json.loads(value) for key, value in self._db.execute("SELECT root, state FROM metadata")
         }
@@ -270,9 +304,10 @@ class History:
                 item["threadId"] = chat.thread_id
                 if chat.thread_id in archive:
                     item["discordArchived"] = archive[chat.thread_id]
-                name = (row.session.origin or {}).get("chat_name") or row.session.display_name
-                if isinstance(name, str) and name.strip() and not state.get("title"):
-                    item["title"] = self._scrub(name.rsplit(" / ", 1)[-1]).strip() or chat.tip
+                if not state.get("title"):
+                    name = chat.discord_title(self._discord.names.get(chat.thread_id))
+                    if name:
+                        item["title"] = self._scrub(name).strip() or item["title"]
             if (not row.session.title and not state.get("title") and row.preview
                     and item["title"] == self._scrub(row.preview).strip()):
                 prefix = row.preview.removesuffix("...").strip()
