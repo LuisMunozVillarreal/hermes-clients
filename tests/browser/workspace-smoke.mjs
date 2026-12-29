@@ -36,10 +36,18 @@ async function client(width) {
     await page.click('#archive');
     assert.equal(await page.evaluate(() => window.archiveOpened), true);
   }
+  await showFixtureThread(page);
   await page.locator('.nav-row a').first().click();
   await page.locator('#transcript strong').filter({hasText:'coastal route'}).first().waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   return page;
+}
+async function showFixtureThread(page) {
+  // The isolated gateway has no Discord connection to confirm the thread is open.
+  await page.locator('.nav-advanced summary').click();
+  assert.equal(await page.locator('.nav-tabs [aria-pressed=true]').textContent(), 'Open');
+  await page.getByRole('button', {name:'All', exact:true}).click();
+  await page.locator('.nav-advanced summary').click();
 }
 try {
   const desktop = await client(1200);
@@ -90,6 +98,7 @@ try {
   await desktop.waitForFunction(() => !document.getElementById('voice-silence').disabled);
   assert.equal(await silence.inputValue(), '5');
   await desktop.click('#preferences button[aria-label=Close]');
+  await showFixtureThread(desktop);
   await desktop.locator('.nav-row a').first().click();
   await desktop.locator('#transcript strong').filter({hasText:'coastal route'}).first().waitFor();
   const mobile = await client(375);
