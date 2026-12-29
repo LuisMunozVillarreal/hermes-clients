@@ -35,15 +35,17 @@ onFlowComplete:
     direction: DOWN
 - scrollUntilVisible:
     element:
-      id: edit_base_origin
-      text: 'https://10\.0\.2\.2:8443/archive'
+      id: settings_cancel_edit
     direction: UP
-# Correct the address in place. This synthetic token passes local syntax checks
-# but cannot match the fixture's randomly generated hexadecimal token.
+# Reopen the saved origin instead of relying on the cursor position for eraseText.
 - tapOn:
+    id: settings_cancel_edit
+- tapOn: "Discard"
+- tapOn:
+    id: receiver_edit
+- assertVisible:
     id: edit_base_origin
-- eraseText
-- inputText: "https://10.0.2.2:8443"
+    text: 'https://10\.0\.2\.2:8443'
 - tapOn:
     id: edit_bearer_token
 - inputText: "incorrectreceivercredentialforacceptance"

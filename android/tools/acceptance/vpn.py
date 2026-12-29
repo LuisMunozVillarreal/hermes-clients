@@ -34,6 +34,18 @@ def verify_route(events, before, after, *, external, upload, unavailable=False):
 
 
 @contextmanager
+def tunnel_only():
+    # The emulator's NAT can reach host-local addresses over loopback.
+    rule = ('!', '-i', DEVICE, '-d', HOST + '/32', '-p', 'tcp', '--dport', '8443',
+            '-j', 'REJECT', '--reject-with', 'tcp-reset')
+    cmd('sudo', 'iptables', '-I', 'INPUT', *rule)
+    try:
+        yield
+    finally:
+        cmd('sudo', 'iptables', '-D', 'INPUT', *rule)
+
+
+@contextmanager
 def peers(state):
     # Only the disposable Linux runner may create this network. Never reuse an interface.
     assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
@@ -57,14 +69,13 @@ def peers(state):
             inbound = {key: int(rx) for key, rx, _ in (row.split() for row in rows)}
             return tuple(inbound[key] for key in public)
 
-        # AVD NAT can reach host-local addresses. Bind to the ingress device too,
-        # so neither the host loopback nor a normal emulator socket can bypass WG.
-        with subprocess.Popen(['socat', f'TCP4-LISTEN:8443,bind={HOST},so-bindtodevice={DEVICE},reuseaddr,fork',
-                               'TCP4:127.0.0.1:8443']) as proxy:
+        with tunnel_only(), subprocess.Popen([
+            'socat', f'TCP4-LISTEN:8443,bind={HOST},reuseaddr,fork', 'TCP4:127.0.0.1:8443'
+        ]) as proxy:
             try:
                 for _ in range(50):
                     assert proxy.poll() is None, 'VPN-only listener failed'
-                    if HOST + ':8443' in cmd('ss', '-ltn').replace('%' + DEVICE, ''):
+                    if HOST + ':8443' in cmd('ss', '-ltn'):
                         break
                     time.sleep(.1)
                 else:
