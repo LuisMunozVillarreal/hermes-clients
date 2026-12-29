@@ -15,7 +15,4 @@ cat "$state/log"
 [[ $(<"$state/status") == 0 ]] || exit 1
 # Each journey starts a short-lived Maestro JVM. Keep Gradle's JVM settings separate.
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:TieredStopAtLevel=1"
-if [[ -n ${PILOT:-} ]]; then
-  exec ../receiver/.venv/bin/python tools/acceptance/pilot.py
-fi
 exec ../receiver/.venv/bin/python tools/acceptance/run.py

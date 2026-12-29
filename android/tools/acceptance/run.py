@@ -33,9 +33,15 @@ def events():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def verify_video(folder, bounded=False, source='maestro'):
-    # Maestro onFlowComplete runs on assertion failure. Check actual encoded
-    # frames; existence or a nonempty MP4 header alone is not video evidence.
+def engine():
+    value = os.environ.get('BRIDGE_ENGINE', 'maestro')
+    if value not in ('maestro', 'uiautomator'):
+        raise ValueError('BRIDGE_ENGINE must be maestro or uiautomator')
+    return value
+
+
+def verify_video(folder, bounded=False):
+    source = 'capture' if engine() == 'uiautomator' else 'maestro'
     videos = list((folder / source).rglob('*.mp4'))
     assert len(videos) == 1, f'Expected one finalized MP4, got {len(videos)}'
     video = videos[0]
@@ -81,27 +87,69 @@ def assert_automatic_retry(requests):
                         ('/archive', 200), ('/batches', 200)], f'Unexpected retry sequence: {sequence}'
 
 
+METHODS = {
+    '01-configuration': 'Setup#configuration', '01-bootstrap': 'Setup#bootstrap',
+    '02-upgrade': 'Setup#upgrade', '03-connection': 'Setup#connection',
+    '03-rejection': 'Setup#rejection', '04-sync': 'Sync#sync',
+    '05-cancellation': 'Sync#cancellation', '06-resume': 'Sync#resume',
+    '06-persistence': 'Sync#persistence', '07-recording-failure': 'Probe#failure',
+    '08-vpn-setup': 'Vpn#setup', '09-vpn-test': 'Vpn#connection',
+    '10-vpn-sync': 'Vpn#sync', '11-existing-vpn': 'Vpn#existing',
+    '12-existing-vpn-unavailable': 'Vpn#unavailable',
+}
+
+
+def prepare_native(name):
+    if name in ('05-cancellation', '06-resume'):
+        return  # Neither relaunch nor permission changes may kill the running sync.
+    run('adb', 'shell', 'am', 'force-stop', PACKAGE)
+    if name in ('01-configuration', '01-bootstrap'):
+        run('adb', 'shell', 'pm', 'clear', PACKAGE)
+    if name == PROBE:
+        return
+    allowed = set()
+    if name in ('04-sync', '06-persistence', '10-vpn-sync', '11-existing-vpn'):
+        allowed.update(('READ_SMS', 'POST_NOTIFICATIONS'))
+    if name == '11-existing-vpn':
+        allowed.add('READ_CALL_LOG')
+    if name in ('08-vpn-setup', '09-vpn-test', '12-existing-vpn-unavailable'):
+        allowed.add('POST_NOTIFICATIONS')
+    for permission in ('READ_SMS', 'READ_CALL_LOG', 'READ_CONTACTS', 'POST_NOTIFICATIONS', 'RECORD_AUDIO'):
+        run('adb', 'shell', 'pm', 'grant' if permission in allowed else 'revoke',
+            PACKAGE, 'android.permission.' + permission)
+
+
+def maestro(folder, name, token, expected_failure):
+    with (folder / 'maestro.log').open('w') as log:
+        process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
+            '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
+            str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
+            stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
+    print((folder / 'maestro.log').read_text(), flush=True)
+    tree = ET.parse(folder / 'junit.xml')
+    cases = tree.findall('.//testcase')
+    assert len(cases) == 1, 'Expected exactly one executed Maestro flow'
+    failed = cases[0].find('failure')
+    if expected_failure:
+        assert process.returncode != 0 and failed is not None, 'Failure probe unexpectedly passed'
+        assert 'RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL' in ET.tostring(failed, encoding='unicode'), 'Probe failed for an unrelated reason'
+    else:
+        assert process.returncode == 0 and failed is None, f'Maestro failed: {name}'
+
+
 def journey(name, token, expected_failure=False, *, defer_video=None):
     folder = OUT / 'journeys' / name
     folder.mkdir(parents=True, exist_ok=True)
-    result = {'journey': name, 'expected_failure_probe': expected_failure, 'passed': False}
+    started = time.monotonic()
+    result = {'journey': name, 'engine': engine(), 'expected_failure_probe': expected_failure, 'passed': False}
     try:
         start = len(events()) if name == '04-sync' else 0
-        with (folder / 'maestro.log').open('w') as log:
-            process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
-                '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
-                str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
-                stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
-        print((folder / 'maestro.log').read_text(), flush=True)
-        tree = ET.parse(folder / 'junit.xml')
-        cases = tree.findall('.//testcase')
-        assert len(cases) == 1, 'Expected exactly one executed Maestro flow'
-        failed = cases[0].find('failure')
-        if expected_failure:
-            assert process.returncode != 0 and failed is not None, 'Failure probe unexpectedly passed'
-            assert 'RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL' in ET.tostring(failed, encoding='unicode'), 'Probe failed for an unrelated reason'
+        if engine() == 'uiautomator':
+            from native import execute
+            prepare_native(name)
+            execute(folder, METHODS[name], token, expected_failure)
         else:
-            assert process.returncode == 0 and failed is None, f'Maestro failed: {name}'
+            maestro(folder, name, token, expected_failure)
         if name == '04-sync':
             assert_automatic_retry(events()[start:])
     except Exception as error:
@@ -109,6 +157,8 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
         if (folder / 'maestro.log').exists():
             print((folder / 'maestro.log').read_text(), flush=True)
     finally:
+        result['journey_seconds'] = round(time.monotonic() - started, 3)
+        print(f"{engine()} {name}: {result['journey_seconds']}s", flush=True)
         if defer_video is None:
             finish_video(folder, result)
         else:
@@ -228,7 +278,14 @@ JOURNEYS = {None: SETUP + SYNC + (PROBE,), 'setup': SETUP,
             'sync': ('01-bootstrap',) + SYNC, 'probe': (PROBE,) + vpn.JOURNEYS}
 
 
+def verify_installed(package, apk, destination):
+    remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', package], text=True).strip().removeprefix('package:')
+    run('adb', 'pull', remote, str(destination))
+    assert hashlib.sha256(destination.read_bytes()).digest() == hashlib.sha256(apk.read_bytes()).digest()
+
+
 def main():
+    driver = engine()
     shard = os.environ.get('BRIDGE_SHARD')
     if shard not in JOURNEYS:
         raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for local journeys')
@@ -275,6 +332,11 @@ def main():
             (ThreadPoolExecutor(max_workers=1) if background else nullcontext()) as worker,
             receiver(token),
         ):
+            if driver == 'uiautomator':
+                apk = OUT / 'apk/automation.apk'
+                run('adb', 'install', '-R', '-t', str(apk))
+                verify_installed('com.lm3labs.automation', apk, STATE / 'installed-driver.apk')
+                checks['installed_driver_hash_matches'] = True
             upgrade = shard in (None, 'setup')
             if upgrade:
                 run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
@@ -283,9 +345,7 @@ def main():
             # refuse an existing installation, including any retained app data.
             run('adb', 'install', '-r' if upgrade else '-R', '-g', str(OUT / 'apk/tested.apk'))
             # Verify the bytes on the device match the APK we publish.
-            remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', PACKAGE], text=True).strip().removeprefix('package:')
-            run('adb', 'pull', remote, str(STATE / 'installed.apk'))
-            assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
+            verify_installed(PACKAGE, OUT / 'apk/tested.apk', STATE / 'installed.apk')
             checks['installed_apk_hash_matches'] = True
             if upgrade:
                 for name in SETUP[1:]:
