@@ -16,7 +16,7 @@ import urllib.request
 
 import native
 from evidence import (assert_archive, assert_no_uploads, assert_emulator,
-                      assert_cancelled_ui, SMS_ADDRESS, SMS_BODY, CANCEL_SMS_BODY)
+                      assert_cancelled_ui, send_sms, SMS_BODY, CANCEL_SMS_BODY)
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / 'build/acceptance-private'
@@ -196,13 +196,13 @@ def receiver(token):
 
 
 def run_sync(record):
-    run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
+    send_sms(SMS_BODY)
     (STATE / 'phase').write_text('04-sync')
     (STATE / 'fail-first-upload').touch()
     retry_result = record('04-sync')
     assert 'error' not in retry_result, 'Automatic retry journey failed'
     assert_archive(STATE / 'archive.sqlite')
-    run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
+    send_sms(CANCEL_SMS_BODY)
     (STATE / 'phase').write_text('cancellation')
     (STATE / 'hold-identity').touch()
     start = len(events())

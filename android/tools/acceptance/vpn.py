@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import time
 
-from evidence import SMS_ADDRESS, SMS_BODY, assert_archive, assert_no_uploads
+from evidence import send_sms, SMS_BODY, assert_archive, assert_no_uploads
 
 DEVICE = 'wg-accept'
 HOST = '10.77.0.1'
@@ -128,7 +128,7 @@ def run_vpn(state, record, events):
 
         exercise('08-vpn-setup')
         exercise('09-vpn-test')
-        cmd('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
+        send_sms(SMS_BODY)
         exercise('10-vpn-sync', upload=True)
         assert_archive(archive)
         # Add a different category so the existing-VPN run cannot be a no-op.

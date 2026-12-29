@@ -48,6 +48,25 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(backend.await_count, 5)
                 acceptance.assert_automatic_retry(acceptance.events()[1:-1])
 
+    def test_wait_for_inbox_even_when_modem_accepts_sms_immediately(self):
+        body = acceptance.CANCEL_SMS_BODY
+        with (patch('evidence.subprocess.check_output', side_effect=[
+                'NOT_READY', 'LOADED', 'OK', 'No result found.',
+                'Row: 0 body=' + acceptance.SMS_BODY, 'Row: 1 body=' + body]) as adb,
+              patch('evidence.time.sleep')):
+            acceptance.send_sms(body)
+        calls = [c.args[0] for c in adb.call_args_list]
+        self.assertEqual([c[1] for c in calls], ['shell', 'shell', 'emu', 'shell', 'shell', 'shell'])
+        self.assertEqual(calls[2][-1], body)
+        self.assertIn('content://sms/inbox', calls[-1])
+
+    def test_missing_sms_does_not_allow_empty_sync_or_reinject(self):
+        with (patch('evidence.subprocess.check_output', side_effect=['LOADED', 'OK', 'No result found.']) as adb,
+              patch('evidence.time.monotonic', side_effect=[0, 90]),
+              self.assertRaisesRegex(TimeoutError, 'inbox')):
+            acceptance.send_sms(acceptance.SMS_BODY)
+        self.assertEqual(adb.call_count, 3)
+
     def test_rejects_missing_reordered_or_duplicate_attempts(self):
         identity = {'path': '/archive', 'phase': '04-sync', 'status': 200}
         failed = {'path': '/batches', 'phase': '04-sync', 'status': 503}

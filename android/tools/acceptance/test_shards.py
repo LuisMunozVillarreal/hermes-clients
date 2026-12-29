@@ -79,7 +79,7 @@ class ShardTests(unittest.TestCase):
                       patch.object(acceptance.ssl, 'create_default_context'),
                       patch.object(acceptance.urllib.request, 'urlopen') as urlopen,
                       patch.object(acceptance, 'events', return_value=requests),
-                      patch.object(acceptance, 'journey', flow),
+                      patch.object(acceptance, 'journey', flow), patch.object(acceptance, 'send_sms'),
                       patch.object(acceptance, 'finish_cancellation', return_value={}) as cancel,
                       patch.object(acceptance, 'assert_archive', return_value={}) as archive):
                     os.environ.pop('BRIDGE_SHARD', None)

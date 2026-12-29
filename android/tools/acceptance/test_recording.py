@@ -104,6 +104,7 @@ class RecordingPipelineTests(unittest.TestCase):
         self.enterContext(patch.object(acceptance, 'STATE', self.root))
         self.enterContext(patch.object(acceptance, 'receiver', return_value=nullcontext()))
         self.enterContext(patch.object(acceptance, 'events', return_value=self.requests))
+        self.enterContext(patch.object(acceptance, 'send_sms'))
         self.enterContext(patch('native.recording', lambda folder: capture(folder, self.video)))
         self.enterContext(patch('native.instrument', self.instrument))
         self.enterContext(patch.object(subprocess, 'run', side_effect=self.execute))
