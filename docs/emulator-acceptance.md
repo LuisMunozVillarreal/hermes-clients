@@ -26,9 +26,10 @@ rendering and recording load on the hosted runner.
 | 11 existing VPN | Another app owns the VPN. Sync a synthetic outgoing call, verify both records and two receipts, and leave the external tunnel running |
 | 12 unavailable receiver | Return 503 through the existing VPN. Test Connection must report the conflict without replacing the VPN or uploading |
 
-The VPN job uses a fresh hosted Linux runner with WireGuard and socat. Only a
-socket bound to the WireGuard interface forwards the VPN address to the HTTPS
-receiver. The runner rejects a successful direct connection before testing.
+The VPN job uses a fresh hosted Linux runner with WireGuard and socat. A temporary
+iptables rule rejects connections to the test receiver's VPN address and port
+unless they arrive on the WireGuard interface. The runner checks that direct
+connections fail before testing and removes the rule during cleanup.
 Two disposable peers distinguish the app's tunnel from the separate VPN app.
 The runner checks peer traffic, Android tunnel state and receiver requests for
 each recording. The emulator preauthorizes VPN use; this does not test tapping
