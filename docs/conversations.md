@@ -6,6 +6,16 @@ After connecting, Hermes Clients opens **Conversations**. Select a conversation 
 
 Conversations does not use the calls/SMS receiver or its credentials. Recording a voice note does not enable live calls or background microphone capture.
 
+## Desktop Coordinator
+
+Select **Coordinator** beside **Chats** on desktop. This replaces the chat list with active workers and notices. A single coordinator session handles messages. Its numbered topics are native Kanban tasks created in this workspace's profile, not imported chats or Discord threads. Install the matching plugin and keep the native Kanban dispatcher enabled for execution.
+
+Choose **New topic** to save a plan in triage, or check **Start immediately** to queue it. You can also say “Create a topic: review the build” and later “Start topic one”. **Steer** sends a message to the coordinator and adds a task comment. A comment is not a guaranteed live interruption. Refer back with “Regarding topic 1, version 2…” or “Regarding message 7…”. The coordinator receives a fresh, bounded board summary with each message.
+
+**Pin for reading** freezes the current version. Changes appear underneath it until **Mark read** releases the pin. If updates arrived, the newest version is unread. Earlier versions remain in history. New progress, status, blocker and result labels replace superseded facts. Free-form notes aren't automatically fact-checked.
+
+**Send as I speak** keeps the microphone open until stopped or you leave the view. Four seconds of silence after speech sends a segment. Wait for pending sends before leaving. Voice messages require server transcription; the numbered log keeps the text. Busy-turn steering uses the transcript rather than a second audio attachment.
+
 ## Install the Webapp plugin
 
 Use a trusted single-owner gateway Webapp with session authority and durable admission, not a standalone dashboard. Use the launch profile only. This plugin needs `plugins.isolation: in_process` (the default on the tested build); an isolated plugin host has neither the authority nor a streaming response path. Do not change isolation for unrelated plugins just to enable Hermes Clients. No core patch is required.

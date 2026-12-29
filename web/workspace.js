@@ -104,6 +104,7 @@ async function dispatch(action) {
     if (pending.length < 16 && action.type !== 'voiceStart' && action.type !== 'voiceStop') pending.push(action);
     return;
   }
+  if (action.type !== 'activity') ctx.showChats?.();
   switch (action.type) {
     case 'open': return ctx.open(action.session, action.message);
     case 'new': await ctx.open(null); $('compose').querySelector('textarea')?.focus(); break;
@@ -144,7 +145,7 @@ function deepLink() {
   return {session:params.get('session'), message:params.get('message')};
 }
 function reading() {
-  return document.visibilityState === 'visible' && document.hasFocus() && (!narrow.matches || $('desk').classList.contains('reading'));
+  return !$('desk').hidden && document.visibilityState === 'visible' && document.hasFocus() && (!narrow.matches || $('desk').classList.contains('reading'));
 }
 function mount(ctx, hello, token) {
   const {api,state} = ctx;
@@ -245,7 +246,7 @@ function mount(ctx, hello, token) {
     if (host?.notify) host.notify({title, body, session, cue});
     else if (window.Notification?.permission === 'granted') {
       const notification = new Notification(title, {body, tag:`hermes-clients-${session}`, silent:!!cue});
-      notification.onclick = () => { window.focus(); ctx.open(session).catch(report); };
+      notification.onclick = () => { window.focus(); ctx.showChats?.(); ctx.open(session).catch(report); };
       ctx.chime(cue);
     }
   });
@@ -405,6 +406,59 @@ function mount(ctx, hello, token) {
   for (const [id, fn] of [['compose',mountComposer],['transcript',mountTranscript],['activity',mountActivity],['navigation',mountNavigation]]) {
     disposers.push(fn($(id),ctx));
   }
+  if (desktop && tools) {
+    const modes = document.createElement('div');
+    modes.id = 'workspace-modes';
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Workspace');
+    const chats = document.createElement('button');
+    const coordinator = document.createElement('button');
+    chats.id = 'mode-chats';
+    chats.textContent = 'Chats';
+    coordinator.id = 'mode-coordinator';
+    coordinator.textContent = 'Coordinator';
+    modes.append(chats, coordinator);
+    $('desktop-title').before(modes);
+    let view, cleanup, generation = 0;
+    function select(enabled) {
+      chats.setAttribute('aria-pressed', String(!enabled));
+      coordinator.setAttribute('aria-pressed', String(enabled));
+      $('desk').hidden = tools.hidden = enabled;
+      presence();
+      trackRead();
+    }
+    ctx.showChats = () => {
+      generation++;
+      if (!view) return;
+      cleanup?.();
+      cleanup = undefined;
+      view.remove();
+      view = undefined;
+      select(false);
+    };
+    chats.setAttribute('aria-pressed', 'true');
+    coordinator.setAttribute('aria-pressed', 'false');
+    on(chats, 'click', ctx.showChats);
+    on(coordinator, 'click', async () => {
+      if (view) return;
+      const request = ++generation;
+      try {
+        const [{mountCoordinator}, {voice}] = await Promise.all([
+          import('./coordinator.js'), import('./coordinator-voice.js')
+        ]);
+        if (request !== generation || stopped) return;
+        ctx.record(false);
+        view = document.createElement('main');
+        view.id = 'coordinator';
+        $('desk').after(view);
+        select(true);
+        cleanup = mountCoordinator({root:view, api, voice});
+      } catch (error) {
+        if (request === generation && !stopped) { ctx.showChats(); report(error); }
+      }
+    });
+    disposers.push(() => { generation++; cleanup?.(); view?.remove(); modes.remove(); tools.hidden = false; });
+  }
   on($('start'),'click', () => dispatch({type:'new'}).catch(report));
   on($('back'),'click', () => {
     $('desk').classList.remove('reading');
@@ -430,7 +484,7 @@ function mount(ctx, hello, token) {
   on(window,'blur',() => { presence(); trackRead(); });
   on(window,'focus',() => { presence(); trackRead(); scheduleRefresh(); });
   on(document,'visibilitychange',() => { presence(); if (!document.hidden) scheduleRefresh(); });
-  on(window,'hashchange',() => { const {session,message} = deepLink(); if (session) ctx.open(session,message).catch(report); });
+  on(window,'hashchange',() => { const {session,message} = deepLink(); if (session) ctx.showChats?.(); if (session) ctx.open(session,message).catch(report); });
   on(window,'offline',() => { state.online = false; ctx.publish('connection'); });
   on(window,'online',async () => {
     try {

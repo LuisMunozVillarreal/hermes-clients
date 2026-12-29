@@ -55,6 +55,8 @@ class Conflict(Exception):
 
 class Workspace:
     def __init__(self, directory, gateway, activity, history, media):
+        from .coordinator import Coordinator
+
         self.gateway, self.activity = gateway, activity
         self.history, self.media = history, media
         self.db = sqlite3.connect(directory / 'delivery.sqlite', isolation_level=None)
@@ -66,6 +68,7 @@ class Workspace:
             );
         """)
         self.identity = self.db.execute('SELECT identity FROM instance').fetchone()[0]
+        self.coordinator = Coordinator(self)
         self.seq = time.time_ns() // 1000
         self.events = deque(maxlen=512)
         self.changed = asyncio.Event()
@@ -247,6 +250,8 @@ class Workspace:
     async def route(self, request, headers):
         path, q = '/' + request.path_params['path'], request.query_params
         if request.method == 'GET':
+            if path == '/coordinator':
+                return await self.coordinator.view()
             if path == '/hello':
                 return {'version': 1, 'identity': self.identity, 'seq': self.seq}
             if path == '/sessions':
@@ -286,6 +291,8 @@ class Workspace:
             body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError
+            if path == '/coordinator':
+                return await self.coordinator.view(body)
             if path == '/send':
                 return await self.send(body)
             if path == '/presence':
