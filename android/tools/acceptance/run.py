@@ -101,7 +101,11 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
         # In 2.12.0 AndroidDriver installs missing APKs even with false, but
         # true uninstalls both on close. Retain them from the first flow,
         # including the probe whose expected assertion exits nonzero.
-        driver = ['--reinstall-driver=false'] if os.environ.get('GITHUB_ACTIONS') == 'true' else []
+        # Cancellation hands Android's single UiAutomation connection to
+        # `uiautomator dump` while the app must stay alive. Let Maestro close
+        # its instrumentation normally there, then reuse again from resume.
+        reuse = os.environ.get('GITHUB_ACTIONS') == 'true' and name != '05-cancellation'
+        driver = ['--reinstall-driver=false'] if reuse else []
         with (folder / 'maestro.log').open('w') as log:
             process = subprocess.run(['maestro', 'test', *driver, '--format', 'junit', '--output', str(folder / 'junit.xml'),
                 '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',

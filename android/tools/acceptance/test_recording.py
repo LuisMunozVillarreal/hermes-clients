@@ -171,6 +171,14 @@ class RecordingPipelineTests(unittest.TestCase):
         self.assertTrue(all(cmd[:3] == ['maestro', 'test', '--reinstall-driver=false']
                             for cmd in self.maestro_commands))
 
+    def test_cancellation_releases_ui_automation_for_independent_dump(self):
+        # A retained Maestro instrumentation owns Android's single UiAutomation slot.
+        self.started.set()
+        for name in ('04-sync', '05-cancellation'):
+            self.assertTrue(acceptance.journey(name, 'synthetic')['passed'])
+        self.assertIn('--reinstall-driver=false', self.maestro_commands[0])
+        self.assertFalse(self.drivers, 'Maestro still owns UI automation before the cancellation dump')
+
     def test_actions_refuses_preexisting_driver_before_any_flow(self):
         self.drivers.add('dev.mobile.maestro.test')
         with self.assertRaisesRegex(AssertionError, 'preinstalled Maestro'):
