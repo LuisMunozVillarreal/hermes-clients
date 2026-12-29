@@ -14,11 +14,16 @@ rendering and recording load on the hosted runner.
 | 01 configuration | Save synthetic credentials, leave and reopen; encrypted saved state visible; receiver identity verified with no upload |
 | 02 upgrade | `adb install -r` of the higher-version APK, retained encrypted credentials, edit/discard, blank-token save, process restart |
 | 03 connection | Saved receiver authenticated without phone-data permissions; no upload |
-| 04 sync | Synthetic SMS injected through the emulator modem, read from Android's real provider and uploaded by WorkManager; exact body/address/state verified in the real receiver archive and one durable receipt |
+| 04 sync | Synthetic SMS injected through the emulator modem, read from Android's real provider; the fixture rejects the first upload with HTTP 503, Home shows the retry state and WorkManager authenticates again and uploads without another tap; exact body/address/state verified in the real receiver archive and one durable receipt |
 | 05 cancellation | Inject a second, unsynced SMS; hold receiver identity, cancel through the UI, release the response, then require inactive owner/WorkManager controls and no upload for at least five seconds in the same live process, before any restart; archive remains one record/receipt |
 | 06 resume | Separately recorded intentional sync uploads the pending SMS; phase-tagged receiver requests and exactly two records/two receipts |
-| 06 persistence | Only after cancellation and intentional resume: force-stop/relaunch, retained history/configuration, repeat sync with exactly one authenticated `/archive` digest check, no `/reconcile` or `/batches` requests, and no third record or receipt |
+| 06 persistence | Only after cancellation and intentional resume: force-stop/relaunch, retained history/configuration, visible progress at 0 and 1 of 1 preparation steps, bar hidden at completion, repeat sync with exactly one authenticated `/archive` digest check, no `/reconcile` or `/batches` requests, and no third record or receipt |
 | 07 recording failure probe | Deliberately assert an absent sentinel control; require that exact failure, finalized MP4 and decoded video frames |
+
+The emulator debug worker pauses for five seconds at each end of a single-page
+read so Maestro can observe the real preparation callbacks. Neither phone flavor
+pauses. The two synthetic SMS share one encrypted page, so the preparation count
+is separate from the number of phone records.
 
 Each flow starts recording and uses `onFlowComplete: stopRecording` to finalize
 on success or assertion failure. The runner verifies JUnit results and decodes

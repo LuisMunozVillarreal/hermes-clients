@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.lm3labs.hermesbridge.BuildConfig
 import com.lm3labs.hermesbridge.archive.*
 import com.lm3labs.hermesbridge.data.*
 import kotlinx.coroutines.*
@@ -89,6 +90,14 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                     val preparation = RecordProgress(processed, total)
                     live.preparing(preparation)
                     alerts.progress(id.toString(), "PREPARING", preparation = preparation)
+                    // Give Maestro time to inspect both callbacks of the single-page fixture.
+                    // Only the disposable emulator debug APK pauses, never either phone app.
+                    if (BuildConfig.DEBUG && BuildConfig.FLAVOR == "emulator" && total == 1) {
+                        repeat(50) {
+                            context.ensureActive()
+                            Thread.sleep(100)
+                        }
+                    }
                 })
                 val prior = if (runAttemptCount > 0) history.retryProgress(attempt, archive) else null
                 val source = ArchiveProvider(applicationContext).prepare(categories) { current ->

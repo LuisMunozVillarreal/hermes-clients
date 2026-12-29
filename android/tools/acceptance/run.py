@@ -71,11 +71,21 @@ def finish_video(folder, result, future=None):
         result.update(passed=False, result_error=str(error))
 
 
+def assert_automatic_retry(requests):
+    # A new WorkManager attempt authenticates again, unlike a transport replay.
+    assert all(e['phase'] == '04-sync' for e in requests), 'Unexpected phase during automatic retry'
+    sequence = [(e['path'], e['status']) for e in requests
+                if (e['path'], e['status']) != ('/reconcile', 200)]
+    assert sequence == [('/archive', 200), ('/batches', 503),
+                        ('/archive', 200), ('/batches', 200)], f'Unexpected retry sequence: {sequence}'
+
+
 def journey(name, token, expected_failure=False, *, defer_video=None):
     folder = OUT / 'journeys' / name
     folder.mkdir(parents=True, exist_ok=True)
     result = {'journey': name, 'expected_failure_probe': expected_failure, 'passed': False}
     try:
+        start = len(events()) if name == '04-sync' else 0
         with (folder / 'maestro.log').open('w') as log:
             process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
                 '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
@@ -91,6 +101,8 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
             assert 'RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL' in ET.tostring(failed, encoding='unicode'), 'Probe failed for an unrelated reason'
         else:
             assert process.returncode == 0 and failed is None, f'Maestro failed: {name}'
+        if name == '04-sync':
+            assert_automatic_retry(events()[start:])
     except Exception as error:
         result['error'] = str(error)
         if (folder / 'maestro.log').exists():
@@ -166,7 +178,10 @@ def receiver(token):
 
 def run_sync(record):
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
-    record('04-sync')
+    (STATE / 'phase').write_text('04-sync')
+    (STATE / 'fail-first-upload').touch()
+    retry_result = record('04-sync')
+    assert 'error' not in retry_result, 'Automatic retry journey failed'
     assert_archive(STATE / 'archive.sqlite')
     run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
     (STATE / 'phase').write_text('cancellation')
@@ -199,7 +214,7 @@ def run_sync(record):
     assert repeated == [{'path': '/archive', 'status': 200, 'phase': 'repeat-after-restart'}], \
         'Expected exactly one authenticated archive check for unchanged records'
     assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
-    return {**archive, 'cancellation_no_upload': True,
+    return {**archive, 'automatic_retry_after_503': True, 'cancellation_no_upload': True,
             'cancellation': {**cancellation, **cancelled_archive},
             'intentional_resume_uploaded_pending_sms': True,
             'repeat_sync_no_duplicate_receipt': True}
