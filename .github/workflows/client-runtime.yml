@@ -1,0 +1,85 @@
+name: Desktop, web and plugin
+
+on:
+  pull_request:
+    paths: &client_paths
+      - 'desktop/**'
+      - 'web/**'
+      - 'plugin/**'
+      - 'tests/browser/**'
+      - 'tools/package_plugin.py'
+      - 'tools/workspace_smoke.py'
+      - '.github/workflows/client-runtime.yml'
+  push:
+    branches: [main]
+    paths: *client_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clients:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install desktop and browser dependencies
+        run: |
+          npm ci --prefix desktop
+          npm ci --prefix web/build --ignore-scripts
+      - name: Check the committed renderer bundles
+        run: |
+          npm run build --prefix web/build
+          git diff --exit-code -- web/vendor
+      - name: Run desktop, web and browser tests
+        run: node --test --test-concurrency=2 desktop/*.test.cjs web/*.test.mjs tests/browser/*.test.mjs
+      - name: Exercise Electron and development reloads
+        run: |
+          npm run smoke --prefix desktop -- --xvfb
+          xvfb-run -a npm run smoke:dev --prefix desktop
+
+  plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HERMES_CLIENTS_TEST_HERMES: ${{ github.workspace }}/hermes-agent
+      HERMES_DISABLE_LAZY_INSTALLS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The gateway tests and packaged workspace use fixtures from the full checkout.
+      - uses: actions/checkout@v4
+        with:
+          repository: LuisMunozVillarreal/hermes-agent
+          ref: 0f4b05144ac770ac7c677d840ccf04e98d99c74c
+          path: hermes-agent
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.11.26'
+          enable-cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install gateway, preview and browser dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          uv sync --project hermes-agent --frozen --python 3.14 --group dev --group test --extra web --extra discord --no-install-project
+          npm ci --prefix web/build --ignore-scripts
+      - name: Run backend tests and exercise the packaged plugin
+        env:
+          PYTHONPATH: ${{ env.HERMES_CLIENTS_TEST_HERMES }}
+        run: |
+          hermes-agent/.venv/bin/python -B -m unittest discover -s plugin/backend -t .
+          hermes-agent/.venv/bin/python -B tools/workspace_smoke.py
