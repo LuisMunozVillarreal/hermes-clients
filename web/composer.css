@@ -48,7 +48,6 @@
   border-radius: 1rem;
   box-shadow: 0 .5rem 1.5rem #0004;
 }
-#compose .compose-mode-menu p { margin: .4rem .6rem .6rem; color: var(--muted); }
 #compose .compose-mode-menu button { display: flex; align-items: center; width: 100%; gap: .65rem; background: transparent; }
 #compose .compose-mode-menu [aria-checked=true] { background: var(--soft); color: var(--accent); }
 #compose .compose-mode-menu [aria-checked=true]::after { content: '✓' / ''; margin-left: auto; }

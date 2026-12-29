@@ -116,6 +116,21 @@ try {
   assert.notEqual(desktop.url(), mobile.url());
   await mobile.click('#back');
   await mobile.locator('.nav-row a').filter({hasText:'new conversation'}).first().waitFor();
+  // The desktop explicitly leaves a marker. Opening that chat on another
+  // signed-in client must clear it on both screens without a manual reload.
+  const newChat = page => page.locator('.nav-row').filter({hasText:'new conversation'}).first();
+  const unread = page => newChat(page).locator('.nav-unread');
+  await desktop.bringToFront();
+  await unread(desktop).waitFor({state:'detached', timeout:8000});
+  await newChat(desktop).locator('a').click({button:'right'});
+  await desktop.getByRole('menuitem', {name:'Mark unread', exact:true}).click();
+  for (const page of [desktop, mobile]) await unread(page).waitFor({state:'attached',timeout:8000});
+  await mobile.bringToFront();
+  await newChat(mobile).locator('a').click();
+  await mobile.locator('#transcript').getByText('Received new conversation', {exact:true}).first().waitFor();
+  for (const page of [desktop, mobile]) await unread(page).waitFor({state:'detached',timeout:8000});
+  await mobile.click('#back');
+  await desktop.bringToFront();
   const mic = desktop.locator('.compose-mic');
   await mic.click();
   await desktop.locator('.compose-recording time').filter({hasText:/[1-9]/}).waitFor({timeout:5000});

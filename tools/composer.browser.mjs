@@ -126,6 +126,10 @@ test('missed schedule needs approval, known offline preserves ID, stale controls
 });
 async function mounted(t) {
   const page = await fixture(t);
+  return mountFixture(page);
+}
+
+async function mountFixture(page) {
   await page.addStyleTag({ url: '/composer.css' });
   await page.evaluate(async () => {
     const { mountComposer } = await import('/composer.js');
@@ -380,13 +384,13 @@ test('mic clicks record then send one voice note without touching the draft', as
   assert.equal(files.length, 1);
   assert.ok(files[0][1] > 100 && files[0][2]);
   assert.deepEqual(sent, [{ requestId: sent[0].requestId, session: 'a', mode: 'interrupt', text: '', files: [files[0][0]] }]);
-  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  assert.match(await mode.getAttribute('aria-label'), /Interrupt/);
   await page.evaluate(() => { cleanup(); mount(); });
   await page.getByText('local.txt').waitFor();
   assert.equal(await page.locator('textarea').inputValue(), 'personal draft');
   assert.equal(await page.getByText('Reply to private').count(), 1);
 });
-test('a turn ending during voice upload cannot leave an interrupt armed', async t => {
+test('a turn ending during voice upload downgrades that send to queue', async t => {
   const page = await mounted(t);
   await page.evaluate(() => {
     ctx.state.online = true;
@@ -510,7 +514,22 @@ test('keyboard controls pause, resume and cancel the live recorder', async t => 
     ['inactive', 'ended', [], []]);
   assert.equal(await page.locator('.compose-chip').count(), 0);
 });
-test('busy delivery applies once, follows slash actions and resets on chat or activity change', async t => {
+test('idle delivery selection survives reload and stays local to the account', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => { ctx.state.activity.sessions.a.running = false; emit('activity'); });
+  await selectMode(page, 'Interrupt');
+  assert.match(await modeButton(page).getAttribute('aria-label'), /Interrupt/);
+  await page.reload();
+  await mountFixture(page);
+  assert.match(await modeButton(page).getAttribute('aria-label'), /Interrupt/);
+  await page.evaluate(() => { cleanup(); ctx.identity = 'second'; mount(); });
+  assert.match(await modeButton(page).getAttribute('aria-label'), /Queue/);
+  await selectMode(page, 'Steer');
+  await page.evaluate(() => { cleanup(); ctx.identity = 'fixture'; mount(); });
+  assert.match(await modeButton(page).getAttribute('aria-label'), /Interrupt/);
+});
+
+test('busy delivery sticks across sends, chats and turns with one-off slash overrides', async t => {
   const page = await mounted(t);
   const mode = modeButton(page);
   assert.ok(await mode.isVisible());
@@ -527,36 +546,37 @@ test('busy delivery applies once, follows slash actions and resets on chat or ac
   }
   await selectMode(page, 'Steer');
   await submit('adjust');
-  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  assert.match(await mode.getAttribute('aria-label'), /Steer/);
   await submit('/interrupt');
   assert.match(await mode.getAttribute('aria-label'), /Interrupt/);
   await page.evaluate(() => chat('b'));
   await submit('other chat');
-  await selectMode(page, 'Interrupt');
   await page.evaluate(() => { ctx.state.activity.sessions.b.running = false; emit('activity'); });
-  assert.ok(await mode.isVisible());
-  assert.ok(await mode.isEnabled());
+  assert.match(await mode.getAttribute('aria-label'), /Interrupt/);
+  const path = mode.locator('path');
+  const prior = await path.getAttribute('d');
   await mode.click();
-  await page.getByRole('menu').getByText(/active turn/i).waitFor();
-  await page.getByRole('menuitemradio', { name: 'Interrupt' }).click();
-  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  assert.equal(await page.getByRole('menu').innerText(), 'Queue\nSteer\nInterrupt');
+  await page.getByRole('menuitemradio', { name: 'Steer' }).click();
+  assert.notEqual(await path.getAttribute('d'), prior);
+  assert.match(await mode.getAttribute('aria-label'), /Steer/);
   await submit('send while idle');
   const attach = await page.locator('.compose-add').boundingBox();
   const idle = await mode.boundingBox();
   assert.ok(idle.x >= attach.x + attach.width && Math.abs(idle.y - attach.y) < 1);
   await page.evaluate(() => { ctx.state.activity.sessions.b.running = true; emit('activity'); });
-  assert.match(await mode.getAttribute('aria-label'), /Queue/);
+  assert.match(await mode.getAttribute('aria-label'), /Steer/);
   await selectMode(page, 'Interrupt');
   await submit('stop');
   await page.evaluate(() => { ctx.state.activity.sessions.b.started = 1; emit('activity'); });
-  await selectMode(page, 'Interrupt');
   await page.evaluate(() => { ctx.state.activity.sessions.b.started = 2; emit('activity'); });
   await submit('new turn');
   await submit('/steer refocus');
+  assert.match(await mode.getAttribute('aria-label'), /Interrupt/);
   await page.evaluate(() => ctx.flush());
   assert.deepEqual(await page.evaluate(() => calls.map(c => [c.session, c.mode, c.text])), [
-    ['a', 'steer', 'adjust'], ['b', 'queue', 'other chat'], ['b', 'queue', 'send while idle'],
-    ['b', 'interrupt', 'stop'], ['b', 'queue', 'new turn'], ['b', 'steer', 'refocus'],
+    ['a', 'steer', 'adjust'], ['b', 'interrupt', 'other chat'], ['b', 'queue', 'send while idle'],
+    ['b', 'interrupt', 'stop'], ['b', 'interrupt', 'new turn'], ['b', 'steer', 'refocus'],
   ]);
 });
 test('an interrupted recording returns as an unsent draft, never an automatic send', async t => {

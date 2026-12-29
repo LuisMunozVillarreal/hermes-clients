@@ -79,11 +79,10 @@ function deliveryMenu(trigger, menu, choose) {
     choose(item.value);
     close();
   };
-  return busy => {
+  return () => {
     const [name, path] = modes[trigger.value];
     trigger.querySelector('path').setAttribute('d', path);
     trigger.setAttribute('aria-label', trigger.title = `When busy: ${name}`);
-    menu.querySelector('p').hidden = busy;
     for (const item of items) item.setAttribute('aria-checked', String(item.value === trigger.value));
   };
 }
@@ -98,8 +97,7 @@ const dock = `<div class="composer-dock">
   </div>
   <div class="compose-help" role="status" hidden></div>
   <div class="compose-voice-hint" role="status"></div>
-  <div id="compose-modes" class="compose-mode-menu" role="menu" aria-label="When busy" aria-describedby="compose-mode-hint" popover>
-    <p id="compose-mode-hint">Steer and Interrupt apply only during an active turn. While idle, messages send normally with Queue.</p>
+  <div id="compose-modes" class="compose-mode-menu" role="menu" aria-label="When busy" popover>
     ${Object.entries(modes).map(([value, [name, path]]) => `
       <button type="button" role="menuitemradio" tabindex="-1" value="${value}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${name}</button>`).join('')}
@@ -127,10 +125,19 @@ export function mountComposer(root, ctx) {
   const input = $('textarea'), help = $('.compose-help');
   const mode = $('.compose-mode');
   const menu = $('.compose-mode-menu');
-  const updateMode = deliveryMenu(mode, menu, value => {
+  const identity = ctx.identity ?? ctx.state.identity;
+  const modeKey = `bridge.delivery:${identity}`;
+  mode.value = 'queue';
+  try {
+    const saved = localStorage.getItem(modeKey);
+    if (Object.hasOwn(modes, saved)) mode.value = saved;
+  } catch { /* Storage may be unavailable. */ }
+  function chooseMode(value) {
     mode.value = value;
+    try { localStorage.setItem(modeKey, value); } catch { /* Keep the in-memory choice. */ }
     controls();
-  });
+  }
+  const updateMode = deliveryMenu(mode, menu, chooseMode);
   const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
   const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
   const storageError = () => {
@@ -138,25 +145,20 @@ export function mountComposer(root, ctx) {
     ctx.notify('Local storage failed. Check the outbox before resending.', true);
   };
   let disposed = false, box, current, activeId, recording;
-  const ready = openOutbox(ctx.identity ?? ctx.state.identity).then(store => {
+  const ready = openOutbox(identity).then(store => {
     if (disposed) return store.close();
     box = store;
   }).catch(storageError);
   const session = () => ctx.state.current?.id ?? null;
   const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
-  function syncTurn() {
-    const work = ctx.state.activity.sessions[current.id];
-    if (!work?.running || current.started !== work.started) mode.value = 'queue';
-    current.started = work?.started;
-    return !!work?.running;
-  }
+  const isBusy = () => !!ctx.state.activity.sessions[current.id]?.running;
   function controls() {
     const disabled = !current.draft || current.pending || locked();
     input.disabled = when.disabled = !!disabled;
     $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
-    const busy = syncTurn();
-    updateMode(busy);
+    const busy = isBusy();
+    updateMode();
     help.hidden = input.value !== '/' || !!ctx.palette;
     help.textContent = '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
     if (box) status.textContent = locked() ? 'This chat is read-only.'
@@ -200,7 +202,6 @@ export function mountComposer(root, ctx) {
     recording?.stop('cancel');
     menu.hidePopover();
     const target = current = { id: session() };
-    mode.value = 'queue';
     renderDraft();
     target.loaded = ready.then(async () => {
       if (disposed || current !== target || !box) return;
@@ -302,7 +303,8 @@ export function mountComposer(root, ctx) {
     if (activeId) await refreshOutbox().catch(storageError);
     if (disposed) return;
     // A voice upload can outlast the turn selected in the composer.
-    const { id, started } = current;
+    const { id } = current;
+    const started = ctx.state.activity.sessions[id]?.started;
     const dispatch = payload => {
       const work = ctx.state.activity.sessions[payload.session];
       if (!payload.at && (!work?.running || (payload.session === id && work.started !== started))) {
@@ -326,8 +328,8 @@ export function mountComposer(root, ctx) {
     const { draft, id } = target;
     const text = draft.text.trim();
     const local = /^\/(quickvoice|schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
-    const busy = syncTurn();
-    let outgoing = draft, delivery = mode.value;
+    const busy = isBusy();
+    let outgoing = draft, delivery = busy ? mode.value : 'queue';
     if (local) {
       const [, name, message = ''] = local;
       if (name === 'schedule' || name === 'quickvoice') {
@@ -338,15 +340,15 @@ export function mountComposer(root, ctx) {
         if (name === 'quickvoice') return ctx.quickVoice();
         return when.focus();
       }
-      if (!busy) return ctx.notify('This chat is not busy.', true);
       if (!message) {
-        mode.value = name;
+        chooseMode(name);
         draft.text = '';
         renderDraft();
         save();
         input.focus();
         return;
       }
+      if (!busy) return ctx.notify('This chat is not busy.', true);
       outgoing = { ...draft, text: message };
       delivery = name;
     }
@@ -371,7 +373,6 @@ export function mountComposer(root, ctx) {
       }
       if (current === target && !disposed) {
         target.draft = blank();
-        mode.value = 'queue';
         renderDraft();
       }
       ctx.flush();
@@ -420,9 +421,7 @@ export function mountComposer(root, ctx) {
       if (disposed || !box || current !== target) return;
       try {
         // Sending a recording must not submit or clear the existing draft.
-        const delivery = mode.value;
-        mode.value = 'queue';
-        controls();
+        const delivery = isBusy() ? mode.value : 'queue';
         await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, delivery, undefined, false);
         if (!disposed) ctx.flush();
       } catch { storageError(); }

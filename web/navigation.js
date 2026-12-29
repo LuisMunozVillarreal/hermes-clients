@@ -25,11 +25,14 @@ const filters = {
 const chatLabels = {all:'chats', open:'open chats', closed:'closed chats', snoozed:'snoozed chats',
   'discord archived':'Discord archived chats'};
 
+const archiveUnknown = s => s.threadId && typeof s.discordArchived !== 'boolean';
+
 function matchesView(s, activity, { tab = 'all', folder, filter }, now) {
   if (folder && s.folder !== folder) return false;
   if (tab === 'discord archived' && s.discordArchived !== true) return false;
-  if (tab === 'open' && (s.discordArchived === true || s.closed || s.snooze > now)) return false;
-  if (tab === 'closed' && !s.closed) return false;
+  const closed = s.closed || s.discordArchived === true;
+  if (tab === 'open' && (closed || archiveUnknown(s) || s.snooze > now)) return false;
+  if (tab === 'closed' && !closed) return false;
   if (tab === 'snoozed' && !(s.snooze > now)) return false;
   return !filter || filters[filter][1](s, activity[s.id] ?? {});
 }
@@ -125,7 +128,7 @@ const activeCount = items => items?.filter(item => /^(running|working|starting|w
 
 // /sessions already groups Discord generations into a single displayed chat.
 // Count its tip once, never the raw live bindings or individual search hits.
-function workspaceTotals(sessions, activity, fresh) {
+function workspaceTotals(sessions, activity, fresh, chatCount) {
   const chats = new Map(sessions.map(s => [s.id, s]));
   let unread = 0, running = 0, agents = 0, processes = 0;
   for (const s of chats.values()) {
@@ -139,7 +142,7 @@ function workspaceTotals(sessions, activity, fresh) {
     processes += work.processes === null ? NaN : activeCount(work.processes) ?? 0;
   }
   const live = count => fresh && Number.isFinite(count) ? count : '?';
-  return [indicator('chat', chats.size, chats.size === 1 ? 'chat' : 'chats'),
+  return [indicator('chat', chatCount, chatCount === 1 ? 'chat' : 'chats'),
     indicator('unread', unread, unread === 1 ? 'unread message' : 'unread messages'),
     indicator('working', live(running), running === 1 ? 'running main agent' : 'running main agents'),
     indicator('agents', live(agents), agents === 1 ? 'active subagent' : 'active subagents'),
@@ -185,7 +188,7 @@ export function mountNavigation(root, ctx) {
   root.setAttribute('aria-label', 'Chats');
   const totals = element('div', 'nav-totals');
   totals.setAttribute('role', 'group');
-  totals.setAttribute('aria-label', 'All chats');
+  totals.setAttribute('aria-label', 'Matching chats and workspace totals');
   root.replaceChildren(totals, search, list, menu, dialog);
   let scoped, results, searchTimer, queryId = 0;
   let tab, folders = [], limit = 60, wakeTimer;
@@ -532,7 +535,6 @@ export function mountNavigation(root, ctx) {
     clearTimeout(wakeTimer);
     const time = now();
     const fresh = state.online && expires > time && !state.activity.stale;
-    totals.replaceChildren(...workspaceTotals(state.sessions, state.activity.sessions ?? {}, fresh));
     const next = state.sessions.reduce((n, s) => s.snooze > time ? Math.min(n, s.snooze) : n,
       fresh ? expires : Infinity);
     if (Number.isFinite(next)) wakeTimer = setTimeout(render, Math.min(2e9, (next - time) * 1000));
@@ -546,10 +548,14 @@ export function mountNavigation(root, ctx) {
       .filter(([, work]) => work && !work.stale)) : {};
     const rows = results ? (results.hits ?? []).filter(({ session }) => matchesView(session, activity, view, time))
       : conversations(state.sessions, activity, view, time);
-    const unknownArchive = status === 'discord archived' &&
+    const chatCount = new Set(rows.map(item => results ? item.session.id : item.id)).size;
+    totals.replaceChildren(...workspaceTotals(state.sessions, state.activity.sessions ?? {}, fresh, chatCount));
+    const unknownArchive = ['open', 'closed', 'discord archived'].includes(status) &&
       (results ? results.hits ?? [] : state.sessions).some(item => {
         const s = results ? item.session : item;
-        return s.threadId && typeof s.discordArchived !== 'boolean' &&
+        if (status !== 'discord archived' && s.closed) return false;
+        if (status === 'open' && s.snooze > time) return false;
+        return archiveUnknown(s) &&
           matchesView(s, activity, {...view, tab:'all'}, time);
       });
     const fragment = document.createDocumentFragment();

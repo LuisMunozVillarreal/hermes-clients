@@ -64,6 +64,28 @@ test('a visible client catches external messages without a stream event or an id
   assert.deepEqual(ctx.state.sessions, rows);
   assert.equal(ctx.state.messages.at(-1).id, 'external');
 });
+test('a read on another device releases the local mark-unread hold for future replies', async () => {
+  let row = {id:'a', lastId:'1', readId:'1', unread:0};
+  const ctx = createSession({
+    get:async path => path === '/sessions' ? {sessions:[row]} : page('a', row.lastId),
+    post:async (path, body) => {
+      assert.equal(path, '/meta');
+      assert.deepEqual(body, {session:'a', patch:{unread:true}});
+      row = {...row, readId:null, unread:1};
+    },
+  }, 'one', assert.fail);
+  await ctx.list();
+  await ctx.open('a');
+  await ctx.meta('a', {unread:true});
+  assert.equal(ctx.state.keepUnread, true);
+  row = {...row, readId:'1', unread:0};
+  await ctx.checkChanges();
+  assert.equal(ctx.state.current.unread, 0);
+  row = {...row, lastId:'2', firstUnreadId:'2', unread:1};
+  await ctx.checkChanges();
+  assert.equal(ctx.state.messages.at(-1).id, '2');
+  assert.equal(ctx.state.keepUnread, false);
+});
 test('a background check does not cancel a slow opening deep link', async () => {
   const slow = Promise.withResolvers();
   let reads = 0;

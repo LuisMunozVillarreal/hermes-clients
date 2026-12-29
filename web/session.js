@@ -18,6 +18,7 @@ export function createSession(api, identity, notify) {
     if (onlyChanges && JSON.stringify(state.sessions) === JSON.stringify(sessions)) return;
     state.sessions = sessions;
     if (state.current) state.current = sessions.find(s => s.id === state.current.id) ?? state.current;
+    if (state.current?.unread === 0) state.keepUnread = false;
     publish('sessions');
   }
   async function activity() {

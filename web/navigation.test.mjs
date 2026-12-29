@@ -30,7 +30,9 @@ test('open shows pins first, then recent, including elapsed snoozes', () => {
   assert.equal(sessions[0].id, 'latest');
 });
 test('Discord archive state is independent of local closing', () => {
-  const rows = [{id:'old', discordArchived:true}, {id:'closed', closed:true}, {id:'unknown'}];
+  const rows = [{id:'old', discordArchived:true}, {id:'closed', closed:true},
+    {id:'active', threadId:'123', discordArchived:false}, {id:'unknown', threadId:'124'}];
+  assert.deepEqual(conversations(rows, {}, {tab:'closed'}, 100), [rows[0], rows[1]]);
   assert.deepEqual(conversations(rows, {}, {tab:'discord archived'}, 100), [rows[0]]);
   assert.deepEqual(conversations(rows, {}, {tab:'open'}, 100), [rows[2]]);
   assert.deepEqual(conversations(rows, {}, {}, 100), rows);
@@ -137,6 +139,9 @@ async function exercise(nav, sessions) {
   state.activity.sessions = {latest:live, closed:live, unlisted:live};
   listener(state, 'activity');
   totals(5, 5, 2, 2, 4);
+  click('Open');
+  totals(4, 5, 2, 2, 4);
+  click('All');
   state.sessions = sessions.map(s => ({...s, unread:0}));
   listener(state, 'sessions');
   totals(5, 0, 2, 2, 4);
@@ -155,7 +160,7 @@ async function exercise(nav, sessions) {
   check(find('.nav-tabs [aria-pressed=true]').textContent === 'All', 'All by default');
   Object.assign(state.current, {source:'discord', discordArchived:true});
   click('Discord archived');
-  totals(5, 5, 0, 0, 0);
+  totals(1, 5, 0, 0, 0);
   check(root.querySelectorAll('.nav-link').length === 1 && find('.nav-link').innerText.includes('Discord archived') &&
     find('.nav-platform[aria-label=Discord] svg'), 'Discord archive label and icon');
   state.current.threadId = '101';
@@ -314,6 +319,7 @@ async function exercise(nav, sessions) {
   check(!find('.nav-link'), 'exclude archived messages and titles in open search');
   click('Closed');
   check(find('.nav-snippet') && root.querySelectorAll('.nav-link').length === 2, 'closed search shows both hits');
+  check(find('.nav-totals [aria-label="1 chat"]'), 'one chat for title and message');
   const hit = [...root.querySelectorAll('a')].find(a => a.textContent.includes('<img> second'));
   check(hit && new URLSearchParams(hit.hash.slice(1)).get('message') === 'm & #4', 'message link');
   check(hit.origin === ctx.api.origin && hit.pathname === '/api/plugins/hermes-clients/ui/workspace.html' &&
@@ -328,6 +334,7 @@ async function exercise(nav, sessions) {
   };
   change('Folder', 'Travel');
   check(root.innerText.includes('No results'), 'folder excludes both message and title');
+  check(find('.nav-totals [aria-label="0 chats"]'), 'count after folder filter');
   change('Folder', '');
   change('Filter conversations', 'unread');
   check(!find('.nav-link'), 'filter search results by activity');
@@ -349,8 +356,12 @@ async function exercise(nav, sessions) {
     {id:'asleep', threadId:'102', discordArchived:true}, {id:'unknown', threadId:'104'}],
     matches:[{session:'asleep', id:'match', text:'status'}]});
   await Promise.resolve();
+  check(!find('.nav-link') && root.innerText.includes('Discord archive status unavailable'),
+    'Open does not claim unverified threads');
   click('Closed');
-  check(find('a[href$=latest]') && root.querySelectorAll('a').length === 1, 'search response supersedes open snapshot');
+  check(find('a[href$=latest]') && find('.nav-snippet') && root.querySelectorAll('a').length === 3 &&
+    find('.nav-totals [aria-label="2 chats"]') && root.innerText.includes('Discord archive status unavailable'),
+    'Closed includes local and Discord closures from search, with unknown status disclosed');
   click('Snoozed');
   check(find('a[href$=awake]') && root.querySelectorAll('a').length === 1, 'snoozed search ignores Open');
   click('Discord archived');
@@ -396,6 +407,10 @@ async function exercise(nav, sessions) {
   for (const width of [256, 300, 400]) {
     root.style.width = width + 'px';
     check(root.scrollWidth === root.clientWidth, 'controls overflow');
+    const title = active.querySelector('bdi');
+    check(title.clientWidth >= 6 * parseFloat(getComputedStyle(title).fontSize) &&
+      title.clientHeight > 0 && title.scrollHeight <= title.clientHeight,
+      'short title squeezed by activity badges at ' + width + ': ' + title.clientWidth);
     check([...root.querySelectorAll('a, button')].filter(n => n.offsetWidth).every(n =>
       n.offsetHeight >= 40 && n.getBoundingClientRect().right <= root.getBoundingClientRect().right),
       'touch targets at width ' + width);
