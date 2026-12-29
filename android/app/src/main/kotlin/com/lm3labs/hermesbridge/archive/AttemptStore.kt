@@ -2,11 +2,13 @@ package com.lm3labs.hermesbridge.archive
 
 import android.content.Context
 import android.content.ContentValues
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.lm3labs.hermesbridge.data.AndroidKeystoreTokenProtector
 import com.lm3labs.hermesbridge.data.TokenProtector
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 /** Payloads are AES-GCM protected; SQL indexes hold only random IDs, hashes and pruning times. */
@@ -40,6 +42,7 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         val db = helper.writableDatabase
         db.beginTransaction()
         try { val result = block(db); db.setTransactionSuccessful(); result }
+        catch (e: CancellationException) { throw e }
         catch (e: ArchiveFailure) { throw e }
         catch (e: Exception) { throw ArchiveFailure(ArchiveError.LOCAL_STORAGE) }
         finally {
@@ -221,9 +224,15 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
     private fun fingerprint(record: ArchiveRecord) = JsonObject(record.identity() + ("category" to record.data.getValue("category")))
     // Migrate lazily, never while opening unrelated history. The enclosing transaction
     // rolls back both the new pages and legacy deletion on any Keystore failure.
-    private fun migrateKnown(db: SQLiteDatabase) {
+    private fun migrateKnown(
+        db: SQLiteDatabase,
+        onPreparing: (Int, Int) -> Unit = { _, _ -> },
+        onItem: (JsonObject) -> Unit = {}
+    ) {
         db.rawQuery("SELECT envelope FROM known", null).use { cursor ->
-            if (cursor.count == 0) return
+            val total = cursor.count
+            if (total == 0) return
+            onPreparing(0, total)
             val batch = mutableListOf<JsonObject>()
             fun flush() {
                 batch.groupBy { it.getValue("archive_id").jsonPrimitive.content }.forEach { (archive, items) ->
@@ -232,17 +241,23 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
                 batch.clear()
             }
             while (cursor.moveToNext()) {
-                batch.add(decode(cursor.getString(0)))
+                val item = decode(cursor.getString(0))
+                batch.add(item)
                 if (batch.size == PAGE_RECORDS) flush()
+                onItem(item)
+                val processed = cursor.position + 1
+                if (processed % 32 == 0 && processed < total) onPreparing(processed, total)
             }
             flush()
+            onPreparing(total, total)
         }
         db.delete("known", null, null)
     }
 
-    private fun remember(db: SQLiteDatabase, archive: String, identities: List<JsonObject>) {
+    private fun remember(db: SQLiteDatabase, archive: String, identities: List<JsonObject>,
+                         onPreparing: (Int, Int) -> Unit = { _, _ -> }) {
         if (identities.isEmpty()) return
-        migrateKnown(db)
+        migrateKnown(db, onPreparing)
         // Acknowledgements may arrive one at a time. Fill the tail rather than
         // forcing one Keystore operation per record on the next reconciliation.
         if (identities.size < PAGE_RECORDS) {
@@ -292,8 +307,12 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
         }
         flush()
     }
-    fun journal(attempt: String): ArchiveJournal = object : ArchiveJournal {
-        override fun known(archive: String) = this@AttemptStore.known(archive)
+    /** One preparation step per encrypted page for this archive or legacy row across all archives. */
+    fun journal(
+        attempt: String,
+        onPreparing: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): ArchiveJournal = object : ArchiveJournal {
+        override fun known(archive: String) = this@AttemptStore.known(archive, onPreparing)
         override fun pending(archive: String): List<JsonObject> = transaction { db ->
             db.rawQuery("SELECT envelope FROM pending", null).use { c -> buildList {
                 while(c.moveToNext()) { val item = decode(c.getString(0)); if(item["archive_id"] == JsonPrimitive(archive)) add(item) }
@@ -306,10 +325,10 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             }, SQLiteDatabase.CONFLICT_IGNORE) }
         } }
         override fun observed(archive: String, records: List<ArchiveRecord>) { transaction { db ->
-            remember(db, archive, records.map(::fingerprint))
+            remember(db, archive, records.map(::fingerprint), onPreparing)
         } }
         override fun recovered(archive: String, identities: List<JsonObject>) { transaction { db ->
-            remember(db, archive, identities.map { JsonObject(it - "attempt") })
+            remember(db, archive, identities.map { JsonObject(it - "attempt") }, onPreparing)
             identities.forEach { identity ->
                 db.delete("pending", "id=?", arrayOf(key("$archive:${identity.getValue("source_id").jsonPrimitive.content}:${identity.getValue("revision").jsonPrimitive.content}")))
             }
@@ -320,16 +339,33 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             }
         } }
     }
-    fun known(archive: String): List<JsonObject> = transaction { db ->
-        migrateKnown(db)
+    fun known(archive: String): List<JsonObject> = known(archive) { _, _ -> }
+
+    private fun known(archive: String, onPreparing: (Int, Int) -> Unit): List<JsonObject> = transaction { db ->
         val args = arrayOf(key(archive))
         val latest = linkedMapOf<JsonElement, JsonObject>()
         var replaced = false
-        db.rawQuery("SELECT envelope FROM known_pages WHERE archive=? ORDER BY seq", args).use { cursor ->
+        fun collect(item: JsonObject) {
+            if (latest.put(item.getValue("source_id"), item) != null) replaced = true
+        }
+        // Legacy rows append after existing pages. Collect them as they migrate so the
+        // total stays fixed and we don't have to decrypt the newly written pages again.
+        val legacy = DatabaseUtils.queryNumEntries(db, "known").toInt()
+        val pages = db.rawQuery("SELECT envelope FROM known_pages WHERE archive=? ORDER BY seq", args).use { cursor ->
+            val total = cursor.count + legacy
+            onPreparing(0, total)
             while (cursor.moveToNext()) {
-                for (item in readPage(cursor.getString(0), archive)) {
-                    if (latest.put(item.getValue("source_id"), item) != null) replaced = true
-                }
+                readPage(cursor.getString(0), archive).forEach(::collect)
+                val processed = cursor.position + 1
+                if (processed < total) onPreparing(processed, total)
+            }
+            cursor.count
+        }
+        if (legacy > 0) {
+            migrateKnown(db, onPreparing = { processed, count ->
+                if (processed in 1 until count) onPreparing(pages + processed, pages + count)
+            }) { item ->
+                if (item["archive_id"] == JsonPrimitive(archive)) collect(item)
             }
         }
         // Writes append deltas. Fold superseded revisions once
@@ -338,6 +374,8 @@ class AttemptStore(context: Context, private val protector: TokenProtector = And
             db.delete("known_pages", "archive=?", args)
             appendPages(db, archive, latest.values)
         }
+        val total = pages + legacy
+        if (total > 0) onPreparing(total, total)
         latest.values.toList()
     }
     fun clear() = transaction { db ->

@@ -23,15 +23,17 @@ class BridgeNotifications(private val context: Context, private val attemptId: S
             .setContentTitle(title).setContentText(text).setVisibility(Notification.VISIBILITY_SECRET)
             .setOnlyAlertOnce(true).setContentIntent(PendingIntent.getActivity(context, target.name.hashCode(),
                 Intent(context, target).setData(android.net.Uri.Builder().scheme("bridge-destination").authority("open").appendPath(target.simpleName).appendPath(if(history) "history" else "home").build()).putExtra("history", history), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-    fun progress(workId: String, stage: String, count: Int = 0, progress: RecordProgress? = null) {
+    fun progress(workId: String, stage: String, count: Int = 0, progress: RecordProgress? = null,
+        preparation: RecordProgress? = null) {
         val safe = stage.takeIf { it in AttemptStore.safeStages } ?: "QUEUED"
         val cancel = PendingIntent.getBroadcast(context, 0, Intent(context, CancelBridgeOperation::class.java)
             .setData(android.net.Uri.Builder().scheme("bridge-operation").authority("cancel").appendPath(workId).appendPath(attemptId ?: occurrence).build())
             .putExtra("operation", "sync:$workId").putExtra("attempt", attemptId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         cancelIntent = cancel
-        val detail = progress?.label ?: "$count records in this stage"
-        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", "${syncStageLabel(safe)} · $detail", MainActivity::class.java)
-            .setOngoing(true).setProgress(progress?.total ?: 0, progress?.processed ?: 0, progress == null)
+        val shown = StageProgress(safe, progress, preparation, count)
+        val text = syncStageLabel(safe) + (shown.label?.let { " · $it" } ?: "")
+        post(PROGRESS_ID, builder("bridge_progress", "Hermes Clients sync", text, MainActivity::class.java)
+            .setOngoing(true).setProgress(shown.value?.total ?: 0, shown.value?.processed ?: 0, shown.value == null)
             .addAction(Notification.Action.Builder(null, "Cancel", cancel).build()).build())
     }
     fun issue(reason: ArchiveError, retrying: Boolean) {

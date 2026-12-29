@@ -13,7 +13,8 @@ import kotlinx.coroutines.*
 fun cancellationOutcome(error: CancellationException): String =
     if (error is UserCancelledOperation) "cancelled" else "interrupted"
 
-fun shouldRetryWorker(runAttemptCount: Int): Boolean = runAttemptCount + 1 < 3
+internal const val MAX_SYNC_ATTEMPTS = 3
+fun shouldRetryWorker(runAttemptCount: Int): Boolean = runAttemptCount + 1 < MAX_SYNC_ATTEMPTS
 fun receiptPersistenceFailure(receiptSaved: Boolean): SyncFailure? = if(receiptSaved) null else SyncFailure.RECEIPT_PERSISTENCE
 
 class CallLogSyncWorker(context: Context, params: WorkerParameters, private val history: AttemptStore) : CoroutineWorker(context,params) {
@@ -79,8 +80,16 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
             var archiveIncomplete = false
             val result = ArchiveSession(applicationContext).use(config, { setProgress(workDataOf(KEY_SYNC_STAGE to it.name)) }, observeService = true, diagnostic = diagnostics::record) { client ->
                 val archive = client.identity()
-                live.stage("PREPARING")
+                live.preparing(null)
+                alerts.progress(id.toString(), "PREPARING")
                 diagnostics.stage("PREPARING")
+                val context = currentCoroutineContext()
+                val journal = history.journal(attempt, onPreparing = { processed, total ->
+                    context.ensureActive()
+                    val preparation = RecordProgress(processed, total)
+                    live.preparing(preparation)
+                    alerts.progress(id.toString(), "PREPARING", preparation = preparation)
+                })
                 val prior = if (runAttemptCount > 0) history.retryProgress(attempt, archive) else null
                 val source = ArchiveProvider(applicationContext).prepare(categories) { current ->
                     val progress = current.afterRetry(prior)
@@ -101,7 +110,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                             "UPLOADING" -> SyncStage.UPLOADING.name
                             else -> SyncStage.CHECKING_RECEIVER.name
                         }))
-                    }, { records, at -> history.acknowledge(attempt,archive,records,at) }, history.journal(attempt), { skipped -> history.skipped(attempt, skipped) }
+                    }, { records, at -> history.acknowledge(attempt,archive,records,at) }, journal, { skipped -> history.skipped(attempt, skipped) }
                 ).sync("$attempt:$runAttemptCount", categories)
             }
             BridgeLiveStatus.shared.problem(null)

@@ -2,7 +2,6 @@ package com.lm3labs.hermesbridge.data
 
 import android.content.Context
 import androidx.lifecycle.asFlow
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -21,9 +20,6 @@ private const val LEGACY_DAILY_SYNC_WORK_NAME = "call-log-companion-daily-sync"
 
 class SyncScheduler(private val context: Context, private val history: com.lm3labs.hermesbridge.archive.AttemptStore = com.lm3labs.hermesbridge.archive.AttemptStore(context)) {
     private val workManager = WorkManager.getInstance(context)
-    private val constraints = Constraints.Builder()
-        .setRequiredNetworkType(NetworkType.CONNECTED)
-        .build()
 
     fun reconcile(prerequisitesSatisfied: Boolean): String = synchronized(scheduleLock) {
         if (com.lm3labs.hermesbridge.archive.BridgeOperation.shared.isMutating) return@synchronized "deferred"
@@ -67,7 +63,10 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
     fun workInfo(id: UUID): WorkInfo? = workManager.getWorkInfoById(id).get()
 
     fun currentHourlyWork(): WorkInfo? = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
-        .firstOrNull { !it.state.isFinished && (it.state == WorkInfo.State.RUNNING || it.runAttemptCount > 0 ||
+        .firstOrNull { !it.state.isFinished && (it.state == WorkInfo.State.RUNNING ||
+            // Android also increments the count on system stops. A future job beyond
+            // our retry budget isn't an active sync and must not lock out Sync now.
+            it.runAttemptCount in 1 until com.lm3labs.hermesbridge.worker.MAX_SYNC_ATTEMPTS ||
             it.nextScheduleTimeMillis <= System.currentTimeMillis()) }
 
 
@@ -118,9 +117,13 @@ class SyncScheduler(private val context: Context, private val history: com.lm3la
     companion object { private val scheduleLock = Any() }
 
     private fun scheduleHourly() {
+        // Upgrade older CONNECTED jobs once. Updating on every resume reschedules
+        // the job even when nothing changed. Both entry points probe the receiver.
+        val current = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get()
+            .firstOrNull { !it.state.isFinished }
+        if (current?.constraints?.requiredNetworkType == NetworkType.NOT_REQUIRED) return
         val request = PeriodicWorkRequestBuilder<CallLogSyncWorker>(1, TimeUnit.HOURS)
             .setInitialDelay(1, TimeUnit.HOURS)
-            .setConstraints(constraints)
             .build()
         workManager.enqueueUniquePeriodicWork(
             HOURLY_SYNC_WORK_NAME,

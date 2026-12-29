@@ -15,8 +15,10 @@ onFlowComplete:
     id: btn_sync
     waitToSettleTimeoutMs: 100
 - extendedWaitUntil:
-    visible: "Sync: queued"
+    visible: "Connecting to receiver"
     timeout: 10000
+- assertVisible:
+    id: progress_sync
 - tapOn:
     id: btn_cancel_sync
     waitToSettleTimeoutMs: 100

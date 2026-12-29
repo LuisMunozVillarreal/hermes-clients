@@ -20,6 +20,8 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: ".*Sync completed successfully.*"
     timeout: 60000
+- assertNotVisible:
+    id: progress_sync
 - tapOn: "History"
 - scrollUntilVisible:
     element: ".*[Ss]uccessful.*"
