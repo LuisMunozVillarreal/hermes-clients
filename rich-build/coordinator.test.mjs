@@ -10,7 +10,7 @@ let browser;
 before(async () => {
   const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, process.env.CHROME_BIN,
     '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(path => path && existsSync(path));
-  browser = await chromium.launch({ executablePath });
+  browser = await chromium.launch({ executablePath, args:['--use-fake-device-for-media-stream'] });
 });
 after(() => browser?.close());
 
@@ -21,10 +21,10 @@ async function fixture(t) {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   page.setDefaultTimeout(2000);
   await page.route('https://test.invalid/**', route => route.request().url().endsWith('/')
-    ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root" style="height:100vh"></div>' })
-    : route.fulfill({ path: web('coordinator.js') }));
+    ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><main id="thread"><button id="model-effort" hidden></button><div id="activity"></div><section id="compose"></section></main><div id="root" style="height:100vh"></div>' })
+    : route.fulfill({ path: web(new URL(route.request().url()).pathname.slice(1)) }));
   await page.goto('https://test.invalid/');
-  for (const name of ['workspace.css', 'coordinator.css']) await page.addStyleTag({ path: web(name) });
+  for (const name of ['workspace.css', 'composer.css', 'coordinator.css']) await page.addStyleTag({ path: web(name) });
   await page.clock.install();
   await page.evaluate(async () => {
     const { mountCoordinator } = await import('/coordinator.js');
@@ -41,7 +41,19 @@ async function fixture(t) {
       },
       upload: async (file, audio) => { calls.push([file.name, audio]); return { id: 'clip' }; },
     };
-    window.cleanup = mountCoordinator({ root: document.querySelector('#root'), api, voice(callbacks) {
+    const { mountComposer } = await import('/composer.js');
+    const { createSession } = await import('/session.js');
+    const { mountActivity } = await import('/activity.js');
+    window.ctx = createSession(api, 'test', message => calls.push(message));
+    ctx.state.current = {id:'chat'};
+    ctx.state.activity.sessions = { chat:{model:'Chat model'}, main:{model:'Coordinator model', running:true} };
+    data.session = 'main';
+    window.bar = document.querySelector('#compose');
+    mountComposer(bar, ctx);
+    mountActivity(document.querySelector('#activity'), ctx);
+    await ctx.compose('Chat draft');
+    window.editor = bar.querySelector('textarea');
+    window.cleanup = mountCoordinator({ ctx, root: document.querySelector('#root'), api, voice(callbacks) {
       window.callbacks = callbacks;
       return { start() { callbacks.onState('Listening'); }, stop() { calls.push('stop'); } };
     } });
@@ -52,6 +64,55 @@ async function fixture(t) {
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
+test('reuses the live Chats bar with a separate draft, model and delivery destination', async t => {
+  const page = await fixture(t);
+  assert.ok(await page.evaluate(() => document.querySelector('#root #compose textarea') === editor));
+  const input = page.locator('#compose textarea:enabled');
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await page.locator('#model-effort').innerText(), 'Coordinator model · —');
+  await button(page, 'When busy: Queue').click();
+  await page.getByRole('menuitemradio', {name:'Steer'}).click();
+  await page.locator('#compose [type=file]').setInputFiles({name:'note.txt', mimeType:'text/plain', buffer:Buffer.from('abc')});
+  await button(page, 'Remove note.txt').waitFor();
+  await input.fill('Read this');
+  await input.press('Enter');
+  await page.waitForFunction(() => calls.some(([path, b]) => path === '/coordinator' && b?.text === 'Read this'));
+  const [upload, [path, message]] = await page.evaluate(() => calls.filter(Array.isArray));
+  assert.deepEqual(upload, ['note.txt', false]);
+  assert.equal(path, '/coordinator');
+  assert.deepEqual(message.files, ['clip']);
+  assert.equal(message.mode, 'steer');
+  assert.ok(message.requestId);
+  await input.fill('Coordinator draft');
+  await page.evaluate(() => cleanup());
+  assert.ok(await page.evaluate(() => document.querySelector('#thread #compose textarea') === editor));
+  assert.equal(await input.inputValue(), 'Chat draft');
+  assert.equal(await page.locator('#model-effort').innerText(), 'Chat model · —');
+});
+
+test('the shared mic sends to the selected topic without sending the typed draft', async t => {
+  const page = await fixture(t);
+  await page.context().grantPermissions(['microphone']);
+  await page.evaluate(() => { ctx.onVoiceSent = () => calls.push('chime'); });
+  await button(page, 'Steer').click();
+  const input = page.locator('#compose textarea');
+  await input.fill('Keep this draft');
+  await button(page, 'Record voice message').click();
+  await page.locator('.compose-pause:enabled').waitFor();
+  assert.ok(await button(page, 'Send as I speak').isDisabled());
+  await page.waitForFunction(() => document.querySelector('.compose-recording time').textContent !== '00:00');
+  await button(page, 'Send voice message').click();
+  await page.waitForFunction(() => calls.some(entry => entry[1]?.action === 'message'));
+  const [upload, [path, message]] = await page.evaluate(() => calls.filter(Array.isArray));
+  assert.equal(upload[1], true);
+  assert.equal(path, '/coordinator');
+  assert.equal(message.topic, 7);
+  assert.deepEqual(message.files, ['clip']);
+  assert.equal(message.text, '');
+  assert.equal(await input.inputValue(), 'Keep this draft');
+  assert.ok(await page.evaluate(() => calls.includes('chime')));
+});
+
 test('polls append updates without replacing the pinned card or closing history', async t => {
   const page = await fixture(t);
   assert.match(await page.locator('aside').innerText(), /Ada/);
@@ -59,7 +120,7 @@ test('polls append updates without replacing the pinned card or closing history'
   assert.match(await page.locator('article').innerText(), /#7.*Check build/s);
   assert.equal(await page.locator('img').count(), 0);
   await button(page, 'Pin for reading').click();
-  await page.locator('summary').click();
+  await page.locator('article summary').click();
   await page.evaluate(() => {
     window.card = document.querySelector('article');
     data.topics[0].updates.push({ id: 4, text: 'New result' });
@@ -87,8 +148,8 @@ test('sends numbered topic steering, general messages and new work with explicit
   await target.selectOption('create');
   await input.fill('Test deployment');
   await page.getByLabel('Start immediately').check();
-  await button(page, 'Create topic').click();
-  assert.deepEqual(await page.evaluate(() => calls.filter(Array.isArray).map(([, b]) => b)), [
+  await button(page, 'Send').click();
+  assert.deepEqual(await page.evaluate(() => calls.filter(Array.isArray).map(([, {requestId, mode, files, ...b}]) => b)), [
     { action: 'message', topic: 7, version: 3, text: 'Check logs', run: false },
     { action: 'message', topic: null, version: 0, text: 'Status?', run: false },
     { action: 'create', topic: null, version: 0, text: 'Test deployment', run: true },
@@ -100,6 +161,7 @@ test('sends voice segments to the selected topic and stops polling and recording
   await button(page, 'Steer').click();
   await button(page, 'Send as I speak').click();
   await page.getByText('Listening', { exact: true }).waitFor();
+  assert.ok(await button(page, 'Record voice message').isDisabled());
   await page.evaluate(async () => {
     await callbacks.onSegment(new File(['sample'], 'voice.webm'));
     cleanup();
@@ -144,7 +206,7 @@ test('a late poll cannot undo a read, and failed posts retain the draft', async 
   const input = page.getByRole('textbox');
   await input.fill('Keep me');
   await button(page, 'Send').click();
-  await page.getByText('Offline').waitFor();
+  await page.getByText('Offline', { exact:true }).waitFor();
   assert.equal(await input.inputValue(), 'Keep me');
 });
 
@@ -169,7 +231,7 @@ test('worker history opens on demand and keeps the reading position when paging'
   const page = await workers(t);
   assert.equal(await page.evaluate(() => calls.filter(Array.isArray).length), 0);
   assert.match(await page.locator('article').innerText(), /Waiting for worker <img>/);
-  await page.getByLabel('Message or topic').fill('Coordinator draft');
+  await page.locator('#compose textarea').fill('Coordinator draft');
   await button(page, 'Run 1 · Active').click();
   const dialog = page.getByRole('dialog');
   const log = dialog.getByRole('log');
@@ -185,8 +247,8 @@ test('worker history opens on demand and keeps the reading position when paging'
   assert.ok(Math.abs(await top() - before) < 1);
   assert.equal(await button(dialog, 'Earlier messages').count(), 0);
   await page.keyboard.press('Escape');
-  await page.locator('dialog').waitFor({ state: 'detached' });
-  assert.equal(await page.getByLabel('Message or topic').inputValue(), 'Coordinator draft');
+  await page.locator('dialog.co-worker').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#compose textarea').inputValue(), 'Coordinator draft');
   const request = { action: 'session', topic: 7, session: 'opaque-A' };
   assert.deepEqual(await page.evaluate(() => calls.filter(Array.isArray)), [
     ['/coordinator', request], ['/coordinator', { ...request, before: 'cursor/1' }],
@@ -246,7 +308,7 @@ test('worker dialog follows run state and discards revoked history even if a ref
   await page.evaluate(() => { data.topics[0].sessions.shift(); });
   await page.clock.fastForward(5000);
   await page.evaluate(() => finish({ messages: [{ role: 'assistant', text: 'Private reply' }], before: null }));
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await page.locator('dialog.co-worker').waitFor({ state: 'detached' });
   assert.doesNotMatch(await page.locator('body').textContent(), /Private reply|Result 49/);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
 });

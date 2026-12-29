@@ -131,7 +131,7 @@ function matching(commands, query) {
 export function mountActivity(root, ctx) {
   const { state } = ctx;
   const { data, save } = preferences(ctx);
-  const current = () => state.current?.id;
+  const current = () => ctx.composerTarget ? ctx.composerTarget.session : state.current?.id;
   const workFor = id => ({cost: state.sessions.find(s => s.id === id)?.cost, ...state.activity.sessions?.[id]});
   function commands() {
     const busy = workFor(current()).running;
@@ -557,6 +557,7 @@ export function mountActivity(root, ctx) {
     const value = editor.value;
     if (!/^\/[^/\s]*$/.test(value) || event.isComposing) return;
     for (const { name, description } of matching(commands(), value).slice(0, 6)) {
+      if (ctx.composerTarget && name === '/schedule') continue;
       const item = button(name, () => {
         dismiss();
         if (editor.value !== value || !editor.isConnected) return;
@@ -596,7 +597,12 @@ export function mountActivity(root, ctx) {
 
   const unsubscribe = ctx.subscribe((_, reason) => {
     if (reason === 'open' || reason === 'new') { dismiss(); close(); }
-    if (['sessions', 'activity', 'connection', 'open', 'new'].includes(reason)) update();
+    if (reason === 'composer') {
+      dismiss();
+      if (ctx.composerTarget) document.getElementById('compose').before(suggestions);
+      else root.append(suggestions);
+    }
+    if (['sessions', 'activity', 'connection', 'open', 'new', 'composer'].includes(reason)) update();
   });
   update();
   return () => {

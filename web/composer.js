@@ -149,19 +149,21 @@ export function mountComposer(root, ctx) {
     if (disposed) return store.close();
     box = store;
   }).catch(storageError);
-  const session = () => ctx.state.current?.id ?? null;
-  const locked = () => ctx.state.current?.writable === false || ctx.state.current?.closed;
-  const isBusy = () => !!ctx.state.activity.sessions[current.id]?.running;
+  const session = () => ctx.composerTarget?.key ?? ctx.state.current?.id ?? null;
+  const locked = () => !ctx.composerTarget && (ctx.state.current?.writable === false || ctx.state.current?.closed);
+  const isBusy = () => !!ctx.state.activity.sessions[current.route ? current.route.session : current.id]?.running;
   function controls() {
     const disabled = !current.draft || current.pending || locked();
     input.disabled = when.disabled = !!disabled;
-    $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
+    $('.compose-add').disabled = !!disabled;
+    $('.compose-mic').disabled = !!disabled || !!current.route?.voiceBusy;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
     const busy = isBusy();
     updateMode();
     help.hidden = input.value !== '/' || !!ctx.palette;
-    help.textContent = '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
+    help.textContent = (current.route ? '/quickvoice' : '/quickvoice · /schedule') + (busy ? ' · /queue · /steer · /interrupt' : '');
     if (box) status.textContent = locked() ? 'This chat is read-only.'
+      : !ctx.state.online && current.route ? 'Offline. Draft saved locally.'
       : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
     send.title = busy ? mode.value : 'Send';
   }
@@ -201,7 +203,7 @@ export function mountComposer(root, ctx) {
   function switchChat() {
     recording?.stop('cancel');
     menu.hidePopover();
-    const target = current = { id: session() };
+    const target = current = { id: session(), route: ctx.composerTarget };
     renderDraft();
     target.loaded = ready.then(async () => {
       if (disposed || current !== target || !box) return;
@@ -296,6 +298,13 @@ export function mountComposer(root, ctx) {
     details.hidden = !items.length || (ctx.state.online && !waiting);
     $('summary').textContent = `Outbox (${items.length})${review ? ' · Review needed' : ''}`;
   }
+  function notifyVoice(item) {
+    if (item.files.some(file => file.voice)) {
+      Promise.resolve().then(() => ctx.onVoiceSent?.()).catch(() => {
+        if (!disposed) ctx.notify('Voice accepted. Device notification failed.', true);
+      });
+    }
+  }
   ctx.flush = async () => {
     await ready;
     if (disposed || !box) return;
@@ -315,13 +324,20 @@ export function mountComposer(root, ctx) {
     await box.flush({ state: ctx.state, api: ctx.api, send: dispatch }, refreshOutbox, (receipt, item) => {
       if (disposed) return;
       if (!receipt.warning && receipt.status === 'scheduled') ctx.notify('Scheduled');
-      if (item.files.some(file => file.voice)) {
-        Promise.resolve().then(() => ctx.onVoiceSent?.()).catch(() => {
-          if (!disposed) ctx.notify('Voice accepted. Device notification failed.', true);
-        });
-      }
+      notifyVoice(item);
     }).catch(storageError);
   };
+  // Coordinator requests must never enter the Chats outbox, even offline.
+  async function sendToRoute(route, draft, mode) {
+    try {
+      const sent = await route.send({ text: draft.text.trim(), files: draft.files, mode, requestId: crypto.randomUUID() });
+      if (sent && !disposed) notifyVoice(draft);
+      return sent;
+    } catch (error) {
+      if (!disposed) ctx.notify(error.message || 'Could not send to Coordinator.', true);
+      return false;
+    }
+  }
   async function submit() {
     if (send.disabled) return;
     const target = current;
@@ -332,6 +348,7 @@ export function mountComposer(root, ctx) {
     let outgoing = draft, delivery = busy ? mode.value : 'queue';
     if (local) {
       const [, name, message = ''] = local;
+      if (target.route && name === 'schedule') return ctx.notify('Scheduling is available in Chats.', true);
       if (name === 'schedule' || name === 'quickvoice') {
         draft.text = message;
         if (name === 'schedule') draft.when ??= '';
@@ -361,14 +378,18 @@ export function mountComposer(root, ctx) {
     if (command && (draft.files.length || draft.replyTo || at)) {
       return ctx.notify('Remove attachments, replies and scheduling before running a command.', true);
     }
-    target.pending = command ? ctx.action({ session: id, action: 'command', text })
+    const destination = target.route ? target.route.session : id;
+    if (command && target.route && !destination) return ctx.notify('Send a Coordinator message first.', true);
+    target.pending = command ? ctx.action({ session: destination, action: 'command', text })
+      : target.route ? sendToRoute(target.route, outgoing, delivery)
       : box.enqueue(id, outgoing, delivery, at);
     controls();
     try {
       const result = await target.pending;
       if (disposed) return;
-      if (command) {
-        ctx.notify(result?.text || 'Command received.');
+      if (!command && target.route && !result) return;
+      if (command || target.route) {
+        if (command) ctx.notify(result?.text || 'Command received.');
         if (current === target) await box.save(id, null);
       }
       if (current === target && !disposed) {
@@ -382,7 +403,10 @@ export function mountComposer(root, ctx) {
       else storageError();
     } finally {
       target.pending = null;
-      if (!disposed && current === target) controls();
+      if (!disposed && current === target) {
+        controls();
+        if (target.route && document.activeElement === document.body) input.focus();
+      }
     }
   }
   send.onclick = submit;
@@ -397,7 +421,7 @@ export function mountComposer(root, ctx) {
   if (modelPicker) mic.before(modelPicker);
   ctx.quickVoice = () => startRecording('quick');
   async function startRecording(source) {
-    if (disposed || recording || locked() || current.pending) return;
+    if (disposed || recording || current.route?.voiceBusy || locked() || current.pending) return;
     const target = current;
     let delay = 0;
     if (source === 'quick') {
@@ -406,12 +430,13 @@ export function mountComposer(root, ctx) {
       let seconds;
       try { seconds = await box.silence(); }
       catch { return storageError(); }
-      if (disposed || current !== target || recording || locked() || current.pending) return;
+      if (disposed || current !== target || recording || current.route?.voiceBusy || locked() || current.pending) return;
       delay = Number.isInteger(seconds) && seconds >= 1 && seconds <= 30 ? seconds : 3;
     }
     const note = capture(meter, $('.compose-voice-hint'), delay, async (outcome, file) => {
       if (disposed || recording !== note) return;
       recording = null;
+      target.route?.recording(false);
       mic.setAttribute('aria-label', mic.title = 'Record voice message');
       controls();
       if (outcome === 'error') return ctx.notify('Could not record. Check microphone permission.', true);
@@ -422,12 +447,21 @@ export function mountComposer(root, ctx) {
       try {
         // Sending a recording must not submit or clear the existing draft.
         const delivery = isBusy() ? mode.value : 'queue';
+        if (target.route) {
+          target.pending = sendToRoute(target.route, { text: '', files: [{ file, voice: true }] }, delivery);
+          controls();
+          await target.pending;
+          target.pending = null;
+          if (!disposed && current === target) controls();
+          return;
+        }
         await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, delivery, undefined, false);
         if (!disposed) ctx.flush();
       } catch { storageError(); }
     });
     note.source = source;
     recording = note;
+    target.route?.recording(true);
     mic.setAttribute('aria-label', mic.title = source === 'click' ? 'Send voice message' : 'Send now');
     controls();
     await note.start();

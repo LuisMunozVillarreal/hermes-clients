@@ -104,7 +104,8 @@ async function dispatch(action) {
     if (pending.length < 16 && action.type !== 'voiceStart' && action.type !== 'voiceStop') pending.push(action);
     return;
   }
-  if (action.type !== 'activity') ctx.showChats?.();
+  const inComposer = ctx.composerTarget && ['voiceStart', 'voiceStop', 'text', 'file'].includes(action.type);
+  if (!inComposer && action.type !== 'activity') ctx.showChats?.();
   switch (action.type) {
     case 'open': return ctx.open(action.session, action.message);
     case 'new': await ctx.open(null); $('compose').querySelector('textarea')?.focus(); break;
@@ -452,7 +453,7 @@ function mount(ctx, hello, token) {
         view.id = 'coordinator';
         $('desk').after(view);
         select(true);
-        cleanup = mountCoordinator({root:view, api, voice});
+        cleanup = mountCoordinator({root:view, api, voice, ctx});
       } catch (error) {
         if (request === generation && !stopped) { ctx.showChats(); report(error); }
       }

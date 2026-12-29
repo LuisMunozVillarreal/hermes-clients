@@ -20,7 +20,7 @@ function reconcile(parent, rows, tag, render) {
   for (const node of existing.values()) node.remove();
 }
 
-export function mountCoordinator({ root, api, voice }) {
+export function mountCoordinator({ root, api, voice, ctx }) {
   const panel = document.createElement('div');
   panel.className = 'coord';
   panel.innerHTML = `
@@ -35,19 +35,15 @@ export function mountCoordinator({ root, api, voice }) {
       </div>
       <h2>Messages</h2><div class="co-log" role="log" aria-label="Messages" tabindex="0"></div>
       <div class="co-error" role="alert"></div>
-      <form>
-        <div class="co-controls">
-          <select aria-label="Destination">
-            <option value="global">Coordinator</option><option value="create">New topic</option>
-            <optgroup label="Steer a topic"></optgroup>
-          </select>
-          <label hidden><input type="checkbox"> Start immediately</label>
-          <button class="co-mic" type="button" aria-pressed="false">Send as I speak</button>
-          <span class="co-state" role="status"></span>
-        </div>
-        <textarea rows="2" aria-label="Message or topic" placeholder="Message the coordinator"></textarea>
-        <button class="primary" type="submit">Send</button>
-      </form>
+      <div class="co-controls">
+        <select aria-label="Destination">
+          <option value="global">Coordinator</option><option value="create">New topic</option>
+          <optgroup label="Steer a topic"></optgroup>
+        </select>
+        <label hidden><input type="checkbox"> Start immediately</label>
+        <button class="co-mic" type="button" aria-pressed="false">Send as I speak</button>
+        <span class="co-state" role="status"></span>
+      </div>
     </section>`;
   root.append(panel);
   const find = selector => panel.querySelector(selector);
@@ -76,11 +72,12 @@ export function mountCoordinator({ root, api, voice }) {
     return writes;
   }
 
-  const form = find('form');
-  const target = find('select');
-  const input = find('textarea');
-  const run = find('input');
-  const submit = find('button.primary');
+  const bar = document.getElementById('compose');
+  const home = bar.parentElement;
+  const target = find('.co-controls select');
+  const run = find('.co-controls input');
+  const input = bar.querySelector('textarea');
+  find('.co-controls').after(bar);
   const destination = () => topics.find(t => String(t.id) === target.value);
 
   const mic = find('.co-mic');
@@ -89,6 +86,8 @@ export function mountCoordinator({ root, api, voice }) {
 
   function recording(current) {
     recorder = current;
+    route.voiceBusy = !!current;
+    if (!closed) ctx.publish('composer');
     target.disabled = !!current;
     mic.setAttribute('aria-pressed', String(!!current));
     mic.textContent = current ? 'Stop microphone' : 'Send as I speak';
@@ -134,39 +133,40 @@ export function mountCoordinator({ root, api, voice }) {
     mic.hidden = state.hidden = create;
     run.parentElement.hidden = !create;
     run.checked = false;
-    submit.textContent = create ? 'Create topic' : 'Send';
-    input.placeholder = create ? 'Describe the new topic' : destination() ? `Steer topic #${target.value}` : 'Message the coordinator';
   }
   target.onchange = choose;
-  input.onkeydown = event => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    form.requestSubmit();
-  };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const value = input.value.trim();
-    if (!value || submit.disabled) return;
-    const create = target.value === 'create';
-    const topic = destination();
-    if (!topic && !create && target.value !== 'global') {
-      error.textContent = 'Choose a destination.';
-      return;
-    }
-    submit.disabled = true;
-    input.readOnly = true;
-    const sent = await post(create ? 'create' : 'message', topic, { text: value, run: create && run.checked });
-    if (sent) {
-      input.value = '';
-      if (create && target.value === 'create') {
+
+  // Borrow the mounted Chats composer. Only its draft and delivery route change.
+  const route = ctx.composerTarget = {
+    key: ['coordinator'], session: null,
+    recording(active) {
+      mic.disabled = target.disabled = run.disabled = active;
+      for (const btn of cards.querySelectorAll('.co-steer, .co-runs button')) btn.disabled = active;
+    },
+    async send({ text, files, mode, requestId }) {
+      const create = target.value === 'create';
+      const topic = destination();
+      const start = create && run.checked;
+      if (!topic && !create && target.value !== 'global') {
+        error.textContent = 'Choose a destination.';
+        return false;
+      }
+      const ids = [];
+      for (const attachment of files) {
+        if (closed) return false;
+        ids.push((await api.upload(attachment.file, attachment.voice)).id);
+      }
+      if (closed) return false;
+      const sent = await post(create ? 'create' : 'message', topic,
+        { text, run: start, files: ids, mode, requestId });
+      if (sent && create && target.value === 'create') {
         target.value = 'global';
         choose();
       }
-    }
-    submit.disabled = false;
-    input.readOnly = false;
-    if (!closed && document.activeElement === document.body) input.focus();
+      return sent;
+    },
   };
+  ctx.publish('composer');
 
   let syncWorker;
   function runLabel(sessions, session) {
@@ -281,7 +281,7 @@ export function mountCoordinator({ root, api, voice }) {
           <button data-action="read">Mark read</button><button data-action="start">Start</button>
           <button class="co-steer">Steer</button></footer>`;
     }
-    node.querySelector('.co-steer').disabled = !!recorder;
+    node.querySelector('.co-steer').disabled = target.disabled;
     node.querySelector('.co-steer').onclick = () => {
       target.value = String(topic.id);
       choose();
@@ -300,7 +300,7 @@ export function mountCoordinator({ root, api, voice }) {
     const sessions = topic.sessions ?? [];
     reconcile(node.querySelector('.co-runs'), sessions, 'button', (btn, session) => {
       text(btn, runLabel(sessions, session));
-      btn.disabled = !!recorder;
+      btn.disabled = target.disabled;
       btn.onclick = () => openWorker(topic, session);
     });
     node.querySelector('details').hidden = !topic.history.length;
@@ -328,6 +328,10 @@ export function mountCoordinator({ root, api, voice }) {
   }
 
   function render(snapshot) {
+    if (route.session !== snapshot.session) {
+      route.session = snapshot.session;
+      ctx.publish('composer');
+    }
     topics = snapshot.topics;
     syncWorker?.();
     const selected = target.value;
@@ -381,6 +385,9 @@ export function mountCoordinator({ root, api, voice }) {
   return () => {
     closed = true;
     clearInterval(timer);
+    delete ctx.composerTarget;
+    home.append(bar);
+    ctx.publish('composer');
     panel.remove();
     if (recorder) Promise.resolve(recorder.stop()).catch(() => {});
   };

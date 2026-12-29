@@ -1,8 +1,10 @@
 import asyncio
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+import uuid
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -115,9 +117,14 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(steer.await_count, 2)
 
     async def test_native_topic_end_to_end(self):
-        from hermes_cli import kanban_db as db
-        with patch.dict(os.environ, HERMES_HOME=str(self.directory),
-                        HERMES_KANBAN_HOME=str(self.directory), HERMES_KANBAN_DB=''):
+        if root := os.getenv('HERMES_CLIENTS_TEST_HERMES'):
+            self.enterContext(patch.object(sys, 'path', [str(Path(root).resolve(strict=True)), *sys.path]))
+        home = str(self.directory)
+        with patch.dict(os.environ, {
+            'HOME': home, 'HERMES_HOME': home, 'HERMES_KANBAN_HOME': home,
+            'HERMES_DISABLE_LAZY_INSTALLS': '1', 'PATH': os.defpath,
+        }, clear=True):
+            from hermes_cli import kanban_db as db
             self.assertEqual(db.kanban_db_path(board='default'), self.directory/'kanban.db')
             self.app.state.hermes_clients_runtime[1].coordinator._board = None
             original, = (await self.api(action='create', text='Check CI', run=False))['topics']
@@ -190,6 +197,72 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         ready = await self.api(action='create', text='now', run=True)
         self.assertEqual(ready['topics'][-1]['status'], 'ready')
         self.gateway.send.assert_not_called()
+
+    async def test_snapshots_identify_the_coordinator_session(self):
+        self.assertIsNone((await self.api())['session'])
+        view = await self.api(action='message', text='Check priorities')
+        self.assertEqual(view['session'], 'main')
+        self.restart()
+        self.assertEqual((await self.api())['session'], 'main')
+
+    async def test_composer_forwards_files_mode_and_request_id(self):
+        files = {'clip': dict(id='clip', type='audio/webm', transcript='Use Ctrl'),
+                 'plan': dict(id='plan', type='application/pdf', name='plan.pdf')}
+        self.media.get.side_effect = files.__getitem__
+        key = str(uuid.uuid4())
+        view = await self.api(action='message', topic=1, text='Keyboard', files=list(files),
+                              mode='queue', requestId=key)
+        session, prompt, sent, mode, request = self.gateway.send.await_args.args
+        self.assertIsNone(session)
+        self.assertEqual((sent, mode, request), (list(files.values()), 'queue', key))
+        self.assertEqual(view['messages'][-1]['text'], 'Keyboard\nUse Ctrl')
+        self.assertTrue(prompt.endswith('Keyboard\nUse Ctrl'))
+        self.media.link.assert_awaited_once_with('main', key, list(files), prompt)
+        self.board.comment.assert_called_once_with('native', 'Keyboard\nUse Ctrl')
+        await self.api(action='message', files=['clip'], mode='interrupt')
+        self.assertEqual(self.gateway.send.await_args.args[3], 'interrupt')
+
+    async def test_invalid_composer_input_cannot_trigger_intent(self):
+        for invalid in ({'mode': 'later'}, {'requestId': 'invalid'}, {'files': 'clip'},
+                        {'files': ['clip'] * 17}, {'files': [None]}, {'files': ['']}):
+            with self.subTest(invalid=invalid):
+                await self.api(400, action='message', text='Start topic one.', **invalid)
+        self.media.get.assert_not_called()
+        self.board.start.assert_not_called()
+        self.gateway.send.assert_not_called()
+
+    async def test_attachments_reach_chat_instead_of_being_consumed_as_intents(self):
+        item = self.media.get.return_value = dict(id='doc', name='topic 77.pdf', type='application/pdf')
+        self.interpret.return_value = {'action': 'clarify', 'text': 'Which task?'}
+        for text in ('', 'Create a topic: size', 'Start topic one.', 'Check the file'):
+            with self.subTest(text=text):
+                view = await self.api(action='message', text=text, files=['doc'], mode='queue')
+                self.assertEqual(view['messages'][-1]['text'], text or 'Attached: topic 77.pdf')
+                self.assertEqual(self.gateway.send.await_args.args[2], [item])
+        self.assertEqual(self.gateway.send.await_count, 4)
+        self.interpret.assert_not_called()
+        self.board.create.assert_not_called()
+        self.board.start.assert_not_called()
+
+    async def test_explicit_create_rejects_other_attachments(self):
+        files = {'voice': dict(id='voice', type='audio/webm', transcript='Check shortcuts'),
+                 'music': dict(id='music', type='audio/wav', name='song.wav'),
+                 'doc': dict(id='doc', type='application/pdf', name='plan.pdf')}
+        self.media.get.side_effect = files.__getitem__
+        self.board.create.return_value = 'native'
+        for ids in (['doc'], ['voice', 'doc'], ['music']):
+            with self.subTest(ids=ids):
+                await self.api(415, action='create', text='Plan', files=ids)
+        self.board.create.assert_not_called()
+        self.gateway.send.assert_not_called()
+
+    async def test_explicit_create_from_voice(self):
+        self.media.get.return_value = dict(id='voice', type='audio/webm', transcript='Check shortcuts')
+        self.board.create.return_value = 'native'
+        await self.api(action='create', files=['voice'], run=True)
+        self.assertEqual(self.board.create.call_args.args[:2], ('Check shortcuts', True))
+        self.gateway.send.assert_not_called()
+
     async def test_shared_session_voice_and_native_comments(self):
         await self.api(404, action='message', text='no', topic=999)
         await self.api(400, action='message', text='no', topic=True)

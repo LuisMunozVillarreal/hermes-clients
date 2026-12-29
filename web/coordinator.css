@@ -1,6 +1,6 @@
 .coord {height:100%; min-height:0; display:grid; grid-template-columns:clamp(13rem,24%,21rem) minmax(0,1fr); overflow-wrap:anywhere; background:var(--paper)}
 .coord aside {background:var(--soft); padding:1rem; border-right:1px solid var(--line); overflow:auto}
-.coord section {display:flex; flex-direction:column; min-width:0; min-height:0}
+.coord > section {display:flex; flex-direction:column; min-width:0; min-height:0}
 .coord h2,.coord h3,.coord p {margin:0}
 .coord h2 {font-size:.95rem; font-weight:650}
 .coord aside h2 {margin-bottom:.6rem}
@@ -11,7 +11,7 @@
 .co-agents button {background:var(--paper); margin-bottom:.45rem; border-color:var(--line)}
 .co-agents button::first-line,.co-notices button {color:var(--accent)}
 .coord header,.coord footer {display:flex; align-items:center; flex-wrap:wrap; gap:.55rem; font-size:.82rem; color:var(--muted)}
-.coord section > header,.coord section > h2 {padding:.7rem var(--chat-inset); border-bottom:1px solid var(--line); color:var(--ink)}
+.coord > section > header,.coord > section > h2 {padding:.7rem var(--chat-inset); border-bottom:1px solid var(--line); color:var(--ink)}
 .co-count {color:var(--muted)}
 .co-sync {margin-left:auto; color:var(--danger)}
 .co-scroll,.co-log {overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain; padding:.85rem var(--chat-inset)}
@@ -27,8 +27,8 @@
 .coord article p {margin-top:.6rem; padding-left:.8rem; border-left:2px solid var(--line)}
 .coord article .co-updates p {border-color:var(--accent)}
 .co-updates p::before {content:attr(data-version) ' · ';color:var(--accent);font-weight:600}
-.coord details {font-size:.87rem; color:var(--muted); margin-top:.8rem}
-.coord summary {cursor:pointer; width:fit-content}
+.coord article details {font-size:.87rem; color:var(--muted); margin-top:.8rem}
+.coord article summary {cursor:pointer; width:fit-content}
 .coord footer {margin-top:.85rem; gap:.35rem}
 .coord footer button {font-size:.83rem; border-color:var(--line); color:var(--ink)}
 .co-log {height:clamp(5rem,17vh,13rem); font-size:.9rem}
@@ -36,12 +36,13 @@
 .co-log strong {color:var(--accent); font-size:.8rem; margin-right:.65rem}
 .co-error:not(:empty) {color:var(--danger); padding:.5rem 1rem; max-height:5rem; overflow:auto}
 .coord .co-steer {margin-left:auto; color:var(--accent)}
-.coord form {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; border-top:1px solid var(--line); padding:.7rem var(--chat-inset) 1rem; background:var(--soft)}
-.co-controls {grid-column:1/-1; display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; font-size:.86rem}
+.co-worker form {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; border-top:1px solid var(--line); padding:.7rem var(--chat-inset) 1rem; background:var(--soft)}
+.coord #compose details {display:none}
+.co-controls {padding:.6rem var(--chat-inset) 0; border-top:1px solid var(--line); display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; font-size:.86rem}
 .co-controls select {padding:.35rem; max-width:45%; text-overflow:ellipsis}
 .co-controls input {accent-color:var(--accent)}
-.coord textarea {resize:none}
-.coord form .primary {align-self:end; min-width:5rem}
+.co-worker textarea {resize:none}
+.co-worker form .primary {align-self:end; min-width:5rem}
 .co-mic {border-color:var(--line); font-size:.85rem; padding:.38rem .6rem}
 .co-mic[aria-pressed=true] {color:var(--danger); border-color:currentColor}
 .co-state {color:var(--muted)}

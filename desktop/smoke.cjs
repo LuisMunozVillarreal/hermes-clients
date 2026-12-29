@@ -220,7 +220,7 @@ async function checkConnections(window, evaluate) {
   assert.equal(await evaluate(`document.querySelector('#rail h1').innerText`), 'Chats');
   assert.equal(await evaluate(`field('desk').hidden`), false);
   assert.doesNotMatch(await evaluate(`JSON.stringify([localStorage, sessionStorage])`), /smoke-access-secret/);
-  await evaluate(`field('mode-coordinator').click()`);
+  await evaluate(`window.chatBar = field('compose').querySelector('.compose-main'); field('mode-coordinator').click()`);
   await evaluate(`new Promise((resolve,reject) => {
     const ready = () => field('coordinator')?.innerText.includes('Review estimates');
     if (ready()) return resolve();
@@ -229,7 +229,9 @@ async function checkConnections(window, evaluate) {
     setTimeout(() => { watcher.disconnect(); reject(Error('Topic not rendered')); }, 2500);
   })`);
   assert.equal(await evaluate(`field('rail').getClientRects().length`), 0);
+  assert.ok(await evaluate(`field('coordinator').contains(chatBar) && chatBar.getBoundingClientRect().height > 0`));
   await evaluate(`field('mode-chats').click()`);
+  assert.ok(await evaluate(`field('thread').contains(chatBar)`));
   assert.equal(await evaluate(`field('desk').hidden`), false);
   assert.equal(await evaluate(`field('coordinator')`), null);
   // Wait for the draft to load from IndexedDB before testing quick entry.
