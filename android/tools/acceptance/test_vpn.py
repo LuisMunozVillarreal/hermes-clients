@@ -1,8 +1,16 @@
 import unittest
-from vpn import verify_route
+from unittest.mock import patch
+from vpn import tunnels, verify_route
 
 
 class RouteTests(unittest.TestCase):
+    @patch('vpn.cmd')
+    def test_android_tun_interfaces_exclude_kernel_ipip_device(self, command):
+        command.return_value = 'lo wlan0 tunl0\n'
+        self.assertEqual(tunnels(), set())
+        command.return_value += 'tun0 tun12\n'
+        self.assertEqual(tunnels(), {'tun0', 'tun12'})
+
     def test_requires_selected_peer_traffic_and_exactly_one_upload(self):
         events = [{'path': '/archive', 'status': 200}, {'path': '/batches', 'status': 200}]
         before = (100, 50)

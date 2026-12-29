@@ -100,7 +100,8 @@ def peers(state):
 
 
 def tunnels():
-    return {name for name in cmd('adb', 'shell', 'ls', '/sys/class/net').split() if name.startswith('tun')}
+    names = cmd('adb', 'shell', 'ls', '/sys/class/net').split()
+    return {name for name in names if name.startswith('tun') and name[3:].isdigit()}
 
 
 def run_vpn(state, token, results, journey, events):
