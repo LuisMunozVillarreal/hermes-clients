@@ -33,10 +33,10 @@ def events():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def verify_video(folder, bounded=False):
+def verify_video(folder, bounded=False, source='maestro'):
     # Maestro onFlowComplete runs on assertion failure. Check actual encoded
     # frames; existence or a nonempty MP4 header alone is not video evidence.
-    videos = list((folder / 'maestro').rglob('*.mp4'))
+    videos = list((folder / source).rglob('*.mp4'))
     assert len(videos) == 1, f'Expected one finalized MP4, got {len(videos)}'
     video = videos[0]
     threads = ['-threads', '1'] if bounded else []
