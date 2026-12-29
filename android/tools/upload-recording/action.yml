@@ -1,0 +1,37 @@
+name: Publish emulator recording
+description: Link a finalized journey MP4 in the job summary.
+inputs:
+  journey:
+    description: Journey directory and recording stem
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: recording
+      shell: bash
+      env:
+        JOURNEY: ${{ inputs.journey }}
+      run: |
+        source="android/build/acceptance/journeys/$JOURNEY/$JOURNEY.mp4"
+        # A failed shard may have stopped before this journey.
+        if [[ -s "$source" ]]; then
+          # Unarchived artifacts use the filename, not the action's name input.
+          file="$RUNNER_TEMP/$JOURNEY-$BRIDGE_SHARD-attempt-$GITHUB_RUN_ATTEMPT.mp4"
+          cp "$source" "$file"
+          echo "path=$file" >> "$GITHUB_OUTPUT"
+        fi
+    - id: video
+      if: steps.recording.outputs.path != ''
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.recording.outputs.path }}
+        archive: false
+        retention-days: 7
+        if-no-files-found: error
+    - if: steps.video.outputs.artifact-url != ''
+      shell: bash
+      env:
+        JOURNEY: ${{ inputs.journey }}
+        URL: ${{ steps.video.outputs.artifact-url }}
+      run: |
+        printf -- '- [%s.mp4](%s)\n' "$JOURNEY" "$URL" >> "$GITHUB_STEP_SUMMARY"
