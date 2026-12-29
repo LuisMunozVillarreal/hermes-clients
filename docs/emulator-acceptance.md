@@ -35,7 +35,12 @@ persistence) and the probe (07) on separate emulators. Each builds its own APK
 pair with a disposable receiver certificate. Match videos to APKs by shard,
 source SHA and attempt: hashes can differ across shards. No private TLS key
 crosses runners. Local runs without `BRIDGE_SHARD` keep the full serial suite.
-Host checks, Android variants, lint, builds and receiver tests run independently.
+For changes that trigger both workflows, GitHub can schedule 20 independent jobs:
+nine Android test jobs (each release variant split in two), three lint jobs,
+three assembly and scope checks, receiver tests, host checks and the three emulators.
+On each emulator runner, APK preparation overlaps fresh device startup. Both must
+succeed before Maestro runs. Stateful journeys stay on the same device in order;
+video validation can overlap the next journey but must finish before the job passes.
 A new PR revision cancels obsolete runs; a test failure does not cancel siblings.
 
 Each shard uploads two artifacts with seven-day retention, also on failure.

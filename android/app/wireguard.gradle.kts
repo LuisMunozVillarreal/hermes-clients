@@ -3,6 +3,10 @@ val nativeOutput = layout.buildDirectory.dir("wireguard/native")
 val buildWireGuardNative by tasks.registering(Exec::class) {
     inputs.dir("wireguard-native")
     outputs.dir(nativeOutput)
+    // The CI setup action only sets this after an exact input-key hit for all four ABIs.
+    onlyIf {
+        System.getenv("GITHUB_ACTIONS") != "true" || System.getenv("BRIDGE_CACHED_NATIVE") != "true"
+    }
     val sdk = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
         ?: java.util.Properties().apply {
             rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }

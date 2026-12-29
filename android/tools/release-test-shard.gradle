@@ -1,0 +1,18 @@
+import org.gradle.api.tasks.testing.Test
+
+def shard = gradle.startParameter.projectProperties['releaseTestShard']
+if (!(shard in ['mr', 'rest'])) {
+    throw new IllegalArgumentException('Expected -PreleaseTestShard=mr or rest')
+}
+
+// M and R classes took about half the release test time in run 52486040424.
+// Filter compiled classes so nested classes and all SDK cases stay together.
+def patterns = ['**/M*.class', '**/R*.class']
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.tasks.withType(Test).configureEach { task ->
+        if (!task.name.endsWith('ReleaseUnitTest')) return
+        if (shard == 'mr') task.include(patterns)
+        else task.exclude(patterns)
+    }
+}
