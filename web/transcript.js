@@ -247,12 +247,45 @@ function messageMenu(node, menu) {
     event.preventDefault();
     open(null, event.key === 'ArrowUp');
   };
+  const canOpen = event => !event.defaultPrevented && getSelection().isCollapsed &&
+    !event.target.closest('a, button, input, select, textarea, audio, video, img, [contenteditable], [role=menu]');
+  let origin, timer, held = false;
+  function cancelPress() {
+    clearTimeout(timer);
+    origin = null;
+  }
   node.oncontextmenu = event => {
-    if (event.defaultPrevented || !getSelection().isCollapsed ||
-        event.target.closest('a, button, input, select, textarea, audio, video, img, [contenteditable], [role=menu]')) return;
+    if (!canOpen(event)) return;
     event.preventDefault();
-    open(event);
+    if (origin) {
+      held = true;
+      cancelPress();
+    }
+    if (!held || !menu.matches(':popover-open')) open(event);
   };
+  if (!window.bridgeHost) {
+    node.onpointerdown = event => {
+      cancelPress();
+      held = false;
+      if (event.pointerType !== 'touch' || !event.isPrimary || !canOpen(event) || event.target.closest('label, summary')) return;
+      origin = event;
+      timer = setTimeout(() => {
+        if (node.isConnected && canOpen(event)) {
+          held = true;
+          open(event);
+        }
+        cancelPress();
+      }, 500);
+    };
+    node.onpointermove = event => {
+      if (origin && Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY) > 10) cancelPress();
+    };
+    node.onpointerup = node.onpointercancel = node.onpointerleave = cancelPress;
+    // The compatibility click would immediately dismiss the popover.
+    node.addEventListener('touchend', event => {
+      if (held && event.cancelable) event.preventDefault();
+    }, {passive:false});
+  }
   // Close before actions like Reply move focus to the composer.
   menu.addEventListener('click', event => {
     if (event.target.closest('button') && menu.matches(':popover-open')) close();

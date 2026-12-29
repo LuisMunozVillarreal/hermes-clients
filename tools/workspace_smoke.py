@@ -87,12 +87,18 @@ async def exercise():
             types = row['payload']['attachments_v1']['media_types']
             assert len(types) == 1 and types[0].startswith('audio/'), types
         calls.append((ref.session_id, prompt))
-        answer = 'Received ' + prompt
-        authority.publish_execution(ref.session_id, row['generation'], 'message.delta', {'text': answer})
         seed_messages(db, ref.session_id, {'role': 'user', 'content': prompt,
                                            'platform_message_id': row['admission_id'],
-                                           'display_metadata': {'submission_id': row['request_id']}},
-                      {'role': 'assistant', 'content': answer})
+                                           'display_metadata': {'submission_id': row['request_id']}})
+        if prompt == 'new conversation':
+            from approval import clarify_gateway
+            entry = clarify_gateway.register('route', ref.session_id, 'Which route?', None)
+            authority.register_clarify(ref.session_id, row['generation'], entry)
+            response = await asyncio.to_thread(clarify_gateway.wait_for_response, entry.clarify_id, 20)
+            assert response == 'Seaside', response
+        answer = 'Received ' + prompt
+        authority.publish_execution(ref.session_id, row['generation'], 'message.delta', {'text': answer})
+        seed_messages(db, ref.session_id, {'role': 'assistant', 'content': answer})
         return answer
 
     patch.object(session_finite, 'execute_finite_admission', turn).start()

@@ -376,6 +376,41 @@ browser('compact message menu supports context click, keyboard and native text s
   check(!checkBox.offsetWidth, 'exit on last deselection');
 });
 
+browser('touch hold opens message actions without stealing scroll, controls or selected text', async () => {
+  state.messages = [{id:'1', role:'assistant', text:'Hold this message'}];
+  mountTranscript(root, ctx);
+  const text = root.querySelector('strong');
+  const trigger = root.querySelector('.turn-trigger');
+  const menu = root.querySelector('[role=menu]');
+  const wait = () => new Promise(resolve => setTimeout(resolve, 550));
+  const touch = (type, target = text, x = 40) => target.dispatchEvent(new PointerEvent(type,
+    {pointerType:'touch', isPrimary:true, bubbles:true, clientX:x, clientY:60}));
+  const release = target => {
+    touch('pointerup', target);
+    return target.dispatchEvent(new TouchEvent('touchend', {bubbles:true, cancelable:true}));
+  };
+  touch('pointerdown');
+  touch('pointermove', text, 70);
+  await wait();
+  check(release(text) && !menu.offsetWidth, 'drag does not open actions');
+  getSelection().selectAllChildren(text);
+  touch('pointerdown');
+  await wait();
+  check(release(text) && !menu.offsetWidth && String(getSelection()) === text.textContent, 'keep selection');
+  getSelection().removeAllRanges();
+  touch('pointerdown');
+  await wait();
+  check(menu.matches(':popover-open') && menu.contains(document.activeElement), 'hold opens actions');
+  check(!release(text), 'prevent light dismiss on release');
+  const select = button('Select message');
+  touch('pointerdown', select);
+  check(release(select), 'allow the next tap on a menu action');
+  select.click();
+  check(!menu.offsetWidth && root.querySelector('input').checked, 'tap selects message');
+  touch('pointerdown', trigger);
+  check(release(trigger), 'allow normal trigger tap');
+});
+
 browser('selection toolbar keeps the reading position and selected text', () => {
   state.messages = Array.from({length:40}, (_, i) => ({id:String(i), role:'assistant', text:'Line ' + i}));
   mountTranscript(root, ctx);

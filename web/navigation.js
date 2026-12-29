@@ -433,6 +433,10 @@ export function mountNavigation(root, ctx) {
       if (origin && Math.hypot(event.clientX - origin.clientX, event.clientY - origin.clientY) > 10) cancelPress();
     };
     item.onpointerup = item.onpointercancel = item.onpointerleave = cancelPress;
+    // Cancel the compatibility click before it light-dismisses the popover.
+    item.addEventListener('touchend', event => {
+      if (!window.bridgeHost && held && event.cancelable) event.preventDefault();
+    }, {passive:false});
     // Some touch browsers also synthesize contextmenu and click on release.
     item.addEventListener('click', event => {
       if (!held) return;
@@ -465,7 +469,11 @@ export function mountNavigation(root, ctx) {
     const link = element('a', 'nav-link', icon, text);
     link.title = title(s);
     link.href = workspaceLink(ctx.api.origin, s.id, hit?.id);
-    link.onclick = event => { event.preventDefault(); open(s.id, hit?.id); };
+    link.onclick = event => {
+      if (!window.bridgeHost && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+      event.preventDefault();
+      open(s.id, hit?.id);
+    };
     if (s.id === state.current?.id) link.setAttribute('aria-current', 'page');
     const item = element('div', 'nav-row', link);
     bindActions(item, link, s);
