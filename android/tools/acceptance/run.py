@@ -1,4 +1,5 @@
 """Installed-APK acceptance. Run only on a fresh disposable Android emulator."""
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -110,20 +111,10 @@ def finish_cancellation(start, pid):
             'owner_and_work_inactive': True, 'post_release_observation_seconds': 5}
 
 
-def main():
-    serial = subprocess.check_output(['adb', 'get-serialno'], text=True).strip()
-    qemu = subprocess.check_output(['adb', 'shell', 'getprop', 'ro.kernel.qemu'], text=True).strip()
-    assert_emulator(serial, qemu)
-    # Keep the same phone-sized layout while reducing software-renderer/encoder
-    # work on shared runners. Never change display settings on a physical phone.
-    run('adb', 'shell', 'wm', 'size', '720x1280')
-    run('adb', 'shell', 'wm', 'density', '280')
-    assert not (STATE / 'archive.sqlite').exists(), 'Use a fresh disposable receiver state directory'
-    OUT.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(24)  # disposable; no production/organization secret
+@contextmanager
+def receiver(token):
     env = dict(os.environ, BRIDGE_ACCEPTANCE_STATE=str(STATE), BRIDGE_ACCEPTANCE_TOKEN=token,
                PYTHONPATH=f'{ROOT.parent / "receiver/src"}:{ROOT / "tools/acceptance"}')
-    results = []
     with (OUT / 'receiver.log').open('w') as log:
         server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'receiver_fixture:app',
             '--host', '127.0.0.1', '--port', '8443', '--ssl-keyfile', str(STATE / 'receiver.key'),
@@ -141,60 +132,7 @@ def main():
                     if attempt == 59:
                         raise
                     time.sleep(1)
-            run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
-            start = len(events())
-            results.append(journey('01-configuration', token))
-            assert_no_uploads(events()[start:])
-            # Package replacement, not clear-data/reinstall. Same source at two
-            # increasing codes tests platform update/Keystore persistence only.
-            run('adb', 'install', '-r', '-g', str(OUT / 'apk/tested.apk'))
-            # Verify the bytes on the device match the APK we publish.
-            remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', PACKAGE], text=True).strip().removeprefix('package:')
-            run('adb', 'pull', remote, str(STATE / 'installed.apk'))
-            assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
-            for name in ('02-upgrade', '03-connection'):
-                start = len(events())
-                results.append(journey(name, token))
-                assert_no_uploads(events()[start:])
-            run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
-            results.append(journey('04-sync', token))
-            assert_archive(STATE / 'archive.sqlite')
-            run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
-            (STATE / 'phase').write_text('cancellation')
-            (STATE / 'hold-identity').touch()
-            start = len(events())
-            pid = subprocess.check_output(['adb', 'shell', 'pidof', PACKAGE], text=True).strip()
-            assert pid, 'App must remain alive through cancellation'
-            try:
-                results.append(journey('05-cancellation', token))
-                assert results[-1]['passed'], 'Cancellation UI journey failed'
-                cancellation = finish_cancellation(start, pid)
-                cancelled_archive = assert_archive(STATE / 'archive.sqlite')
-            finally:
-                (STATE / 'hold-identity').unlink(missing_ok=True)
-            # Only this separately recorded, explicitly requested sync may upload
-            # the pending message. Cancellation evidence is complete before it.
-            (STATE / 'phase').write_text('intentional-resume')
-            start = len(events())
-            results.append(journey('06-resume', token))
-            resumed = events()[start:]
-            assert any(e['path'] == '/batches' and e['status'] == 200 and
-                       e['phase'] == 'intentional-resume' for e in resumed), 'Intentional resume never uploaded pending SMS'
-            archive = assert_archive(STATE / 'archive.sqlite', resumed=True)
-            (STATE / 'phase').write_text('repeat-after-restart')
-            start = len(events())
-            results.append(journey('06-persistence', token))
-            repeated = events()[start:]
-            assert any(e['path'] == '/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
-            assert not any(e['path'] == '/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
-            assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
-            results.append(journey('07-recording-failure', token, expected_failure=True))
-            (OUT / 'receiver-assertions.json').write_text(json.dumps({**archive,
-                'configuration_and_connection_no_upload': True, 'cancellation_no_upload': True,
-                'cancellation': {**cancellation, **cancelled_archive},
-                'intentional_resume_uploaded_pending_sms': True,
-                'repeat_sync_no_duplicate_receipt': True, 'installed_apk_hash_matches': True}, indent=2) + '\n')
-            assert len(results) == 8 and all(r['passed'] for r in results), 'One or more journeys failed'
+            yield
         finally:
             (STATE / 'hold-identity').unlink(missing_ok=True)
             server.terminate()
@@ -203,12 +141,111 @@ def main():
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-            (OUT / 'summary.json').write_text(json.dumps(results, indent=2) + '\n')
-            (OUT / 'receiver-requests.json').write_text(json.dumps(events(), indent=2) + '\n')
-            # Fresh synthetic emulator diagnostics include adb/ANR/low-memory
-            # evidence, but never the runner's environment or private receiver files.
-            with (OUT / 'android-diagnostics.log').open('w') as log:
-                subprocess.run(['adb', 'logcat', '-d', '-b', 'all'], stdout=log, stderr=subprocess.STDOUT, timeout=30)
+
+
+def run_sync(token, results):
+    run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
+    results.append(journey('04-sync', token))
+    assert_archive(STATE / 'archive.sqlite')
+    run('adb', 'emu', 'sms', 'send', SMS_ADDRESS, CANCEL_SMS_BODY)
+    (STATE / 'phase').write_text('cancellation')
+    (STATE / 'hold-identity').touch()
+    start = len(events())
+    pid = subprocess.check_output(['adb', 'shell', 'pidof', PACKAGE], text=True).strip()
+    assert pid, 'App must remain alive through cancellation'
+    try:
+        results.append(journey('05-cancellation', token))
+        assert results[-1]['passed'], 'Cancellation UI journey failed'
+        cancellation = finish_cancellation(start, pid)
+        cancelled_archive = assert_archive(STATE / 'archive.sqlite')
+    finally:
+        (STATE / 'hold-identity').unlink(missing_ok=True)
+    # Only this separately recorded, explicitly requested sync may upload
+    # the pending message. Cancellation evidence is complete before it.
+    (STATE / 'phase').write_text('intentional-resume')
+    start = len(events())
+    results.append(journey('06-resume', token))
+    resumed = events()[start:]
+    assert any(e['path'] == '/batches' and e['status'] == 200 and
+               e['phase'] == 'intentional-resume' for e in resumed), 'Intentional resume never uploaded pending SMS'
+    archive = assert_archive(STATE / 'archive.sqlite', resumed=True)
+    (STATE / 'phase').write_text('repeat-after-restart')
+    start = len(events())
+    results.append(journey('06-persistence', token))
+    repeated = events()[start:]
+    assert any(e['path'] == '/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
+    assert not any(e['path'] == '/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
+    assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
+    return {**archive, 'cancellation_no_upload': True,
+            'cancellation': {**cancellation, **cancelled_archive},
+            'intentional_resume_uploaded_pending_sms': True,
+            'repeat_sync_no_duplicate_receipt': True}
+
+
+SETUP = ('01-configuration', '02-upgrade', '03-connection')
+SYNC = ('04-sync', '05-cancellation', '06-resume', '06-persistence')
+PROBE = '07-recording-failure'
+JOURNEYS = {None: SETUP + SYNC + (PROBE,), 'setup': SETUP,
+            'sync': ('01-bootstrap',) + SYNC, 'probe': (PROBE,)}
+
+
+def main():
+    shard = os.environ.get('BRIDGE_SHARD')
+    if shard not in JOURNEYS:
+        raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for all journeys')
+    serial = subprocess.check_output(['adb', 'get-serialno'], text=True).strip()
+    qemu = subprocess.check_output(['adb', 'shell', 'getprop', 'ro.kernel.qemu'], text=True).strip()
+    assert_emulator(serial, qemu)
+    # Keep the same phone-sized layout while reducing software-renderer/encoder
+    # work on shared runners. Never change display settings on a physical phone.
+    run('adb', 'shell', 'wm', 'size', '720x1280')
+    run('adb', 'shell', 'wm', 'density', '280')
+    assert not (STATE / 'archive.sqlite').exists(), 'Use a fresh disposable receiver state directory'
+    OUT.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(24)  # disposable; no production/organization secret
+    results = []
+    checks = {}
+
+    def no_upload_journey(name):
+        start = len(events())
+        results.append(journey(name, token))
+        assert_no_uploads(events()[start:])
+
+    try:
+        with receiver(token) if shard != 'probe' else nullcontext():
+            upgrade = shard in (None, 'setup')
+            if upgrade:
+                run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
+                no_upload_journey('01-configuration')
+            # Replace the baseline in place only for the upgrade test. Otherwise
+            # refuse an existing installation, including any retained app data.
+            run('adb', 'install', '-r' if upgrade else '-R', '-g', str(OUT / 'apk/tested.apk'))
+            # Verify the bytes on the device match the APK we publish.
+            remote = subprocess.check_output(['adb', 'shell', 'pm', 'path', PACKAGE], text=True).strip().removeprefix('package:')
+            run('adb', 'pull', remote, str(STATE / 'installed.apk'))
+            assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
+            checks['installed_apk_hash_matches'] = True
+            if upgrade:
+                for name in ('02-upgrade', '03-connection'):
+                    no_upload_journey(name)
+                checks['configuration_and_connection_no_upload'] = True
+            elif shard == 'sync':
+                no_upload_journey('01-bootstrap')
+                checks['bootstrap_no_upload'] = True
+            if shard in (None, 'sync'):
+                checks.update(run_sync(token, results))
+            if shard in (None, 'probe'):
+                results.append(journey(PROBE, token, expected_failure=True))
+            assert tuple(r['journey'] for r in results) == JOURNEYS[shard], 'Unexpected journey sequence'
+            assert all(r['passed'] for r in results), 'One or more journeys failed'
+    finally:
+        (OUT / 'receiver-assertions.json').write_text(json.dumps(checks, indent=2) + '\n')
+        (OUT / 'summary.json').write_text(json.dumps(results, indent=2) + '\n')
+        (OUT / 'receiver-requests.json').write_text(json.dumps(events(), indent=2) + '\n')
+        # Fresh synthetic emulator diagnostics include adb/ANR/low-memory
+        # evidence, but never the runner's environment or private receiver files.
+        with (OUT / 'android-diagnostics.log').open('w') as log:
+            subprocess.run(['adb', 'logcat', '-d', '-b', 'all'], stdout=log, stderr=subprocess.STDOUT, timeout=30)
 
 
 if __name__ == '__main__':

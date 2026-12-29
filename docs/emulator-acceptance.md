@@ -30,11 +30,19 @@ it is not a passing product journey. Host/process loss can prevent finalization
 and correctly fails the evidence check. There is no claim of video survival if
 the runner itself is destroyed.
 
-The workflow uploads two artifacts with explicit seven-day retention, also on
-failure. `bridge-apk-<source SHA>-<attempt>` contains the exact tested APK,
-lower-version baseline and signature reports. `bridge-journeys-<source SHA>-<attempt>`
+CI runs setup (01–03), sync (fresh configuration followed by 04–06 including
+persistence) and the probe (07) on separate emulators. Each builds its own APK
+pair with a disposable receiver certificate. Match videos to APKs by shard,
+source SHA and attempt: hashes can differ across shards. No private TLS key
+crosses runners. Local runs without `BRIDGE_SHARD` keep the full serial suite.
+Host checks, Android variants, lint, builds and receiver tests run independently.
+A new PR revision cancels obsolete runs; a test failure does not cancel siblings.
+
+Each shard uploads two artifacts with seven-day retention, also on failure.
+`bridge-apk-<shard>-<source SHA>-<attempt>` contains the tested APK,
+lower-version baseline and signature reports. `bridge-journeys-<shard>-<source SHA>-<attempt>`
 contains per-journey named MP4s, JUnit reports, logs, receiver assertions and
-identity metadata. `identity.json` records source SHA, run, attempt, package,
+identity metadata. `identity.json` records source SHA, run, attempt, shard, package,
 version codes, signer and APK SHA-256. The runner pulls the installed APK back
 from the device and compares its hash with `tested.apk`. It never rebuilds after
 acceptance. GitHub artifacts are the authoritative delivery for this workflow;

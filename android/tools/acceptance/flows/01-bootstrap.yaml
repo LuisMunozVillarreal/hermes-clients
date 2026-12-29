@@ -1,0 +1,7 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 01-sync-bootstrap
+onFlowComplete:
+  - stopRecording
+---
+- runFlow: shared/save-receiver.yaml
