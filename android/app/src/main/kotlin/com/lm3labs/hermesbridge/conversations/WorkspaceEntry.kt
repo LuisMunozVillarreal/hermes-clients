@@ -2,7 +2,6 @@ package com.lm3labs.hermesbridge.conversations
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -11,14 +10,10 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Process
-import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.core.content.IntentCompat
-import androidx.core.service.quicksettings.PendingIntentActivityWrapper
-import androidx.core.service.quicksettings.TileServiceCompat
 import com.lm3labs.hermesbridge.BuildConfig
 import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
@@ -102,36 +97,15 @@ internal fun Context.workspaceAction(type: String, session: String? = null) = wo
 
 internal fun installWorkspaceShortcuts(context: Context) {
     val shortcuts = context.getSystemService(ShortcutManager::class.java) ?: return
-    // Launchers start these as the publisher. No exported microphone command is needed.
     runCatching {
         if (shortcuts.isRateLimitingActive) return
-        val actions = mapOf("new" to R.string.chat_new, "quickVoice" to R.string.workspace_quick,
+        val actions = mapOf("new" to R.string.chat_new,
             "activity" to R.string.workspace_activity)
         if (shortcuts.dynamicShortcuts.map { it.id }.toSet() == actions.keys) return
-        shortcuts.addDynamicShortcuts(actions.map { (type, label) ->
+        shortcuts.setDynamicShortcuts(actions.map { (type, label) ->
             ShortcutInfo.Builder(context, type).setShortLabel(context.getString(label))
                 .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                 .setIntent(context.workspaceAction(type)).build()
         })
-    }
-}
-
-class WorkspaceTile : TileService() {
-    internal companion object { var connected = false }
-
-    override fun onStartListening() {
-        super.onStartListening()
-        if (Build.VERSION.SDK_INT >= 29) qsTile?.apply {
-            // Do not publish private counts or conversation content on the lock screen.
-            subtitle = if (connected) getString(R.string.workspace_connected) else null
-            updateTile()
-        }
-    }
-
-    override fun onClick() {
-        super.onClick()
-        val open = workspaceAction("quickVoice")
-        TileServiceCompat.startActivityAndCollapse(this,
-            PendingIntentActivityWrapper(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT, false))
     }
 }

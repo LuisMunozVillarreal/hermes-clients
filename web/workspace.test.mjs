@@ -43,6 +43,7 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
     } else if (name === 'probe.js') {
       res.setHeader('Content-Type', 'text/javascript');
       res.end(`import {WorkspaceClient} from './client.js';
+        import {mountComposer} from './composer.js';
         import {playCue} from './alerts.js';
         const field = id => document.getElementById(id);
         const origin = field('origin');
@@ -59,8 +60,14 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
           check(field('model-effort').hidden && field('typing').hidden, 'inactive chat');
           check(!field('model-effort').closest('.top'), 'model picker is not a title action');
           check(field('settings').textContent === 'Settings', 'settings entry');
-          check(field('preferences').contains(field('voice-silence')), 'voice timeout belongs in settings');
-          check(field('voice-silence').valueAsNumber === 3, 'default silence');
+          check([...field('preferences').querySelectorAll('h3')].map(h => h.textContent).join() === 'Notifications,Connections', 'settings sections');
+          const composer = field('compose');
+          const dispose = mountComposer(composer, {
+            identity: 'probe', state: {activity: {sessions: {}}}, subscribe: () => () => {},
+          });
+          check(composer.querySelector('.compose-help').textContent === '/schedule', 'idle composer commands');
+          check(composer.querySelector('.compose-mic').title === 'Record voice message', 'manual microphone');
+          dispose();
           check(field('preferences').contains(field('disconnect')), 'connections belong in settings');
           check(origin.value === location.origin && !key.required, 'same-origin session');
           check(!field('connect').querySelector('a[href]'), 'Connections must only offer the plugin');

@@ -227,7 +227,6 @@ internal class NativeWorkspace(
         editor?.event(data)
     }
     fun online(value: Boolean) {
-        WorkspaceTile.connected = value
         status.setText(if (value) R.string.workspace_connected else R.string.workspace_retrying)
         activity.updateConnectionStatus(status.text)
     }
@@ -285,6 +284,5 @@ internal class NativeWorkspace(
         chats.dispose()
         scope.cancel()
         api.close()
-        WorkspaceTile.connected = false
     }
 }

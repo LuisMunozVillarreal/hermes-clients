@@ -15,13 +15,12 @@
     <string name="trust_changed">Connection blocked. The Hermes server certificate changed. This could be an impersonation attempt. Verify the change independently before revoking trust in Connections.</string>
     <string name="connections_offline">Not connected</string>
     <string name="connections_archive_details">Calls &amp; SMS uses a separate receiver. You can set it up without connecting to Hermes.</string>
-    <string name="workspace_quick">Quick voice note</string>
     <string name="workspace_activity">Chat activity</string>
     <string name="workspace_connected">Connected</string>
     <string name="workspace_unlock">Unlock Hermes Clients</string>
     <string name="workspace_unlock_failed">Could not verify your device lock. Try again.</string>
     <string name="workspace_setup_lock">Set a device screen lock before connecting to the Hermes server.</string>
-    <string name="workspace_voice_rationale">Hermes Clients uses your microphone for voice notes while this workspace is open. Quick voice sends after you stop speaking. The Hermes server receives the recording and may store and transcribe it. Revoke microphone access in Android settings.</string>
+    <string name="workspace_voice_rationale">Hermes Clients uses your microphone for voice notes while this workspace is open. The Hermes server receives the recording and may store and transcribe it. Revoke microphone access in Android settings.</string>
     <string name="workspace_continue">Continue</string>
     <string name="workspace_browser_error">No browser is available.</string>
     <string name="workspace_file_error">Cannot open this file. Choose a readable document up to 25 MB.</string>

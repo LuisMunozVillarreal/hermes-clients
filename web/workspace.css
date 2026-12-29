@@ -86,10 +86,8 @@ input,textarea,select {padding:.55rem; background:var(--paper);border:1px solid 
 #preferences h2 {font-size:1.3rem;letter-spacing:-.02em}
 #preferences h3 {font-size:1rem;margin:0 0 .55rem;color:var(--teal)}
 #preferences > h3,#preferences .service {border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
-#preferences .pause {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
-#voice-silence {width:4.5rem;padding:.35rem .5rem}
 #preferences #address {margin:0;font-weight:550;color:var(--ink)}
-#preferences #voice-help,#preferences #alert-detail {margin:.4rem 0;font-size:.85rem}
+#preferences #alert-detail {margin:.4rem 0;font-size:.85rem}
 #preferences p {color:var(--muted);font-size:.92rem;overflow-wrap:anywhere}
 #disconnect {color:var(--danger);border-color:var(--line)}
 dialog::backdrop {background:#03050bad}

@@ -139,8 +139,6 @@ export async function openOutbox(identity) {
       work = result.catch(() => {});
       return result;
     },
-    silence: () => transact(['drafts'], 'readonly', drafts => drafts.get('silence')),
-    setSilence: seconds => transact(['drafts'], 'readwrite', drafts => drafts.put(seconds, 'silence')),
     load: session => transact(['drafts'], 'readonly', drafts => drafts.get(key(session))),
     save: (session, draft) => transact(['drafts'], 'readwrite', drafts =>
       draft ? drafts.put(draft, key(session)) : drafts.delete(key(session))),

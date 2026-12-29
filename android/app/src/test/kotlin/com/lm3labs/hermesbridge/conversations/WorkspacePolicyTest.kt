@@ -29,12 +29,12 @@ class WorkspacePolicyTest {
         }
     }
 
-    @Test fun `links may only name a session in this flavor and never start recording or inject credentials`() {
+    @Test fun `links may only name a session in this flavor and reject private actions and credentials`() {
         fun id(url: String) = WorkspacePolicy.session(url, "hermesclients")
         assertEquals("s_1-2", id("hermesclients://session/s_1-2"))
         for (url in listOf("hermesclients-testing://session/a", "hermesclients://session/..", "hermesclients://session/a/b",
             "hermesclients://session/%2F", "hermesclients://session/a?token=x", "hermesclients://session/a#voice",
-            "hermesclients://quickVoice", "hermesclients://someone@session/a")) assertNull(url, id(url))
+            "hermesclients://new", "hermesclients://someone@session/a")) assertNull(url, id(url))
     }
 
 }

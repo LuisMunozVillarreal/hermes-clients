@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.format.DateFormat
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.*
@@ -33,8 +32,6 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
     private var locked = false
     private var pending = false
     private var paused = false
-    private var foregroundEpoch = 0L
-    private var silence = 3
     private var running = false
     private var mode = "queue"
     private var recording: NativeComposerVoice? = null
@@ -87,11 +84,9 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
             paint.color = context.getColor(R.color.primary)
         })
     }
-    private val quick = button("Quick voice") { voice() }
-    private val seconds = button("Silence: 3 s") { chooseSilence() }
     private val outbox = button("Outbox") { review() }.apply { isVisible = false }
     private val mic = icon {
-        if (recording == null) begin(false) else finish(sendNow = true)
+        if (recording == null) begin() else finish(sendRecording = true)
     }
     private val send = button("Send") { submit() }
     private val elapsed = label()
@@ -110,8 +105,6 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
     private val cancelVoice = icon { finish(discard = true) }.apply {
         symbol("Cancel voice note", "M5 3L12 10L19 3L21 5L14 12L21 19L19 21L12 14L5 21L3 19L10 12L3 5Z")
     }
-    private val cancelQuick = button("Cancel") { finish(discard = true) }
-    private val sendNow = button("Send now") { finish(sendNow = true) }
     private val model = button("—") { chooseModel() }.apply { contentDescription = "Change model" }
     private val reasoning = button("—") { chooseReasoning() }.apply { contentDescription = "Change reasoning" }
     override val view = LinearLayout(context).apply {
@@ -121,7 +114,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         addView(status)
         addView(strip(chips))
         addView(strip(row().apply {
-            addView(model); addView(reasoning); addView(outbox); addView(quick); addView(seconds); addView(clock)
+            addView(model); addView(reasoning); addView(outbox); addView(clock)
         }))
         addView(row().apply {
             addView(attach)
@@ -130,7 +123,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
             addView(elapsed)
             addView(level, LinearLayout.LayoutParams(0, dp(36), 1f))
             addView(pauseVoice); addView(cancelVoice)
-            addView(sendNow); addView(cancelQuick); addView(send); addView(mic)
+            addView(send); addView(mic)
         })
     }
 
@@ -145,7 +138,6 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         ui.launch {
             try {
                 val state = box.read()
-                silence = state.silence
                 mode = state.busyMode
                 value = state.draft(session)
                 render()
@@ -165,8 +157,8 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
     private fun controls() {
         val free = editable && recording == null
         input.isEnabled = free
-        listOf(attach, clock, busy, quick, seconds).forEach { it.isEnabled = free }
-        mic.isEnabled = editable && recording?.quick != true
+        listOf(attach, clock, busy).forEach { it.isEnabled = free }
+        mic.isEnabled = editable
         send.isEnabled = free && (value.text.isNotBlank() || value.files.isNotEmpty())
         send.alpha = if (send.isEnabled) 1f else 0.45f
         busy.symbol("Delivery mode: ${mode.replaceFirstChar { it.uppercase() }}", when (mode) {
@@ -174,18 +166,13 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
             "interrupt" -> "M13 2L4 14H11L10 22L20 9H13Z"
             else -> "M3 5H21V8H3Z M3 11H17V14H3Z M3 17H13V20H3Z"
         })
-        seconds.text = "Silence: $silence s"
         status.isVisible = locked
         status.text = if (locked) "This chat is read-only." else ""
         model.isEnabled = free && session != null
         reasoning.isEnabled = model.isEnabled
         val note = recording
         listOf(input, attach, busy, send).forEach { it.isVisible = note == null }
-        listOf(elapsed, level, pauseVoice).forEach { it.isVisible = note != null }
-        sendNow.isVisible = note?.quick == true
-        cancelQuick.isVisible = sendNow.isVisible
-        cancelVoice.isVisible = note?.quick == false
-        mic.isVisible = !sendNow.isVisible
+        listOf(elapsed, level, pauseVoice, cancelVoice).forEach { it.isVisible = note != null }
         mic.symbol(if (note == null) "Record voice note" else "Send voice note",
             "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M5 10H7V11A5 5 0 0 0 17 11V10H19V11A7 7 0 0 1 13 18V22H11V18A7 7 0 0 1 5 11Z")
         if (note?.paused == true) pauseVoice.symbol("Resume voice note", "M6 3L21 12L6 21Z")
@@ -326,17 +313,6 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         }.create())
     }
 
-    private fun chooseSilence() {
-        val picker = NumberPicker(context).apply { minValue = 1; maxValue = 30; value = silence }
-        show(AlertDialog.Builder(context).setTitle("Seconds of silence before auto-send").setView(picker)
-            .setPositiveButton("Apply") { _, _ ->
-                picker.clearFocus()
-                silence = picker.value
-                persist { box.silence(picker.value) }
-                controls()
-            }.setNegativeButton("Cancel", null).create())
-    }
-
     private fun schedule() {
         val date = Calendar.getInstance().apply { value.at?.let { timeInMillis = it * 1000 } ?: add(Calendar.HOUR_OF_DAY, 1) }
         show(DatePickerDialog(context, { _, year, month, day ->
@@ -390,7 +366,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
                 host.notify("Remove attachments, replies and scheduling before running a command.")
             text.startsWith('/') -> command(text)
             selected != "queue" && draft.files.any { !it.voice } -> host.notify("Choose Queue for file attachments.")
-            else -> enqueue(draft, clear = true, quickVoice = false, selected = selected)
+            else -> enqueue(draft, clear = true, selected = selected)
         }
     }
 
@@ -417,12 +393,11 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         }
     }
 
-    private fun enqueue(draft: ComposerDraft, clear: Boolean, quickVoice: Boolean, selected: String = if (running) mode else "queue") {
-        val epoch = foregroundEpoch
+    private fun enqueue(draft: ComposerDraft, clear: Boolean, selected: String = if (running) mode else "queue") {
         pending = true
         controls()
         persist {
-            val item = try {
+            try {
                 box.enqueue(session, draft, selected, clear)
             } finally {
                 pending = false
@@ -432,11 +407,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
                 value = ComposerDraft()
                 render()
             }
-            flushComposer(host) { accepted ->
-                if (quickVoice && epoch == foregroundEpoch && accepted.id == item.id && current && !paused && recording == null) {
-                    context.moveTaskToBack(true)
-                }
-            }
+            drainNativeOutbox(host)
         }
     }
 
@@ -497,9 +468,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         }
     }
 
-    override fun voice() = begin(true)
-
-    private fun begin(auto: Boolean) {
+    private fun begin() {
         val request = ++permission
         ui.launch {
             ready.await()
@@ -512,18 +481,17 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
                 if (request != permission || paused || !editable || recording != null) return@microphone
                 try {
                     val output = box.file(ComposerFile("voice", "audio/mp4"))
-                    val note = NativeComposerVoice(context, auto, silence, output)
+                    val note = NativeComposerVoice(context, output)
                     recording = note
                     elapsed.text = "0:00"
                     level.sample(0)
                     note.start(ui, { time, peak ->
                         elapsed.text = "%d:%02d".format(time / 60, time % 60)
                         level.sample(peak)
-                    }) { sendNow ->
-                        if (recording === note) finish(sendNow = sendNow && current && !paused && !locked)
+                    }) {
+                        if (recording === note) finish()
                     }
                     controls()
-                    if (auto) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 } catch (_: Exception) {
                     finish(discard = true)
                     host.notify("Could not record. Check microphone access.")
@@ -532,7 +500,7 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         }
     }
 
-    private fun finish(sendNow: Boolean = false, discard: Boolean = false) {
+    private fun finish(sendRecording: Boolean = false, discard: Boolean = false) {
         val note = recording ?: return
         recording = null
         val ref = note.finish(discard)
@@ -540,14 +508,13 @@ internal class NativeComposer(private val host: NativeHost) : NativeEditor {
         when {
             discard -> return
             ref == null -> host.notify("Could not save the recording.")
-            sendNow && editable -> enqueue(ComposerDraft(files = listOf(ref)), clear = false, quickVoice = note.quick)
+            sendRecording && editable -> enqueue(ComposerDraft(files = listOf(ref)), clear = false)
             else -> change(value.copy(files = value.files + ref))
         }
     }
 
     override fun pause() {
         paused = true
-        foregroundEpoch++
         permission++
         finish()
     }

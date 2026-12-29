@@ -1,22 +1,5 @@
 import { expired, openOutbox } from './outbox.js';
 
-// Require sustained sound before arming, and never count time while the
-// WebView or AudioContext was suspended as observed silence.
-export function speechGate(seconds = 3) {
-  let previous, onset, lastSound;
-  return (now, rms) => {
-    if (now - previous > 300) {
-      onset = undefined;
-      if (lastSound !== undefined) lastSound = now;
-    }
-    previous = now;
-    if (rms >= 0.025) {
-      onset ??= now;
-      if (lastSound !== undefined || now - onset >= 120) lastSound = now;
-    } else onset = undefined;
-    return lastSound !== undefined && now - lastSound >= seconds * 1000;
-  };
-}
 function button(text, action) {
   const el = document.createElement('button');
   el.type = 'button';
@@ -160,7 +143,7 @@ export function mountComposer(root, ctx) {
     const busy = isBusy();
     updateMode();
     help.hidden = input.value !== '/' || !!ctx.palette;
-    help.textContent = '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
+    help.textContent = '/schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
     if (box) status.textContent = locked() ? 'This chat is read-only.'
       : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
     send.title = busy ? mode.value : 'Send';
@@ -327,17 +310,16 @@ export function mountComposer(root, ctx) {
     const target = current;
     const { draft, id } = target;
     const text = draft.text.trim();
-    const local = /^\/(quickvoice|schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
+    const local = /^\/(schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
     const busy = isBusy();
     let outgoing = draft, delivery = busy ? mode.value : 'queue';
     if (local) {
       const [, name, message = ''] = local;
-      if (name === 'schedule' || name === 'quickvoice') {
+      if (name === 'schedule') {
         draft.text = message;
-        if (name === 'schedule') draft.when ??= '';
+        draft.when ??= '';
         renderDraft();
         save();
-        if (name === 'quickvoice') return ctx.quickVoice();
         return when.focus();
       }
       if (!message) {
@@ -395,21 +377,10 @@ export function mountComposer(root, ctx) {
   const mic = $('.compose-mic'), meter = $('.compose-recording');
   const modelPicker = document.getElementById('model-effort');
   if (modelPicker) mic.before(modelPicker);
-  ctx.quickVoice = () => startRecording('quick');
   async function startRecording(source) {
     if (disposed || recording || locked() || current.pending) return;
     const target = current;
-    let delay = 0;
-    if (source === 'quick') {
-      await ready;
-      if (disposed || current !== target || recording || !box) return;
-      let seconds;
-      try { seconds = await box.silence(); }
-      catch { return storageError(); }
-      if (disposed || current !== target || recording || locked() || current.pending) return;
-      delay = Number.isInteger(seconds) && seconds >= 1 && seconds <= 30 ? seconds : 3;
-    }
-    const note = capture(meter, $('.compose-voice-hint'), delay, async (outcome, file) => {
+    const note = capture(meter, $('.compose-voice-hint'), async (outcome, file) => {
       if (disposed || recording !== note) return;
       recording = null;
       mic.setAttribute('aria-label', mic.title = 'Record voice message');
@@ -483,23 +454,20 @@ function liveMeter(pen, samples) {
     if (analyser) analyser.getFloatTimeDomainData(samples);
     else samples.fill(0);
     pen.clearRect(0, 0, width, height);
-    let total = 0;
     for (let i = 0; i < levels.length; i++) {
       let energy = 0;
       for (let j = i * stride; j < (i + 1) * stride; j++) energy += samples[j] * samples[j];
-      total += energy;
       const rms = Math.sqrt(energy / stride);
       const level = Math.max(levels[i] * .65, Math.min(height, (rms - .005) * 300));
       levels[i] = level < 1 ? 0 : level;
       if (levels[i]) pen.fillRect(i * step + 2, (height - level) / 2, step - 4, level);
     }
-    return Math.sqrt(total / samples.length);
   };
 }
 
 // The recording owns its resources, including a permission request that
 // may complete after the user releases the button or leaves this chat.
-function capture(meter, label, delay, complete) {
+function capture(meter, label, complete) {
   const time = meter.querySelector('time');
   const canvas = meter.querySelector('canvas'), pen = canvas.getContext('2d');
   const pause = meter.querySelector('.compose-pause');
@@ -556,8 +524,7 @@ function capture(meter, label, delay, complete) {
       recorder.onstop = finish;
       recorder.start(1000);
       let startTime = performance.now(), pausedAt;
-      let shouldSend = speechGate(delay);
-      label.textContent = delay ? `Auto-send after ${delay} s of silence` : '';
+      label.textContent = '';
       pause.disabled = false;
       pause.onclick = () => {
         if (outcome || recorder.state === 'inactive') return;
@@ -568,7 +535,6 @@ function capture(meter, label, delay, complete) {
         } else {
           recorder.resume();
           startTime += performance.now() - pausedAt;
-          shouldSend = speechGate(delay);
           pauseIcon(false);
         }
       };
@@ -576,7 +542,7 @@ function capture(meter, label, delay, complete) {
       timer = setInterval(() => {
         const active = recorder.state === 'recording';
         const live = active && context.state === 'running';
-        const rms = draw(live ? analyser : null);
+        draw(live ? analyser : null);
         if (!active) return;
         const elapsed = performance.now() - startTime;
         const seconds = Math.floor(elapsed / 1000);
@@ -584,7 +550,6 @@ function capture(meter, label, delay, complete) {
           displayed = seconds;
           time.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
         }
-        if (live && delay && shouldSend(elapsed, rms)) stop('send');
       }, 33);
       navigator.vibrate?.(35);
     } catch { stop('error'); }

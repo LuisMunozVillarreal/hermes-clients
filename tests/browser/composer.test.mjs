@@ -279,7 +279,8 @@ test('busy composer offers an icon menu after Attach and local help on slash', a
   assert.ok(await menu.isHidden());
   await page.getByPlaceholder('Message').fill('/');
   const help = await page.locator('#compose').innerText();
-  for (const name of ['/schedule', '/quickvoice', '/queue', '/steer', '/interrupt']) assert.ok(help.includes(name));
+  assert.doesNotMatch(help, /quickvoice/i);
+  for (const name of ['/schedule', '/queue', '/steer', '/interrupt']) assert.ok(help.includes(name));
 });
 
 test('mobile dock restores per-chat reply and files, then flushes the chosen mode and schedule', async t => {
@@ -580,46 +581,13 @@ test('busy delivery sticks across sends, chats and turns with one-off slash over
 });
 test('an interrupted recording returns as an unsent draft, never an automatic send', async t => {
   const page = await mounted(t);
-  await page.evaluate(() => ctx.quickVoice());
+  await page.locator('.compose-mic').click();
   await page.waitForTimeout(1200);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await page.getByText(/voice-.*webm/).first().waitFor({ timeout: 3000 });
   await page.evaluate(() => { cleanup(); mount(); });
   await page.getByText(/voice-.*webm/).first().waitFor({ timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
-});
-test('quick voice waits through silence, detects sound then sends once after the saved delay', async t => {
-  const page = await mounted(t);
-  assert.equal(await page.locator('#compose input[type=number]').count(), 0);
-  await page.evaluate(async () => {
-    const { openOutbox } = await import('/outbox.js');
-    const settings = await openOutbox(ctx.identity);
-    await settings.setSilence(1);
-    settings.close();
-    ctx.state.online = true;
-    window.audio = new AudioContext();
-    window.sink = audio.createMediaStreamDestination();
-    navigator.mediaDevices.getUserMedia = async () => sink.stream;
-    window.haptics = [];
-    navigator.vibrate = ms => haptics.push(ms);
-  });
-  await page.waitForSelector('textarea:enabled');
-  await page.locator('textarea').fill('/quickvoice');
-  await page.locator('textarea').press('Enter');
-  assert.equal(await page.locator('textarea').inputValue(), '');
-  assert.deepEqual(await page.evaluate(() => actions), []);
-  await page.getByText('Auto-send after 1 s of silence').waitFor();
-  await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:02');
-  assert.equal(await page.evaluate(() => calls.length), 0);
-  await page.evaluate(() => {
-    const tone = audio.createOscillator();
-    tone.connect(sink);
-    tone.start();
-    tone.stop(audio.currentTime + 0.5);
-  });
-  await page.waitForFunction(() => window.voiceSent);
-  assert.deepEqual(await page.evaluate(() => [haptics.length, calls.length, uploads.length,
-    sink.stream.getTracks()[0].readyState]), [1, 1, 1, 'ended']);
 });
 test('ordinary receipts are silent and scheduled delivery still notifies unless the session warned', async t => {
   const page = await mounted(t);

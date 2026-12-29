@@ -188,14 +188,10 @@ class NativeComposerUiTest {
         assertEquals("keep this", input.text.toString())
         assertTrue(host.notices.isEmpty())
     }
-    @Test fun quickVoiceHasVisibleSendNowAndCancelAndSavesInterruptedRecording() {
+
+    @Test fun interruptionAddsRecordingToDraftWithoutSending() {
         input.setText("keep")
-        editor.voice()
-        assertTrue(views.filterIsInstance<Button>().any { it.text == "Send now" && it.isShown })
-        val cancel = views.filterIsInstance<Button>().first { it.text == "Cancel" && it.isShown }
-        cancel.performClick()
-        assertTrue(host.writes.isEmpty())
-        editor.voice()
+        control("Record voice note").performClick()
         val note = activeNote()
         NativeComposerBox(host).file(note.ref).writeBytes(byteArrayOf(1, 2))
         editor.pause()

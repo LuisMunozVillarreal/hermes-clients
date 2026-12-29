@@ -250,7 +250,6 @@ class WorkspaceActivity : ChatActivity() {
                     "open" -> workspace.open(event.getString("session"))
                     "new" -> workspace.open(null)
                     "activity" -> workspace.activityCentre()
-                    "quickVoice" -> { workspace.open(null); workspace.editor?.voice() }
                 }
             }
             input.getStringExtra("session")?.let { workspace.open(it) }

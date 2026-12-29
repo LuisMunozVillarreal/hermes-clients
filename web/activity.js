@@ -113,7 +113,6 @@ function preferences(ctx) {
 
 const localCommands = [
   { name: '/schedule', description: 'Schedule a message' },
-  { name: '/quickvoice', description: 'Record and send after silence' },
   { name: '/queue', description: 'Send after the current turn', busy: true },
   { name: '/steer', description: 'Guide the current turn', busy: true },
   { name: '/interrupt', description: 'Interrupt the current turn', busy: true },

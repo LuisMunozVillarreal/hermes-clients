@@ -61,7 +61,7 @@ class WorkspaceActivityTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val pm = app.packageManager
         val input = requireNotNull(pm.getLaunchIntentForPackage(app.packageName))
-            .putExtra(PRIVATE_ACTION, """{"type":"quickVoice"}""")
+            .putExtra(PRIVATE_ACTION, """{"type":"new"}""")
             .putExtra("session", "untrusted").putExtra("history", true)
             .putExtra(Intent.EXTRA_TEXT, "untrusted")
         input.clipData = android.content.ClipData.newPlainText(null, "untrusted")
@@ -77,7 +77,7 @@ class WorkspaceActivityTest {
             assertTrue(activity.isFinishing)
             val target = requireNotNull(shadowOf(activity).nextStartedActivity)
             val shortcuts = requireNotNull(activity.getSystemService(android.content.pm.ShortcutManager::class.java))
-            assertEquals(setOf("new", "quickVoice", "activity"), shortcuts.dynamicShortcuts.map { it.id }.toSet())
+            assertEquals(setOf("new", "activity"), shortcuts.dynamicShortcuts.map { it.id }.toSet())
             assertNull(target.extras)
             assertNull(target.clipData)
             assertNull(target.data)
@@ -400,7 +400,7 @@ class WorkspaceActivityTest {
         } finally { screen.pause().stop().destroy() }
     }
 
-    @Test fun `quick voice waits for unlock and explicit microphone permission`() {
+    @Test fun `new conversation waits for unlock and only requests microphone on tap`() {
         val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
         val activity = screen.get()
         shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
@@ -414,7 +414,7 @@ class WorkspaceActivityTest {
             val fixture = activity.connectFixture()
             installWorkspaceShortcuts(activity)
             val shortcuts = requireNotNull(activity.getSystemService(android.content.pm.ShortcutManager::class.java))
-            val shortcut = requireNotNull(shortcuts.dynamicShortcuts.single { it.id == "quickVoice" }.intent)
+            val shortcut = requireNotNull(shortcuts.dynamicShortcuts.single { it.id == "new" }.intent)
             assertEquals(activity.componentName, shortcut.component)
             assertTrue(shortcut.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
             screen.pause().stop()
@@ -423,6 +423,11 @@ class WorkspaceActivityTest {
             assertFalse(activity.active)
             assertNull(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog())
             requireNotNull(PromptShadow.latest).succeed()
+            fun microphone() = activity.findViewById<ViewGroup>(android.R.id.content).descendants
+                .firstOrNull { it.contentDescription == "Record voice note" && it.isEnabled }
+            awaitUi { microphone() != null }
+            assertNull(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog())
+            requireNotNull(microphone()).performClick()
             awaitUi { org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog() != null }
             val dialog = requireNotNull(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog())
             assertEquals(activity.getString(R.string.workspace_voice_rationale), shadowOf(dialog).message.toString())
@@ -520,7 +525,7 @@ class WorkspaceActivityTest {
 
     @Test fun `public entry strips private actions from shares and accepts only granted content`() {
         val share = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra("clients_action", "{\"type\":\"quickVoice\"}")
+            .putExtra("clients_action", "{\"type\":\"new\"}")
             .putExtra(Intent.EXTRA_TEXT, "Please review")
             .putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///data/private"))
         val activity = Robolectric.buildActivity(WorkspaceIntake::class.java, share).create().get()
@@ -536,7 +541,7 @@ class WorkspaceActivityTest {
 
     @Test fun `links open a session not an injected host action`() {
         val input = Intent(Intent.ACTION_VIEW, Uri.parse("${BuildConfig.WORKSPACE_SCHEME}://session/chat_1"))
-            .putExtra("clients_action", "{\"type\":\"quickVoice\"}")
+            .putExtra("clients_action", "{\"type\":\"new\"}")
         val activity = Robolectric.buildActivity(WorkspaceIntake::class.java, input).create().get()
         val routed = shadowOf(activity).nextStartedActivity
         assertNull(routed.getStringExtra("clients_action"))
