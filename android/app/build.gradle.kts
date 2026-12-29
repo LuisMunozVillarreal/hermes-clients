@@ -36,7 +36,6 @@ android {
         create("emulator") {
             dimension = "environment"
             applicationIdSuffix = ".ci"
-            testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
             versionNameSuffix = "-emulator"
             versionCode = providers.gradleProperty("bridgeCiVersionCode").orElse("1").get().toInt()
             resValue("string", "app_name", "Hermes Clients Emulator")
@@ -86,10 +85,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("com.google.android.material:material:1.14.0")
-
-    androidTestImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

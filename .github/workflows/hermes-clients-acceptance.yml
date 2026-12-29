@@ -79,17 +79,19 @@ jobs:
           if-no-files-found: error
 
   emulator:
-    name: Installed APK (${{ matrix.shard }})
+    name: Installed APK (${{ matrix.shard }})${{ matrix.engine == 'uiautomator' && ' UI Automator' || '' }}
     strategy:
       fail-fast: false
       matrix:
         shard: [setup, sync, probe]
+        engine: [maestro, uiautomator]
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
       run:
         working-directory: android
     env:
+      BRIDGE_ENGINE: ${{ matrix.engine }}
       BRIDGE_SHARD: ${{ matrix.shard }}
       BRIDGE_BUILD_WORKERS: '4'
       MAESTRO_CLI_NO_ANALYTICS: '1'
@@ -105,7 +107,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ matrix.shard != 'setup' }}
+          cache-read-only: ${{ matrix.shard != 'setup' || matrix.engine != 'maestro' || github.event_name != 'push' }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -127,6 +129,7 @@ jobs:
           fi
           df -h "$HOME"
       - uses: actions/cache@v4
+        if: matrix.engine == 'maestro'
         with:
           path: ${{ runner.temp }}/maestro.zip
           key: maestro-2.12.0-a6044a84542f522f
@@ -157,7 +160,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-apk-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-apk-${{ matrix.engine == 'uiautomator' && 'uiautomator-' || '' }}${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/apk/
             android/build/acceptance/identity.json
@@ -168,7 +171,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-journeys-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-journeys-${{ matrix.engine == 'uiautomator' && 'uiautomator-' || '' }}${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/journeys/
             android/build/acceptance/*.json

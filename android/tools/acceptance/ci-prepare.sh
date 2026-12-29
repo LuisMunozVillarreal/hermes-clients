@@ -22,20 +22,14 @@ install_maestro() {
 }
 install_media &
 media=$!
-install_maestro &
-maestro=$!
+if [[ ${BRIDGE_ENGINE:-maestro} == maestro ]]; then
+  install_maestro &
+  maestro=$!
+fi
 uv sync --project ../receiver --frozen --extra dev &
 receiver=$!
 bash tools/acceptance/build.sh
-if [[ -n ${PILOT:-} ]]; then
-  code=$(python3 -c 'import json; print(json.load(open("build/acceptance-private/build.json"))["version_code"])')
-  time ./gradlew :app:assembleEmulatorDebugAndroidTest -PbridgeCiVersionCode="$code" --build-cache --max-workers=4
-  signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-  "$signer" sign --key build/acceptance-private/testkey.pk8 --cert build/acceptance-private/testkey.x509.pem \
-    --out build/acceptance/apk/pilot.apk app/build/outputs/apk/androidTest/emulator/debug/*.apk
-  "$signer" verify --verbose --print-certs build/acceptance/apk/pilot.apk
-fi
 ./gradlew --stop
 wait "$media"
-wait "$maestro"
+if [[ -n ${maestro:-} ]]; then wait "$maestro"; fi
 wait "$receiver"

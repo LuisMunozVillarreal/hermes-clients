@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "HermesClients"
 include(":app")
+if (System.getenv("BRIDGE_ENGINE") == "uiautomator") include(":automation")
