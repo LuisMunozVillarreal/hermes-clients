@@ -194,8 +194,10 @@ def run_sync(record):
     start = len(events())
     record('06-persistence')
     repeated = events()[start:]
-    assert any(e['path'] == '/reconcile' and e['status'] == 200 for e in repeated), 'Repeat sync never reconciled'
-    assert not any(e['path'] == '/batches' for e in repeated), 'Repeat sync uploaded unchanged data'
+    # An unchanged journal matches the authenticated digest after restart. It
+    # should require one identity request, no per-page checks and no uploads.
+    assert repeated == [{'path': '/archive', 'status': 200, 'phase': 'repeat-after-restart'}], \
+        'Expected exactly one authenticated archive check for unchanged records'
     assert_archive(STATE / 'archive.sqlite', resumed=True)  # no third receipt
     return {**archive, 'cancellation_no_upload': True,
             'cancellation': {**cancellation, **cancelled_archive},

@@ -45,7 +45,7 @@ class ShardTests(unittest.TestCase):
                     if name in setup or name == '01-bootstrap':
                         requests.append({'path': '/archive', 'status': 200})
                     elif name in ('06-resume', '06-persistence'):
-                        requests.append({'path': '/batches' if name == '06-resume' else '/reconcile',
+                        requests.append({'path': '/batches' if name == '06-resume' else '/archive',
                                          'status': 200, 'phase': (root / 'phase').read_text()})
                     return {'journey': name, 'passed': True, 'expected_failure_probe': expected_failure}
 
