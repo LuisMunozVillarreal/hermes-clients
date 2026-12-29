@@ -8,12 +8,12 @@ import kotlinx.coroutines.*
 
 /** Caller holds BridgeOperation for the entire lease, including teardown. */
 class ArchiveSession(private val context: Context) {
-    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, diagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit = { _, _ -> }, block: suspend (ArchiveRemote) -> T): T {
+    suspend fun <T> use(config: SyncConfig, stage: suspend (SyncStage) -> Unit = {}, observeService: Boolean = false, diagnostic: (ConnectionDiagnosticEvent, Long?) -> Unit = { _, _ -> }, device: String? = null, block: suspend (ArchiveRemote) -> T): T {
         BridgeLiveStatus.shared.observeNetwork(context)
         val tls = buildReceiverTlsConfig(context)
         fun client(network: Network) = ArchiveClient(SyncClient(config.baseOrigin, config.token,
             network.socketFactory, dns = NetworkPrivateDns(network), sslSocketFactory = tls.socketFactory,
-            trustManager = tls.trustManager), BuildConfig.CLIENT_ENVIRONMENT)
+            trustManager = tls.trustManager), BuildConfig.CLIENT_ENVIRONMENT, device)
         var failure: ArchiveFailure? = null
         var authenticated: ArchiveRemote? = null
         val route = WireGuardNetworkResolver(context).resolve(config.tunnelName, { network ->

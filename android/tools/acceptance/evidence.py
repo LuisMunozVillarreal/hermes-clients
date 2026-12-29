@@ -38,6 +38,16 @@ def assert_cancelled_ui(xml):
     assert 'btn_cancel_sync' not in nodes, 'Cancel controls should be hidden when idle'
 
 
+def assert_sync_trace(events, *, upload):
+    expected = [('/archive', 200)]
+    if upload:
+        expected.append(('/batches', 200))
+    assert [(e['path'], e['status']) for e in events] == expected, events
+    assert events[0].get('device_get'), 'Expected GET /archive with X-Bridge-Device'
+    if upload:
+        assert events[1].get('posted_records') == 1, 'Expected POST /batches with just the new record'
+
+
 def assert_no_uploads(events):
     assert events, 'No receiver requests observed'
     assert any(e['path'] == '/archive' and e['status'] == 200 for e in events), 'No authenticated identity request'

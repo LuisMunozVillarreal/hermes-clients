@@ -35,7 +35,9 @@ class ShardTests(unittest.TestCase):
                 root = Path(directory)
                 installs = []
                 requests = []
-                device = iter(['emulator-5554', '1', 'package:/installed.apk', '123'])
+                device = iter(['emulator-5554', '1', 'package:/installed.apk',
+                               'Row: 0 body=' + acceptance.SMS_BODY,
+                               'Row: 1 body=' + acceptance.CANCEL_SMS_BODY, '123'])
                 (root / 'apk').mkdir()
                 (root / 'apk/tested.apk').write_bytes(b'tested')
 
@@ -56,8 +58,10 @@ class ShardTests(unittest.TestCase):
                         if name == '03-rejection':
                             requests.append({'path': '/reconcile', 'status': 200})
                     elif name in ('06-resume', '06-persistence'):
-                        requests.append({'path': '/batches' if name == '06-resume' else '/archive',
-                                         'status': 200, 'phase': (root / 'phase').read_text()})
+                        phase = (root / 'phase').read_text()
+                        requests.append({'path': '/archive', 'status': 200, 'phase': phase, 'device_get': True})
+                        if name == '06-resume':
+                            requests.append({'path': '/batches', 'status': 200, 'phase': phase, 'posted_records': 1})
                     return {'journey': name, 'passed': True, 'expected_failure_probe': expected_failure}
 
                 def vpn_suite(state, token, results, journey, events):

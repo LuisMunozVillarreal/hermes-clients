@@ -83,10 +83,11 @@ class SyncClient(
         .build()
     }
 
-    suspend fun archiveRequest(path: String, environment: String, body: String? = null): JsonObject {
+    suspend fun archiveRequest(path: String, environment: String, body: String? = null, device: String? = null): JsonObject {
         val request = Request.Builder().url(configOrigin + path)
             .header("Authorization", "Bearer $token").header("X-Bridge-Environment", environment)
             .apply {
+                if (device != null) header("X-Bridge-Device", device)
                 if (body == null) get() else {
                     // OkHttp can follow a 503 Retry-After: 0 even with connection retries off.
                     val bytes = body.toByteArray()

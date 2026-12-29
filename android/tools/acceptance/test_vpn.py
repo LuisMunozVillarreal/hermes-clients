@@ -12,7 +12,8 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(tunnels(), {'tun0', 'tun12'})
 
     def test_requires_selected_peer_traffic_and_exactly_one_upload(self):
-        events = [{'path': '/archive', 'status': 200}, {'path': '/batches', 'status': 200}]
+        events = [{'path': '/archive', 'status': 200, 'device_get': True},
+                  {'path': '/batches', 'status': 200, 'posted_records': 1}]
         before = (100, 50)
         verify_route(events, before, (700, 50), external=False, upload=True)
         verify_route(events, before, (100, 740), external=True, upload=True)

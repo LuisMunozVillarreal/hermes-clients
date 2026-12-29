@@ -96,7 +96,8 @@ class RecordingPipelineTests(unittest.TestCase):
         if args[0] == 'adb':
             if args[1] == 'pull':
                 Path(args[-1]).write_bytes(b'tested')
-            output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123'}
+            output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123',
+                      'content': f'Row: 0 body={acceptance.SMS_BODY}\nRow: 1 body={acceptance.CANCEL_SMS_BODY}'}
             return subprocess.CompletedProcess(args, 0, stdout=output.get(args[2] if args[1] == 'shell' else args[1]))
         if args[0] == 'maestro':
             report = Path(args[args.index('--output') + 1])
@@ -107,8 +108,13 @@ class RecordingPipelineTests(unittest.TestCase):
                 '03-rejection': [('/archive', 401), ('/archive', 200), ('/reconcile', 200)],
                 '04-sync': [('/archive', 200), ('/batches', 503), ('/archive', 200), ('/batches', 200)],
             }.get(report.parent.name, [('/archive', 200)])
-            self.requests.extend({'phase': report.parent.name, 'path': path, 'status': code}
-                                 for path, code in trace)
+            for path, code in trace:
+                event = {'phase': report.parent.name, 'path': path, 'status': code}
+                if path == '/archive':
+                    event['device_get'] = True
+                elif path == '/batches' and code == 200:
+                    event['posted_records'] = 1
+                self.requests.append(event)
             report.write_text('<testsuite><testcase name="fixture"/></testsuite>')
             recordings = Path(args[args.index('--test-output-dir') + 1])
             recordings.mkdir()

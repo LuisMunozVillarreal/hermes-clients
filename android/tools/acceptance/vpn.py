@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import time
 
-from evidence import SMS_ADDRESS, SMS_BODY, assert_archive, assert_no_uploads
+from evidence import SMS_ADDRESS, SMS_BODY, assert_archive, assert_no_uploads, assert_sync_trace
 
 DEVICE = 'wg-accept'
 HOST = '10.77.0.1'
@@ -28,8 +28,9 @@ def verify_route(events, before, after, *, external, upload, unavailable=False):
         assert external and not upload and all(e['path'] == '/archive' and e['status'] == 503 for e in events)
         return
     assert all(e['status'] == 200 for e in events), events
-    assert sum(e['path'] == '/batches' for e in events) == int(upload), events
-    if not upload:
+    if upload:
+        assert_sync_trace(events, upload=True)
+    else:
         assert_no_uploads(events)
 
 

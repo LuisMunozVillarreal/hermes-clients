@@ -56,16 +56,10 @@ class Sync : DeviceFlow() {
         device.pressBack()
         openHome()
         scrollTo(id("tv_status"), Direction.UP, 60_000)
-        startSync {
-            // Both SMS share one encrypted page. Observe both ends of its read.
-            for (processed in 0..1) {
-                visible(text("Preparing sync.*$processed of 1 preparation steps"), 30_000)
-                visible(id("progress_sync"))
-            }
-        }
+        control("btn_sync").click()
         completed(60_000)
         absent(id("progress_sync"))
-        absent(text(".*preparation steps.*"))
+        visible(id("btn_sync").enabled(true))
     }
 
     private fun openHome() {

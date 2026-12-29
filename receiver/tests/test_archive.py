@@ -37,6 +37,68 @@ def test_archive_identity_cross_language_digest(tmp_path):
     assert identity["ambiguous_count"] == 0
 
 
+def test_latest_for_device_skips_summary(tmp_path, monkeypatch):
+    client = client_for(tmp_path)
+    identity = client.get("/archive").json()
+    headers = {"X-Bridge-Device": "Phone_1.x-y"}
+    monkeypatch.setattr("call_log_receiver.archive.Archive.records_summary",
+                        lambda self: pytest.fail("device lookup scanned the archive"))
+    assert client.get("/archive", headers=headers).json() == {
+        "archive_id": identity["archive_id"], "environment": "sandbox", "max_batch": 128,
+        "latest": {"calls": None, "sms": None},
+    }
+    client.headers.pop("Authorization")
+    assert client.get("/archive", headers=headers).status_code == 401
+
+
+def test_latest_indexes_existing_records_by_device_and_numeric_id(tmp_path):
+    path = tmp_path / "archive.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE records (source_id TEXT PRIMARY KEY, revision TEXT NOT NULL,
+                   content TEXT NOT NULL, category TEXT NOT NULL, hint TEXT NOT NULL,
+                   ambiguity INTEGER NOT NULL DEFAULT 0)""")
+        for source, category, timestamp in [
+            ("A_b:calls:99:999", "calls", 999), ("A_b:calls:10:1000", "calls", 1000),
+            ("A_b:calls:9:1000", "calls", 1000), ("A_b:sms:100", "sms", 1234),
+            ("A_b:sms:99", "sms", 1234), ("A_b:sms:200", "sms", 1233),
+            ("A_b2:sms:1", "sms", 9999), ("a_b:sms:2", "sms", 9999),
+            ("Axb:calls:3:9999", "calls", 9999), ("A_b:sms:4", "calls", 9999),
+            ("A_b:calls:5", "calls", 9999), ("A_b:sms:6x", "sms", 9999),
+        ]:
+            db.execute("INSERT INTO records VALUES (?, '', ?, ?, '', 0)",
+                       (source, json.dumps({"timestamp": timestamp}), category))
+    client = client_for(tmp_path)
+    assert client.get("/archive", headers={"X-Bridge-Device": "A_b"}).json()["latest"] == {
+        "calls": {"timestamp": 1000, "id": 10}, "sms": {"timestamp": 1234, "id": 100},
+    }
+
+
+@pytest.mark.parametrize("device", ["", "a:b", "a b", "a%"])
+def test_latest_rejects_invalid_device(tmp_path, device):
+    client = client_for(tmp_path)
+    assert client.get("/archive", headers={"X-Bridge-Device": device}).status_code == 422
+
+
+def test_latest_tracks_updated_sms_with_indexed_seeks(tmp_path):
+    from call_log_receiver.archive import _LATEST
+
+    client = client_for(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "archive.sqlite")) as db:
+        plan = db.execute("EXPLAIN QUERY PLAN " + _LATEST, ("phone", "sms")).fetchall()
+        assert len(plan) == 1 and "SEARCH records" in plan[0][3] and "record_latest" in plan[0][3], plan
+    item = record("phone:sms:42")
+    assert send(client, [item, record("phone:sms:9")]).status_code == 200
+    headers = {"X-Bridge-Device": "phone"}
+    assert client.get("/archive", headers=headers).json()["latest"] == {
+        "calls": None, "sms": {"timestamp": 1000, "id": 42},
+    }
+    item["expected_revision"] = item["revision"]
+    item["content"] = json.dumps(dict(json.loads(item["content"]), timestamp=999))
+    item["revision"] = hashlib.sha256(item["content"].encode()).hexdigest()
+    assert send(client, [item], "edit").status_code == 200
+    assert client.get("/archive", headers=headers).json()["latest"]["sms"] == {"timestamp": 1000, "id": 9}
+
+
 def test_durable_ack_replays_without_duplicate(tmp_path):
     client = client_for(tmp_path)
     identity = client.get("/archive").json()

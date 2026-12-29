@@ -15,24 +15,45 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
-/** Keyset traversal has a fixed upper ID boundary. Every attempt rescans old rows. */
+data class LatestRecord(val timestamp: Long, val id: Long)
 enum class SkipReason { INVALID_TIMESTAMP, INVALID_DURATION, RECORD_TOO_LARGE, MALFORMED_RECORD }
 data class SkippedRecord(val sourceId: String, val category: String, val reason: SkipReason)
 data class ArchivePage(val records: List<ArchiveRecord>, val skipped: Int, val skippedRecords: List<SkippedRecord> = emptyList())
-class ArchiveProvider(private val context: Context, private val namespace: String =
+class ArchiveProvider(private val context: Context, val namespace: String =
     Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) } ?: throw ArchiveFailure(ArchiveError.PROVIDER)) {
-    private data class Window(val ceiling: Long, val count: Int)
+    private val order = compareBy<LatestRecord> { it.timestamp }.thenBy { it.id }
+    private data class Window(val after: LatestRecord?, val ceiling: LatestRecord?, val count: Int)
     private fun uri(category: String) = if (category == "calls") CallLog.Calls.CONTENT_URI else Telephony.Sms.CONTENT_URI
-    private suspend fun window(category: String) = query(uri(category), arrayOf("_id"), null, null, "_id DESC") { c ->
-        Window(if (c.moveToFirst()) c.getLong(0) else 0L, c.count)
+    private fun Cursor.key() = LatestRecord(getLong(getColumnIndexOrThrow("date")), getLong(getColumnIndexOrThrow("_id")))
+
+    private suspend fun <T> rows(uri: Uri, columns: Array<String>, after: LatestRecord?, ceiling: LatestRecord?,
+                                 block: suspend (Cursor) -> T): T {
+        val predicates = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (after != null) {
+            predicates += "(date > ? OR (date = ? AND _id > ?))"
+            args += listOf(after.timestamp.toString(), after.timestamp.toString(), after.id.toString())
+        }
+        if (ceiling != null) {
+            predicates += "(date < ? OR (date = ? AND _id <= ?))"
+            args += listOf(ceiling.timestamp.toString(), ceiling.timestamp.toString(), ceiling.id.toString())
+        }
+        return query(uri, columns, predicates.takeIf { it.isNotEmpty() }?.joinToString(" AND "),
+            args.takeIf { it.isNotEmpty() }?.toTypedArray(), "date ASC, _id ASC", block)
     }
 
-    // Freeze both upper bounds before sync. A sparse ID is not a record count.
-    suspend fun prepare(categories: Set<String>, report: (RecordProgress) -> Unit):
+    private suspend fun window(category: String, after: LatestRecord?) =
+        rows(uri(category), arrayOf("date", "_id"), after, null) { c ->
+            Window(after, if (c.moveToLast()) c.key() else null, c.count)
+        }
+
+    suspend fun prepare(categories: Set<String>, latest: Map<String, LatestRecord?>, report: (RecordProgress) -> Unit):
         suspend (String, suspend (ArchivePage) -> Unit) -> Unit {
+        require(latest.keys.containsAll(categories)) { "Missing receiver position" }
         val windows = categories.associateWith { category ->
-            try { window(category) } catch (failure: ArchiveFailure) {
+            currentCoroutineContext().ensureActive()
+            try { window(category, latest.getValue(category)) } catch (failure: ArchiveFailure) {
                 if (failure.reason != ArchiveError.PROVIDER) throw failure
                 null // Let the engine report this category's failure and continue the others.
             }
@@ -43,12 +64,12 @@ class ArchiveProvider(private val context: Context, private val namespace: Strin
         return { category, consume ->
             val bounds = windows[category] ?: throw ArchiveFailure(ArchiveError.PROVIDER)
             val start = processed
-            read(category, bounds.ceiling) { page ->
-                consume(page) // Only count a page once reconciliation and any upload have returned.
+            read(category, bounds) { page ->
+                consume(page) // Count the page only after its upload returns.
                 processed += page.records.size + page.skipped
                 report(RecordProgress(processed, total))
             }
-            // Rows can disappear between the initial ID query and traversal.
+            // Rows can disappear between the initial count and traversal.
             val removed = bounds.count - (processed - start)
             if (removed > 0) {
                 total -= removed
@@ -57,30 +78,30 @@ class ArchiveProvider(private val context: Context, private val namespace: Strin
         }
     }
 
-    suspend fun read(category: String, consume: suspend (ArchivePage) -> Unit) =
-        read(category, window(category).ceiling, consume)
-
-    private suspend fun read(category: String, ceiling: Long, consume: suspend (ArchivePage) -> Unit) {
+    private suspend fun read(category: String, bounds: Window, consume: suspend (ArchivePage) -> Unit) {
+        val ceiling = bounds.ceiling ?: return
         val uri = uri(category)
         val columns = if (category == "calls") arrayOf("_id", "date", "number", "name", "type", "duration")
             else arrayOf("_id", "date", "address", "body", "type", "read", "status")
-        var after = 0L
-        while (after < ceiling) {
+        var after = bounds.after
+        while (after != ceiling) {
             currentCoroutineContext().ensureActive()
             val oldAfter = after
-            val page = query(uri, columns, "_id > ? AND _id <= ?", arrayOf(after.toString(), ceiling.toString()), "_id ASC") { cursor ->
+            val page = rows(uri, columns, after, ceiling) { cursor ->
                 val records = mutableListOf<ArchiveRecord>()
                 val skipped = mutableListOf<SkippedRecord>()
                 var bytes = 0
                 var visited = 0
                 while (visited < 64 && bytes < 1_000_000 && cursor.moveToNext()) {
                     currentCoroutineContext().ensureActive()
-                    val row = cursor.getLong(cursor.getColumnIndexOrThrow("_id"))
-                    if (row <= after || row > ceiling) throw ArchiveFailure(ArchiveError.PROVIDER)
-                    after = row
+                    val key = cursor.key()
+                    val previous = after
+                    if ((previous != null && order.compare(key, previous) <= 0) || order.compare(key, ceiling) > 0)
+                        throw ArchiveFailure(ArchiveError.PROVIDER)
+                    after = key
                     visited++
+                    val (timestamp, row) = key
                     try {
-                        val timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("date"))
                         val address = cursor.text(if (category == "calls") "number" else "address")
                         val label = labelFor(address) ?: if (category == "calls") cursor.text("name")?.let { "$it (cached)" } else null
                         val type = cursor.getInt(cursor.getColumnIndexOrThrow("type"))
