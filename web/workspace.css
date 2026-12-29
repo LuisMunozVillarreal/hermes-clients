@@ -98,7 +98,8 @@ body #desk dialog button[aria-label="Exit fullscreen"] {
   display:grid; place-items:center; flex:none; padding:0;
   width:2.5rem; height:2.5rem; min-height:2.5rem; font:400 1.4rem/1 system-ui,sans-serif;
 }
-#notice {position:fixed;inset:auto 1rem calc(1.2rem + env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;z-index:30;color:var(--paper);background:var(--ink);padding:.8rem 1.1rem;box-shadow:0 4px 20px #0002;border-radius:.9rem;overflow-wrap:anywhere}
+#notice {position:fixed;inset:calc(var(--titlebar-height,0px) + env(safe-area-inset-top) + .75rem) calc(1rem + env(safe-area-inset-right)) auto auto;
+  width:fit-content;max-width:min(32rem,calc(100% - 2rem));max-height:35dvh;overflow:auto;z-index:30;color:var(--paper);background:var(--ink);padding:.8rem 1.1rem;box-shadow:0 4px 20px #0002;border-radius:.9rem;overflow-wrap:anywhere}
 #notice.error {background:var(--danger)}
 @media(max-width: 740px){
  #desk {grid-template-columns: minmax(0,1fr)}

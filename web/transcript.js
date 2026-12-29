@@ -1,6 +1,13 @@
 import { workspaceLink } from './client.js';
 import { renderRich } from './rich.js';
 
+const acknowledgements = new Map([
+  ['queued', {emoji:'🕓', label:'Message queued'}],
+  ['processing', {emoji:'👀', label:'Hermes received your message and is processing it'}],
+  ['completed', {emoji:'✅', label:'Hermes completed your request'}],
+  ['failed', {emoji:'❌', label:'Request failed'}],
+]);
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -318,33 +325,6 @@ export function mountTranscript(root, ctx) {
   root.addEventListener('click', external);
   root.addEventListener('auxclick', external);
 
-  let reading;
-  function stopReading() {
-    if (!reading) return;
-    reading.control.textContent = 'Read aloud';
-    reading = null;
-    speechSynthesis.cancel();
-  }
-
-  function readAloud(control, text) {
-    if (reading?.control === control) return stopReading();
-    stopReading();
-    const utterance = new SpeechSynthesisUtterance(text);
-    function finish() {
-      if (reading?.utterance !== utterance) return;
-      reading = null;
-      control.textContent = 'Read aloud';
-    }
-    utterance.onend = finish;
-    utterance.onerror = () => {
-      if (reading?.utterance === utterance) ctx.notify('Could not read this message aloud.', true);
-      finish();
-    };
-    speechSynthesis.speak(utterance);
-    reading = { control, utterance };
-    control.textContent = 'Stop reading';
-  }
-
   function createRow(message, key) {
     const node = element('article', `turn ${message.role}`);
     node.dataset.id = message.id;
@@ -392,8 +372,6 @@ export function mountTranscript(root, ctx) {
     }));
     const toggle = button('Select message', () => check.click());
     const edit = button('Edit and resend', () => ctx.compose(message.text));
-    const read = button('Read aloud', target => readAloud(target, messageText(message)),
-      'Speech is unavailable on this device.');
     const link = button('Copy link', () => copy(workspaceLink(ctx.api.origin, session, id)),
       'Could not copy the message link.');
     const reactions = element('div', 'turn-reactions');
@@ -404,8 +382,9 @@ export function mountTranscript(root, ctx) {
       })));
     }
     const reacted = element('span', 'turn-reacted');
+    let badge;
     actions.append(reply, button('Copy', () => copy(messageText(message)), 'Could not copy the message.'),
-      toggle, bookmark, edit, read, link, button('Branch here', () => ctx.newBranch(id)), reactions);
+      toggle, bookmark, edit, link, button('Branch here', () => ctx.newBranch(id)), reactions);
     actions.addEventListener('beforetoggle', () => {
       toggle.textContent = check.checked ? 'Deselect message' : 'Select message';
     });
@@ -413,12 +392,26 @@ export function mountTranscript(root, ctx) {
     node.append(reacted, actions);
     return {
       node, key, check, text: messageText(message),
-      update(current) {
+      update(current, acknowledgement) {
         reply.hidden = !current?.writable;
         edit.hidden = reply.hidden || message.role !== 'user' || !message.text;
         const marked = current?.bookmarks?.includes(id) ?? false;
         bookmark.textContent = marked ? 'Bookmarked' : 'Bookmark';
         bookmark.setAttribute('aria-pressed', String(marked));
+        const status = message.role === 'user' && acknowledgements.get(acknowledgement);
+        if (!status) {
+          badge?.remove();
+          badge = null;
+        } else if (badge?.textContent !== status.emoji) {
+          if (!badge) {
+            badge = element('span', 'turn-acknowledgement');
+            badge.setAttribute('role', 'img');
+            reacted.before(badge);
+          }
+          badge.textContent = status.emoji;
+          badge.title = status.label;
+          badge.setAttribute('aria-label', status.label);
+        }
         const active = current?.reactions?.[id];
         const mine = Array.isArray(active) ? active : [];
         reacted.textContent = mine.join(' ');
@@ -427,7 +420,6 @@ export function mountTranscript(root, ctx) {
         }
       },
       remove() {
-        if (reading?.control === read) stopReading();
         cleanup();
         for (const clear of files) clear();
         node.remove();
@@ -466,7 +458,7 @@ export function mountTranscript(root, ctx) {
           row = createRow(displayMessage(message), key);
           rows.set(message.id, row);
         }
-        row.update(state.current);
+        row.update(state.current, message.acknowledgement);
         if (row.node !== next) list.insertBefore(row.node, next);
         next = row.node.nextSibling;
       }

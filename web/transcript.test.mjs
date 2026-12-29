@@ -329,15 +329,44 @@ browser('routes explicit actions and copies or exports only selected visible con
   check(!root.querySelector('input:checked') && root.querySelector('.turn-selection').hidden, 'selection cleared');
 });
 
-browser('hands only safe links to the host and stops on-demand speech on navigation', async () => {
-  state.messages = [{id:'1', role:'assistant', text:'Read this'}];
-  ctx.external = url => calls.push(url);
-  const speech = [];
-  Object.defineProperty(window, 'speechSynthesis', {value:{
-    speak: utterance => { speech.push(utterance); calls.push(utterance.text); }, cancel: () => calls.push('cancel'),
-  }});
+browser('history updates user acknowledgements in place, separately from personal reactions', () => {
+  const message = {id:'1', role:'user', text:'Question'};
+  state.messages = [message, {id:'2', role:'assistant', text:'Reply', acknowledgement:'completed'}];
+  state.current.reactions = {'1':['👍']};
   mountTranscript(root, ctx);
-  check(calls.length === 0, 'no automatic speech');
+  const row = root.querySelector('.turn.user');
+  const badge = () => root.querySelector('.turn-acknowledgement');
+  check(!badge(), 'no inferred acknowledgement or assistant badge');
+  for (const [acknowledgement, emoji, label] of [
+    ['queued', '🕓', /queued/i],
+    ['processing', '👀', /received.*processing/i],
+    ['completed', '✅', /completed/i],
+    ['failed', '❌', /failed/i],
+  ]) {
+    state.messages[0] = {...message, acknowledgement};
+    emit('history');
+    const mark = badge();
+    check(row.isConnected && row.contains(mark) && mark.textContent === emoji && mark.offsetWidth, acknowledgement);
+    check(mark.getAttribute('role') === 'img' && label.test(mark.getAttribute('aria-label')), 'label for ' + acknowledgement);
+    check(row.querySelector('.turn-reacted').textContent === '👍' && button('👍', row).getAttribute('aria-pressed') === 'true', 'personal reaction');
+  }
+  for (const acknowledgement of ['unknown', 'constructor', ['completed'], undefined]) {
+    state.messages[0] = {...message, acknowledgement};
+    emit('history');
+    check(!badge(), 'no stale or unrecognized acknowledgement');
+  }
+});
+
+browser('message menus do not offer text to speech', () => {
+  state.messages = [{id:'1', role:'user', text:'Question'}, {id:'2', role:'assistant', text:'Answer'}];
+  mountTranscript(root, ctx);
+  check(![...root.querySelectorAll('[role=menuitem]')].some(item => item.textContent === 'Read aloud'), 'unexpected Read aloud action');
+});
+
+browser('hands only safe links to the host', () => {
+  state.messages = [{id:'1', role:'assistant', text:'Link'}];
+  ctx.external = url => calls.push(url);
+  mountTranscript(root, ctx);
   const link = document.createElement('a');
   root.querySelector('article').append(link);
   let escaped = false;
@@ -351,19 +380,6 @@ browser('hands only safe links to the host and stops on-demand speech on navigat
     check(!escaped && event.defaultPrevented, 'no default navigation');
   }
   check(calls.join() === 'https://example.org/page', 'safe external only');
-  button('Read aloud').click();
-  await Promise.resolve();
-  check(calls.at(-1) === 'Read this', 'speech requested');
-  button('Stop reading').click();
-  await Promise.resolve();
-  check(calls.at(-1) === 'cancel', 'speech stopped');
-  button('Read aloud').click();
-  speech[0].onend();
-  check(button('Stop reading'), 'late callback ignored');
-  state.current = null;
-  state.messages = [];
-  emit('new');
-  check(calls.slice(-2).join() === 'Read this,cancel', 'leave cancels speech');
 });
 
 browser('previews attachments on request, controls audio, downloads the original and releases URLs', async () => {
@@ -402,6 +418,7 @@ browser('previews attachments on request, controls audio, downloads the original
   check(audio?.controls && audio.src.startsWith('blob:') && calls[0] === 'a', 'native audio via authenticated blob');
   speed.value = '1.5';
   speed.dispatchEvent(new Event('change'));
+  state.messages[0] = {...state.messages[0], acknowledgement:'processing'};
   emit('history');
   check(audio.isConnected && audio.playbackRate === 1.5, 'preserve playback rate');
   await preview(1);

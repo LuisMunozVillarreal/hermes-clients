@@ -340,6 +340,104 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         refreshed, = (await self.bridge.sessions(session="notice"))["sessions"]
         self.assertEqual(refreshed["title"], "Actual question")
 
+    async def test_discord_acknowledgement_follows_its_admission_across_compression(self):
+        from tests.fixtures.storage_seed import settle_claim
+
+        self.rotate("a", "tip")
+        epoch = self.authority.epoch
+        payload = {"text": "Hello", "native_text_v1": {
+            "source": {"platform": "discord", "thread_id": "101"}, "event": {"message_id": "42"},
+        }}
+        self.store.admissions.admit(epoch=epoch, session_id="a", principal_id="messaging:fixture",
+                                    request_id="42", payload=payload)
+        claim = self.store.admissions.claim(epoch=epoch, session_id="a")
+        self.append("user", "Hello", "tip", platform_message_id="43")
+        self.append("user", "Hello", "tip", platform_message_id="42")
+        self.append("assistant", "A reply", "tip", platform_message_id="42")
+
+        async def acknowledgements():
+            page = await self.bridge.history("tip")
+            return [m.get("acknowledgement") for m in page["messages"]]
+
+        self.assertEqual(await acknowledgements(), [None, "processing", None])
+        settle_claim(self.store, claim, "failed")
+        self.assertEqual(await acknowledgements(), [None, "failed", None])
+        item, = (await self.bridge.sessions())["sessions"]
+        self.assertEqual(item["reactions"], {})
+
+    async def test_viewer_acknowledgement_uses_the_admission_id_not_the_text_or_client_id(self):
+        from gateway.platforms.event import MessageEvent
+        from gateway.response_filters import persisted_user_metadata_for_event
+        from gateway.session_display import submission_turn_scope
+        from tests.fixtures.storage_seed import seed_session, settle_claim
+
+        seed_session(self.store, "desktop", "gui")
+        epoch = self.authority.epoch
+        admission, _ = self.store.admissions.admit(
+            epoch=epoch, session_id="desktop", principal_id="viewer", request_id="client-id",
+            payload={"text": "Same"},
+        )
+        self.assertEqual((await self.bridge.history("desktop"))["messages"], [])
+        event = MessageEvent(text="Same", message_id=admission.admission_id)
+        with submission_turn_scope(event.message_id, admission.request_id):
+            metadata = persisted_user_metadata_for_event(event)
+        self.append("user", event.text, "desktop", platform_message_id=event.message_id, display_metadata=metadata)
+        self.append("user", event.text, "desktop", platform_message_id=admission.request_id)
+        self.append("user", event.text, "desktop", platform_message_id=event.message_id,
+                    display_metadata={"submission_id": "different"})
+        self.append("user", event.text, "a", platform_message_id=event.message_id, display_metadata=metadata)
+
+        async def check(status):
+            page = await self.bridge.history("desktop")
+            self.assertEqual([m.get("acknowledgement") for m in page["messages"]], [status, None, None])
+            self.assertNotIn(admission.admission_id, str(page))
+            self.assertNotIn(admission.request_id, str(page))
+
+        await check("queued")
+        claim = self.store.admissions.claim(epoch=epoch, session_id="desktop")
+        await check("processing")
+        settle_claim(self.store, claim, "completed")
+        await check("completed")
+        self.assertNotIn("acknowledgement", (await self.bridge.history("a"))["messages"][0])
+
+    async def test_only_unambiguous_user_admissions_have_acknowledgements(self):
+        from tests.fixtures.storage_seed import settle_claim
+
+        epoch = self.authority.epoch
+        for request, principal, event_id, extra in (
+            ("11", "messaging:first", "11", {}),
+            ("11", "messaging:other", "11", {}),
+            ("12", "messaging:first", "99", {}),
+            ("13", "messaging:first", "13", {"automation": {}}),
+            ("14", "viewer", "14", {}),
+        ):
+            self.store.admissions.admit(
+                epoch=epoch, session_id="a", principal_id=principal, request_id=request,
+                payload={"text": "Same", "native_text_v1": {"event": {"message_id": event_id}, **extra}},
+            )
+            settle_claim(self.store, self.store.admissions.claim(epoch=epoch, session_id="a"))
+        for platform_id in ("11", "12", "13", "14", None):
+            self.append("user", "Same", platform_message_id=platform_id)
+        self.append("assistant", "Done")
+        self.assertFalse(any("acknowledgement" in m for m in (await self.bridge.history("a"))["messages"]))
+
+    async def test_viewer_on_discord_without_submission_stamp_needs_an_explicit_outcome(self):
+        from tests.fixtures.storage_seed import settle_claim
+
+        epoch = self.authority.epoch
+        for outcome in ("completed", "interrupted", "rejected", "unknown"):
+            self.store.admissions.admit(epoch=epoch, session_id="a", principal_id="viewer",
+                                        request_id=outcome, payload={"text": "Same"})
+            claim = self.store.admissions.claim(epoch=epoch, session_id="a")
+            self.append("user", "Same", platform_message_id=claim.admission_id)
+            if outcome == "unknown":
+                self.store.admissions.mark_unknown(epoch=epoch, admission_id=claim.admission_id,
+                                                   generation=claim.generation)
+            else:
+                settle_claim(self.store, claim, outcome)
+        messages = (await self.bridge.history("a"))["messages"]
+        self.assertEqual([m.get("acknowledgement") for m in messages], ["completed", None, None, None])
+
     async def test_gateway_voice_uses_admitted_bytes_not_text(self):
         import hashlib
         import wave
@@ -372,6 +470,8 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("/private", str(page))
             self.assertNotIn(str(root), str(page))
             real, spoof = await media.decorate("a", page["messages"])
+            self.assertEqual(real.get("acknowledgement"), "completed")
+            self.assertNotIn("acknowledgement", spoof)
             self.assertFalse(spoof.get("files"))
             self.assertTrue(real.get("files"))
             self.assertEqual(real["text"], '"hello"')
