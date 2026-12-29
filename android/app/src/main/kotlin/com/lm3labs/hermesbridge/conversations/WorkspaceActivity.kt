@@ -17,6 +17,8 @@ import androidx.lifecycle.lifecycleScope
 import com.lm3labs.hermesbridge.MainActivity
 import com.lm3labs.hermesbridge.R
 import com.lm3labs.hermesbridge.conversations.alerts.ClientsAlerts
+import com.lm3labs.hermesbridge.data.AndroidKeystoreTokenProtector
+import com.lm3labs.hermesbridge.data.TokenProtector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -28,7 +30,8 @@ class WorkspaceActivity : ChatActivity() {
     private val documents = NativeDocuments(this)
     private val pending = ArrayDeque<Intent>()
     private var home: NativeWorkspace? = null
-    private val server by lazy { getSharedPreferences("hermes_server", MODE_PRIVATE) }
+    internal var loginProtector: TokenProtector = AndroidKeystoreTokenProtector("hermes_conversations_login_v1")
+    private val server by lazy { WorkspaceCredentials(getSharedPreferences("hermes_server", MODE_PRIVATE), loginProtector) }
     internal val trust by lazy { ClientsTrust(applicationContext) }
     private var trustDialog: AlertDialog? = null
     private var setup: NativeConnections? = null
@@ -81,7 +84,10 @@ class WorkspaceActivity : ChatActivity() {
     }
 
     override fun onUnlocked() {
-        if (home == null && setup == null) connections()
+        if (home == null && setup == null) {
+            connections()
+            if (!blocked && server.hasCredential) connect(null)
+        }
         if (blocked) {
             setup?.idle(getString(R.string.trust_changed))
             blocked = false
@@ -97,7 +103,7 @@ class WorkspaceActivity : ChatActivity() {
         val workspace = home
         container.removeAllViews()
         setup = NativeConnections(
-            this, workspace?.api?.origin ?: server.getString("address", null),
+            this, workspace?.api?.origin ?: server.address,
             workspace?.connectionStatus, editing, ::connect, ::cancelConnect,
         ).also { container.addView(it.view) }
     }
@@ -122,11 +128,28 @@ class WorkspaceActivity : ChatActivity() {
         } else if (setup?.editing == true) connections()
     }
 
-    private fun connect(origin: String, token: String) {
+    private fun connect(origin: String, token: String) = connect(WorkspaceCredentials.Login(origin, token))
+
+    private fun connect(input: WorkspaceCredentials.Login?) {
         if (!active || connecting?.isActive == true) return
         val form = setup ?: return
         form.busy()
         connecting = lifecycleScope.launch {
+            val restoring = input == null
+            val login = input ?: try {
+                server.read()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                form.idle(getString(R.string.connections_unavailable))
+                return@launch
+            }
+            if (!active) {
+                form.idle()
+                return@launch
+            }
+            val origin = login.origin
+            val token = login.token
+            val previousAddress = server.address
             var client: NativeApi? = null
             val workspace = try {
                 val api = clientFactory(origin, token)
@@ -134,26 +157,31 @@ class WorkspaceActivity : ChatActivity() {
                 val hello = api.get("/hello")
                 ensureActive()
                 require(hello.getInt("version") == 1 && !hello.isNull("identity") && hello.getString("identity").isNotBlank())
+                if (!restoring && !server.save(api.origin, token) && active) toast(R.string.connections_not_saved)
                 NativeWorkspace(this@WorkspaceActivity, api, hello, token, documents)
             } catch (error: Exception) {
                 client?.close()
                 if (error is CancellationException) throw error
                 ensureActive()
-                when (error) {
-                    is TrustOffer -> if (active) verify(form, origin, token, error) else form.idle()
-                    is CertificateChanged -> form.idle(getString(R.string.trust_changed))
-                    else -> form.idle((error as? NativeFailure)?.message ?: getString(R.string.chat_connect_failed))
+                when {
+                    error is CertificateChanged || (restoring && error is TrustOffer) -> {
+                        if (restoring || client?.origin == previousAddress) server.clear()
+                        form.idle(getString(R.string.trust_changed))
+                    }
+                    error is TrustOffer -> if (active) verify(form, origin, token, error) else form.idle()
+                    else -> {
+                        if (restoring && error is NativeFailure && error.status in setOf(401, 403)) server.clear()
+                        form.idle((error as? NativeFailure)?.message ?: getString(R.string.chat_connect_failed))
+                    }
                 }
                 return@launch
             }
             val previous = home
             if (previous != null) clearSession()
-            if (server.getString("address", null)?.let { it != workspace.api.origin } == true ||
+            if (previousAddress?.let { it != workspace.api.origin } == true ||
                 (previous != null && previous.account != workspace.account)) {
                 stopAlerts()
             }
-            // Only remember the client's validated, canonical origin after a successful handshake.
-            server.edit().putString("address", workspace.api.origin).apply()
             home = workspace
             setup = null
             container.removeAllViews()
@@ -199,17 +227,17 @@ class WorkspaceActivity : ChatActivity() {
     internal fun forgetServer() {
         if (!active) return
         trust.clear()
-        server.edit().remove("address").apply()
         stopAlerts()
-        disconnect()
+        disconnect(forgetAddress = true)
     }
 
     private fun stopAlerts() {
         ClientsAlerts.configure(this, JSONObject().put("enabled", false).toString())
     }
 
-    internal fun disconnect() {
+    internal fun disconnect(forgetAddress: Boolean = false) {
         connecting?.cancel()
+        server.clear(forgetAddress)
         clearSession()
         setup = null
         container.removeAllViews()
