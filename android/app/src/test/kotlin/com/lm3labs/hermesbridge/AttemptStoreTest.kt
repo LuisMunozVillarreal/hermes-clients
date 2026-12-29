@@ -3,6 +3,7 @@ package com.lm3labs.hermesbridge
 import androidx.test.core.app.ApplicationProvider
 import com.lm3labs.hermesbridge.archive.*
 import com.lm3labs.hermesbridge.data.TokenProtector
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,7 +33,12 @@ class AttemptStoreTest {
         val journal = AttemptStore(context, counting).journal("attempt")
         records.chunked(64).forEach { journal.observed("archive", it) }
         decrypts = 0
-        val known = AttemptStore(context, counting).known("archive")
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val known = AttemptStore(context, counting).journal("attempt", onPreparing = { processed, total ->
+            assertEquals(decrypts, processed)
+            progress.add(processed to total)
+        }).known("archive")
+        assertEquals((0..decrypts).map { it to decrypts }, progress)
         assertEquals(records.size, known.size)
         assertEquals(records.map { it.sourceId }.toSet(), known.map { it.getValue("source_id").jsonPrimitive.content }.toSet())
         assertTrue("$decrypts decryptions", decrypts in 1..64)
@@ -66,6 +72,42 @@ class AttemptStoreTest {
         assertEquals(0, writes)
     }
 
+    private fun seedLegacyRows(db: android.database.sqlite.SQLiteDatabase) {
+        repeat(65) { index ->
+            val identity = buildJsonObject {
+                put("archive_id", if (index == 64) "other" else "archive")
+                put("category", "sms"); put("source_id", "phone:sms:$index"); put("revision", "original")
+            }
+            db.execSQL("INSERT INTO known VALUES (?, ?)", arrayOf(index.toString(), protector.encrypt(identity.toString())))
+        }
+    }
+
+    @Test fun `preparation counts existing pages and legacy rows and rolls back cancellation`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = AttemptStore(context, protector)
+        val record = ArchiveRecord.call("phone:calls:1", 1, null, null, "in", 1)
+        store.journal("attempt").observed("archive", listOf(record))
+        store.journal("attempt").observed("other", listOf(record))
+        val name = "bridge_history_v2.db"
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            seedLegacyRows(db)
+        }
+        val cancel = CancellationException("stop after first batch")
+        assertSame(cancel, assertThrows(CancellationException::class.java) {
+            store.journal("attempt") { processed, _ -> if (processed == 65) throw cancel }.known("archive")
+        })
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            assertEquals(65L, android.database.DatabaseUtils.queryNumEntries(db, "known"))
+            assertEquals(2L, android.database.DatabaseUtils.queryNumEntries(db, "known_pages"))
+        }
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val known = store.journal("attempt") { processed, total -> progress.add(processed to total) }.known("archive")
+        assertEquals(listOf(0, 1, 33, 65, 66).map { it to 66 }, progress)
+        assertEquals(65, known.size)
+        assertEquals(known, store.known("archive"))
+        assertEquals(2, store.known("other").size)
+    }
+
     @Test fun `version four migration rolls back all pages and preserves archive isolation`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val name = "bridge_history_v2.db"
@@ -73,13 +115,7 @@ class AttemptStoreTest {
         context.openOrCreateDatabase(name, 0, null).use { db ->
             db.version = 4
             db.execSQL("CREATE TABLE known(id TEXT PRIMARY KEY, envelope TEXT NOT NULL)")
-            repeat(65) { index ->
-                val identity = buildJsonObject {
-                    put("archive_id", if (index == 64) "other" else "archive")
-                    put("category", "sms"); put("source_id", "phone:sms:$index"); put("revision", "original")
-                }
-                db.execSQL("INSERT INTO known VALUES (?, ?)", arrayOf(index.toString(), protector.encrypt(identity.toString())))
-            }
+            seedLegacyRows(db)
         }
         var writes = 0
         val failing = object : TokenProtector by protector {
@@ -96,7 +132,10 @@ class AttemptStoreTest {
         }
         val store = AttemptStore(context, protector)
         val change = ArchiveRecord.sms("phone:sms:0", 1, null, null, "changed", 3, false, -1)
-        store.journal("attempt").observed("archive", listOf(change))
+        val progress = mutableListOf<Pair<Int, Int>>()
+        store.journal("attempt") { processed, total -> progress.add(processed to total) }
+            .observed("archive", listOf(change))
+        assertEquals(listOf(0, 32, 64, 65).map { it to 65 }, progress)
         val known = store.known("archive")
         assertEquals(64, known.size)
         assertEquals(JsonPrimitive(change.revision), known.single { it["source_id"] == JsonPrimitive(change.sourceId) }["revision"])

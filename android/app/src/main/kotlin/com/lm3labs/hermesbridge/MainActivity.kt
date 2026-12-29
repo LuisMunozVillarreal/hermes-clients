@@ -1,5 +1,6 @@
 package com.lm3labs.hermesbridge
 
+import com.lm3labs.hermesbridge.archive.StageProgress
 import com.lm3labs.hermesbridge.archive.guidance
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -232,13 +233,21 @@ class MainActivity : ComponentActivity() {
             activeOperation!!.startsWith("sync:") -> com.lm3labs.hermesbridge.archive.syncStageLabel(live.stage)
             else -> activeOperation!!.replace('_', ' ')
         }
-        val progress = live.progress?.takeIf {
-            activeOperation?.startsWith("sync:") == true ||
-                (activeOperation == null && state.retryWorkId != null && state.retryWorkId == live.workId)
+        val shown = when {
+            activeOperation?.startsWith("sync:") == true -> StageProgress(live.stage, live.progress, live.preparation)
+            activeOperation == null && state.retryWorkId != null && state.retryWorkId == live.workId ->
+                StageProgress("RETRY_WAITING", live.progress)
+            else -> null
         }
-        syncProgress.isIndeterminate = progress == null
+        shown?.label?.let { statusText.append("\n$it") }
+        val progress = shown?.value
+        val indeterminate = progress == null
+        if (syncProgress.isIndeterminate != indeterminate) {
+            // Switch Material indicator modes only while hidden.
+            syncProgress.visibility = View.INVISIBLE
+            syncProgress.isIndeterminate = indeterminate
+        }
         if (progress != null) {
-            statusText.append("\n${progress.label}")
             syncProgress.max = progress.total.coerceAtLeast(1)
             syncProgress.progress = progress.processed
         }

@@ -31,10 +31,10 @@ class SyncSchedulerTest {
     private lateinit var workManager: WorkManager
     private lateinit var scheduler: SyncScheduler
 
-    @Test fun `manual sync can probe the receiver without Android validating internet access`() {
+    @Test fun `manual and hourly sync can probe the private receiver without internet validation`() {
         scheduler.reconcile(true)
         val hourly = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()
-        assertEquals(androidx.work.NetworkType.CONNECTED, hourly.constraints.requiredNetworkType)
+        assertEquals(androidx.work.NetworkType.NOT_REQUIRED, hourly.constraints.requiredNetworkType)
 
         val manual = scheduler.workInfo(scheduler.queueManualForTest())!!
         assertEquals(androidx.work.NetworkType.NOT_REQUIRED, manual.constraints.requiredNetworkType)
@@ -198,6 +198,39 @@ class SyncSchedulerTest {
         assertEquals(1, scheduler.currentHourlyWork()?.runAttemptCount)
         scheduler.cancelManual(id)
         assertEquals(null, scheduler.currentHourlyWork())
+    }
+
+    @Test fun `long system backoff after interruptions does not lock out Sync now`() {
+        scheduler.reconcile(true)
+        val id = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single().id
+        val database = workManager.javaClass.getMethod("getWorkDatabase").invoke(workManager)
+        val dao = database.javaClass.getMethod("workSpecDao").invoke(database)
+        repeat(10) { dao.javaClass.getMethod("incrementWorkSpecRunAttemptCount", String::class.java).invoke(dao, id.toString()) }
+        val delayed = scheduler.workInfo(id)!!
+        assertTrue(delayed.nextScheduleTimeMillis > System.currentTimeMillis())
+        assertEquals(null, scheduler.currentHourlyWork())
+        assertEquals(WorkInfo.State.ENQUEUED, scheduler.workInfo(id)?.state)
+    }
+
+    @Test fun `upgrade removes the old hourly network constraint without replacing the schedule`() {
+        val old = androidx.work.PeriodicWorkRequestBuilder<com.lm3labs.hermesbridge.worker.CallLogSyncWorker>(
+            1, java.util.concurrent.TimeUnit.HOURS)
+            .setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS)
+            .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+            .build()
+        workManager.enqueueUniquePeriodicWork(HOURLY_SYNC_WORK_NAME, androidx.work.ExistingPeriodicWorkPolicy.KEEP, old).result.get()
+        scheduler.reconcile(true)
+        val updated = scheduler.workInfo(old.id)!!
+        assertEquals(androidx.work.NetworkType.NOT_REQUIRED, updated.constraints.requiredNetworkType)
+        assertEquals(WorkInfo.State.ENQUEUED, updated.state)
+        assertEquals(null, scheduler.currentHourlyWork())
+    }
+
+    @Test fun `opening Home does not reschedule an unchanged periodic request`() {
+        scheduler.reconcile(true)
+        val initial = workManager.getWorkInfosForUniqueWork(HOURLY_SYNC_WORK_NAME).get().single()
+        scheduler.reconcile(true)
+        assertEquals(initial.generation, scheduler.workInfo(initial.id)?.generation)
     }
 
     @Test fun `new periodic work is delayed so saving never uploads immediately`() {

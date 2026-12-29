@@ -14,6 +14,9 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.lm3labs.hermesbridge.archive.BridgeLiveStatus
+import com.lm3labs.hermesbridge.archive.BridgeOperation
+import com.lm3labs.hermesbridge.archive.RecordProgress
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +47,44 @@ class MainActivityModernUiTest {
     @After
     fun tearDown() {
         WorkManagerTestInitHelper.closeWorkDatabase()
+    }
+
+    @Test fun `Home hides phone progress during preparation and restores it for the scan`() = kotlinx.coroutines.runBlocking {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val status = BridgeLiveStatus.shared
+        val bar = controller.get().findViewById<LinearProgressIndicator>(R.id.progress_sync)
+        val text = controller.get().findViewById<TextView>(R.id.tv_status)
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            BridgeOperation.shared.run("sync:work-id") {
+                status.beginSync("work-id", retry = false)
+                status.progress(RecordProgress(64, 131, previous = true))
+                main.idle()
+                assertFalse(bar.isIndeterminate)
+                status.stage("PREPARING")
+                main.idle()
+                assertEquals("Preparing sync", text.text.toString())
+                assertTrue(bar.isShown && bar.isIndeterminate)
+
+                status.preparing(RecordProgress(2, 5))
+                main.idle()
+                assertEquals("Preparing sync\n2 of 5 preparation steps", text.text.toString())
+                assertTrue(bar.isShown && !bar.isIndeterminate)
+                assertEquals(5, bar.max)
+                assertEquals(2, bar.progress)
+
+                status.stage("READING")
+                main.idle()
+                assertFalse(bar.isIndeterminate)
+                assertEquals(131, bar.max)
+                assertEquals(64, bar.progress)
+                assertTrue(text.text.contains("64 of 131 processed on the previous attempt"))
+            }
+        } finally {
+            status.stage("QUEUED")
+            status.progress(null)
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun `Home shows automatic operation and Cancel without a manual work ID`() = kotlinx.coroutines.runBlocking {

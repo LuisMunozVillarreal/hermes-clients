@@ -11,6 +11,14 @@ data class RecordProgress(val processed: Int, val total: Int, val previous: Bool
         if (prior != null && prior.total == total && processed < prior.processed) prior.copy(previous = true) else this
 }
 
+internal class StageProgress(stage: String, progress: RecordProgress?, preparation: RecordProgress? = null,
+    count: Int? = null) {
+    private val preparing = stage == "PREPARING"
+    val value = if (preparing) preparation?.takeIf { it.total > 0 } else progress
+    val label = if (preparing) value?.let { "${it.processed} of ${it.total} preparation steps" }
+        else value?.label ?: count?.let { "$it records in this stage" }
+}
+
 fun syncStageLabel(stage: String) = when (stage) {
     "CONNECTING", "QUEUED" -> "Connecting to receiver"
     "PREPARING" -> "Preparing sync"
@@ -23,7 +31,7 @@ fun syncStageLabel(stage: String) = when (stage) {
 
 data class LiveSnapshot(val vpn: String = "DISCONNECTED", val service: String = "NOT_CHECKED",
     val checkedAt: Long? = null, val reason: ArchiveError? = null, val stage: String = "QUEUED", val blocker: ArchiveError? = null,
-    val progress: RecordProgress? = null, val workId: String? = null)
+    val progress: RecordProgress? = null, val workId: String? = null, val preparation: RecordProgress? = null)
 
 /** Observations only. This model never opens a network connection or establishes a VPN. */
 class BridgeLiveStatus {
@@ -64,15 +72,19 @@ class BridgeLiveStatus {
     }
     @Synchronized fun beginSync(workId: String, retry: Boolean) {
         val old = mutable.value
-        mutable.value = old.copy(stage = "CONNECTING", workId = workId,
+        mutable.value = old.copy(stage = "CONNECTING", workId = workId, preparation = null,
             progress = old.progress?.takeIf { retry && workId == old.workId }?.copy(previous = true))
+    }
+    @Synchronized fun preparing(value: RecordProgress?) {
+        mutable.value = mutable.value.copy(stage = "PREPARING", preparation = value)
     }
     @Synchronized fun progress(value: RecordProgress?) {
         mutable.value = mutable.value.copy(progress = value)
     }
     @Synchronized fun stage(value: String) {
         require(value in AttemptStore.safeStages)
-        mutable.value = mutable.value.copy(stage = value)
+        val old = mutable.value
+        mutable.value = old.copy(stage = value, preparation = old.preparation.takeIf { value == "PREPARING" })
     }
     companion object { val shared = BridgeLiveStatus() }
 }

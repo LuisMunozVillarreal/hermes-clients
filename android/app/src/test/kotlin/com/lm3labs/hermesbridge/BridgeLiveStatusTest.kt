@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BridgeLiveStatusTest {
+    @Test fun `preparation belongs only to the current stage and attempt`() {
+        val status = BridgeLiveStatus()
+        val phone = RecordProgress(64, 131)
+        val steps = RecordProgress(2, 5)
+        status.beginSync("work-id", retry = false)
+        status.progress(phone)
+        status.preparing(steps)
+        assertEquals("PREPARING", status.state.value.stage)
+        assertEquals(steps, status.state.value.preparation)
+        assertEquals(phone, status.state.value.progress)
+        status.preparing(null)
+        assertNull(status.state.value.preparation)
+        status.preparing(steps)
+        status.stage("READING")
+        assertNull(status.state.value.preparation)
+        status.preparing(steps)
+        status.beginSync("work-id", retry = true)
+        assertNull(status.state.value.preparation)
+        assertEquals(phone.copy(previous = true), status.state.value.progress)
+    }
+
     @Test fun `retry labels previous progress until the new scan catches up`() {
         val prior = RecordProgress(320, 600)
         val restored = RecordProgress(0, 600).afterRetry(prior)

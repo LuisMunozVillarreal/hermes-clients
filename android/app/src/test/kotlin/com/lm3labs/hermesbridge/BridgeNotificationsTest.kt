@@ -1,5 +1,6 @@
 package com.lm3labs.hermesbridge
 
+import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import com.lm3labs.hermesbridge.archive.*
@@ -12,6 +13,41 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class BridgeNotificationsTest {
+    @Test fun `preparation notification hides zero counts and prior phone progress`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        for (phone in listOf(null, RecordProgress(0, 131), RecordProgress(64, 131, previous = true))) {
+            alerts.progress("work-id", "PREPARING", progress = phone)
+            val extras = manager.activeNotifications.single().notification.extras
+            assertEquals("Preparing sync", extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertTrue(extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+            assertEquals(0, extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        }
+        alerts.finish()
+    }
+
+    @Test fun `preparation notification counts steps independently of phone progress`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val alerts = BridgeNotifications(context)
+        val phone = RecordProgress(64, 131, previous = true)
+        val steps = RecordProgress(2, 5)
+        alerts.progress("work-id", "PREPARING", progress = phone, preparation = steps)
+        val extras = manager.activeNotifications.single().notification.extras
+        assertEquals("Preparing sync · 2 of 5 preparation steps", extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertFalse(extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertEquals(5, extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(2, extras.getInt(Notification.EXTRA_PROGRESS))
+
+        alerts.progress("work-id", "READING", progress = phone, preparation = steps)
+        val reading = manager.activeNotifications.single().notification.extras
+        assertEquals(131, reading.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(64, reading.getInt(Notification.EXTRA_PROGRESS))
+        assertTrue(reading.getCharSequence(Notification.EXTRA_TEXT).toString().contains(phone.label))
+        alerts.finish()
+    }
+
     @Test fun `notification cancels queued work after its coroutine owner is gone`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context,
