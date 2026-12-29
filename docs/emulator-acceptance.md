@@ -19,6 +19,8 @@ rendering and recording load on the hosted runner.
 | 06 resume | Separately recorded intentional sync uploads the pending SMS; phase-tagged receiver requests and exactly two records/two receipts |
 | 06 persistence | Only after cancellation and intentional resume: force-stop/relaunch, retained history/configuration, repeat sync with no third record or receipt |
 | 07 recording failure probe | Deliberately assert an absent sentinel control; require that exact failure, finalized MP4 and decoded video frames |
+| 08 Talk cancellation | Grant microphone access, save a separate synthetic token and a 45-second silence delay, reopen settings, launch Talk from the app drawer, observe the recording timer and cancel without uploading |
+| 09 Talk retry | Send now, fail the first delivery, force-stop and reopen Talk, retry and verify that the receiver forwards the same note ID and decodable AAC bytes twice and returns one acknowledgement |
 
 Each flow starts recording and uses `onFlowComplete: stopRecording` to finalize
 on success or assertion failure. The runner verifies JUnit results and decodes
@@ -30,7 +32,12 @@ it is not a passing product journey. Host/process loss can prevent finalization
 and correctly fails the evidence check. There is no claim of video survival if
 the runner itself is destroyed.
 
-CI runs setup (01–03), sync (fresh configuration followed by 04–06 including
+Talk uses the installed recorder and the real HTTPS receiver with a disposable
+loopback service in place of the Discord gateway. Silent emulator audio is valid.
+Unit tests cover the speech threshold, silence countdown and reset on resumed
+speech. These runs do not validate a physical microphone, haptics or live Discord.
+
+CI runs setup (01–03 then 08–09), sync (fresh configuration followed by 04–06 including
 persistence) and the probe (07) on separate emulators. Each builds its own APK
 pair with a disposable receiver certificate. Match videos to APKs by shard,
 source SHA and attempt: hashes can differ across shards. No private TLS key

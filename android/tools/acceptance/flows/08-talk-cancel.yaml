@@ -1,0 +1,70 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 08-talk-cancel
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    permissions:
+      all: deny
+- tapOn:
+    id: nav_settings
+- scrollUntilVisible:
+    element:
+      id: open_talk
+    direction: DOWN
+- tapOn:
+    id: open_talk
+- tapOn:
+    id: talk_permission
+- tapOn:
+    id: permission_allow_foreground_only_button
+- assertNotVisible:
+    id: talk_permission
+- assertVisible:
+    id: talk_destination
+    text: "Receiver: https://10[.]0[.]2[.]2:8443"
+- scrollUntilVisible:
+    element:
+      id: talk_bearer
+    direction: DOWN
+- tapOn:
+    id: talk_bearer
+- inputText: ${VOICE_TOKEN}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: talk_seconds
+    direction: DOWN
+- tapOn:
+    id: talk_seconds
+- eraseText
+- inputText: "45"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: talk_save
+    direction: DOWN
+- tapOn:
+    id: talk_save
+- scrollUntilVisible:
+    element:
+      id: talk_feedback
+      text: "Saved[.] Open Talk to Hermes.*"
+    direction: DOWN
+- back
+- tapOn:
+    id: open_talk
+- scrollUntilVisible:
+    element:
+      id: talk_seconds
+    direction: DOWN
+- assertVisible:
+    id: talk_seconds
+    text: "45"
+- assertVisible: "Voice token saved[.] Leave blank to keep it[.]"
+- runFlow: shared/record-talk.yaml
+- tapOn:
+    id: talk_cancel
+    text: "Cancel"
+- runFlow: shared/returned-from-talk.yaml

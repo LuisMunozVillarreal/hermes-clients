@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
         link(com.lm3labs.hermesbridge.ui.PermissionsActivity::class.java, R.id.btn_choose_data,
             R.id.home_permissions, R.id.home_notifications, R.id.open_permissions)
         link(com.lm3labs.hermesbridge.vpn.EmbeddedVpnSettingsActivity::class.java, R.id.btn_vpn_fix, R.id.open_vpn)
+        link(com.lm3labs.hermesbridge.talk.TalkSettingsActivity::class.java, R.id.open_talk)
         link(com.lm3labs.hermesbridge.ui.HelpActivity::class.java, R.id.open_help)
 
         val bottomNavigation = findViewById<BottomNavigationView>(R.id.bottom_navigation)

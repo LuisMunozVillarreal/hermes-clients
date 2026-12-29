@@ -1,0 +1,13 @@
+appId: com.lm3labs.hermesbridge.ci
+---
+- runFlow: launch-talk.yaml
+# Wait for a full second of capture, not just the initial 0:00 label.
+- extendedWaitUntil:
+    visible:
+      id: talk_elapsed
+      text: "0:(0[1-9]|[1-5][0-9])"
+    timeout: 30000
+- assertVisible:
+    id: talk_send
+    text: "Send now"
+    enabled: true

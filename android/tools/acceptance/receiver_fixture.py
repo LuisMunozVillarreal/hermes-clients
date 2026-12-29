@@ -10,8 +10,13 @@ from pathlib import Path
 import time
 
 from call_log_receiver.main import build_app
+from voice_fixture import start_plugin
 
 state = Path(os.environ['BRIDGE_ACCEPTANCE_STATE'])
+if os.environ.get('BRIDGE_SHARD', 'setup') == 'setup':
+    plugin_token, port = start_plugin(state)
+    os.environ.update(VOICE_NOTE_PLUGIN_TOKEN=plugin_token, VOICE_NOTE_PLUGIN_PORT=str(port),
+                      VOICE_NOTE_TOKEN='talk-' + os.environ['BRIDGE_ACCEPTANCE_TOKEN'])
 receiver = build_app(os.environ['BRIDGE_ACCEPTANCE_TOKEN'],
                      archive_path=state / 'archive.sqlite', environment='sandbox')
 

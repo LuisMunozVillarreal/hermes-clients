@@ -22,12 +22,15 @@ class ApkScopeTest(unittest.TestCase):
             self.assertNotIn("assets/voice-notices.txt", apk.namelist())
             self.assertFalse(any("jingle" in n or "webrtc" in n for n in apk.namelist()))
 
-    def test_no_microphone_permissions_or_voice_activity(self):
+    def test_foreground_recording_without_live_voice(self):
         xml = subprocess.check_output([
             str(SDK / "build-tools/35.0.0/aapt"), "dump", "xmltree", str(APK),
             "AndroidManifest.xml"], text=True)
-        for forbidden in ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
-                          "android.hardware.microphone", ".voice.VoiceActivity"]:
+        self.assertIn("android.permission.RECORD_AUDIO", xml)
+        self.assertIn(".talk.TalkActivity", xml)
+        self.assertIn(".talk.TalkSettingsActivity", xml)
+        for forbidden in ["android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                          "android.permission.MODIFY_AUDIO_SETTINGS", ".voice.VoiceActivity"]:
             self.assertNotIn(forbidden, xml)
         self.assertIn("com.wireguard.android.backend.GoBackend$VpnService", xml)
 
