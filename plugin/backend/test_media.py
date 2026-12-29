@@ -12,7 +12,7 @@ import wave
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from companion import media
+from plugin.backend import media
 
 
 class MediaTest(unittest.IsolatedAsyncioTestCase):

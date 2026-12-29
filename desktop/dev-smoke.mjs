@@ -17,7 +17,7 @@ process.on('exit', code => {
 
 cpSync(import.meta.dirname, desktop, { recursive: true, filter: file => basename(file) !== 'node_modules' });
 symlinkSync(join(import.meta.dirname, 'node_modules'), join(desktop, 'node_modules'), 'junction');
-cpSync(join(import.meta.dirname, '../web'), join(root, 'web'), { recursive: true });
+cpSync(join(import.meta.dirname, '../web'), join(root, 'web'), { recursive: true, filter: file => basename(file) !== 'build' });
 const script = join(root, 'web/workspace.js');
 writeFileSync(script, `
 window.fetch = async (url, options) => {

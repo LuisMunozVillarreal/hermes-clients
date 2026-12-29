@@ -40,6 +40,9 @@ async def exercise():
     from package_plugin import package
     plugin_root = home / 'plugins' / 'hermes-clients'
     package(plugin_root)
+    assert (plugin_root / 'backend' / 'server.py').is_file()
+    assert not list((plugin_root / 'backend').glob('test_*.py'))
+    assert not (plugin_root / 'web' / 'build').exists()
     assert (plugin_root / 'web' / 'workspace.html').is_file()
     for retired in ('api.js', 'app.js'):
         assert not (plugin_root / 'web' / retired).exists(), retired
@@ -143,7 +146,7 @@ async def exercise():
         async with asyncio.timeout(10):
             while not dashboard.started:
                 await asyncio.sleep(.01)
-        browser = await asyncio.create_subprocess_exec(os.environ['NODE'], str(APP/'rich-build/workspace-smoke.mjs'),
+        browser = await asyncio.create_subprocess_exec(os.environ['NODE'], str(APP/'tests/browser/workspace-smoke.mjs'),
             env={**{k: os.environ[k] for k in ('HOME', 'TMPDIR', 'PATH', 'CHROME')}, 'WEBAPP': origin})
         assert await browser.wait() == 0, calls
         assert len(calls) == 3 and calls[0] == (original, 'continue here'), calls

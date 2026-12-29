@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { existsSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from './driver.mjs';
 
 let browser;
 before(async () => {
@@ -23,7 +23,7 @@ async function fixture(t, width = 360) {
       <!doctype html><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/activity.css">
       <div id="activity"></div><div id="compose"><textarea></textarea></div>` });
     if (['/activity.js', '/activity.css', '/workspace.css'].includes(path)) {
-      return route.fulfill({ path: new URL('../web' + path, import.meta.url).pathname });
+      return route.fulfill({ path: new URL('../../web' + path, import.meta.url).pathname });
     }
     return route.abort();
   });

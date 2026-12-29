@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from companion.history import History
+from plugin.backend.history import History
 
 
 RECOVERY = (
@@ -275,7 +275,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         adapter._client.get_channel.return_value = channel
         self.authority.runner = SimpleNamespace(adapters={Platform.DISCORD: adapter})
         status = self.history_api._discord.statuses
-        with patch("companion.discord_archive.monotonic", return_value=0) as clock:
+        with patch("plugin.backend.discord_archive.monotonic", return_value=0) as clock:
             reads = await asyncio.gather(status({"101", "102"}), status({"101"}))
             self.assertEqual(reads, [{"101": True}] * 2)
             guild.active_threads.assert_awaited_once()
@@ -509,7 +509,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_gateway_voice_uses_admitted_bytes_not_text(self):
         import hashlib
         import wave
-        from companion.media import Media
+        from plugin.backend.media import Media
         from tests.fixtures.storage_seed import settle_claim
 
         root = self.directory / "native-inputs"

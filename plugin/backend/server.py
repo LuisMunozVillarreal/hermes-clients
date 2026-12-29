@@ -17,7 +17,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 NATIVE = {'https://appassets.androidplatform.net', 'bridge://app'}
-WEB = Path(__file__).resolve().parents[1] / 'web'
+# Only the packaged plugin has its own copy of web/.
+PLUGIN = Path(__file__).resolve().parents[1]
+WEB = (PLUGIN.parent if __package__ == 'plugin.backend' else PLUGIN) / 'web'
 MAX_UPLOAD = 32 * 1024 * 1024
 
 
@@ -435,7 +437,8 @@ def make_router(create=configured_workspace, authenticate=require_owner):
     async def assets(request: Request, path: str):
         check(request)
         file = (WEB / (path or 'workspace.html')).resolve()
-        if (not file.is_relative_to(WEB) or not file.is_file() or '.test.' in file.name or
+        if (not file.is_relative_to(WEB) or file.is_relative_to(WEB / 'build') or
+                not file.is_file() or '.test.' in file.name or
                 file.suffix not in ('.html', '.js', '.css', '.woff', '.woff2', '.svg', '.png', '.ttf')):
             raise HTTPException(404)
         return FileResponse(file, headers={'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',

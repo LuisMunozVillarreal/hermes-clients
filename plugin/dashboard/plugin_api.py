@@ -7,7 +7,7 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 
 __path__ = [str(Path(__file__).resolve().parents[1])]
-server = import_module(f'{__name__}.companion.server')
+server = import_module(f'{__name__}.backend.server')
 router = server.make_router()
 
 

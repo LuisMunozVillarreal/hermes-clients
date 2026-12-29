@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { existsSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { chromium } from './driver.mjs';
 
 let browser;
 before(async () => {
@@ -15,7 +15,7 @@ test('model summary, details and picker distinguish current effort from the requ
   const page = await browser.newPage();
   t.after(() => page.close());
   await page.route('https://clients.test/**', route => route.request().url().endsWith('/activity.js')
-    ? route.fulfill({ path: new URL('../web/activity.js', import.meta.url).pathname })
+    ? route.fulfill({ path: new URL('../../web/activity.js', import.meta.url).pathname })
     : route.fulfill({ contentType: 'text/html', body: '<button id="model-effort" hidden></button><div id="activity"></div>' }));
   await page.goto('https://clients.test/');
   await page.evaluate(async () => {

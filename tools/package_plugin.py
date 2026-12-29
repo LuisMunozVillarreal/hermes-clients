@@ -12,12 +12,14 @@ def package(destination: Path):
                  'dashboard/index.js', 'dashboard/plugin_api.py'):
         (destination / file).parent.mkdir(exist_ok=True)
         shutil.copyfile(APP / 'plugin' / file, destination / file)
-    for directory, patterns in [('companion', ['*.py']), ('web', ['*.js', '*.css', '*.html',
-                                                                    'vendor/*.js', 'vendor/NOTICES.txt'])]:
+    for root, directory, patterns in [
+        (APP / 'plugin', 'backend', ['*.py']),
+        (APP, 'web', ['*.js', '*.css', '*.html', 'vendor/*.js', 'vendor/NOTICES.txt']),
+    ]:
         for pattern in patterns:
-            for source in (APP / directory).glob(pattern):
+            for source in (root / directory).glob(pattern):
                 if not source.name.startswith('test_') and '.test.' not in source.name:
-                    target = destination / source.relative_to(APP)
+                    target = destination / source.relative_to(root)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(source, target)
 

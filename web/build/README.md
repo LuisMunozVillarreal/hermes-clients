@@ -2,7 +2,7 @@
 
 `web/rich.js` exports `renderRich(element, text)`. Call the returned function to release a message, including an open preview. Include `web/rich.css` and ship `web/vendor/` alongside the module. Only the Markdown parser loads eagerly. The other modules load from the same origin when needed.
 
-Rebuild or test with Node 22 from `rich-build/`:
+Rebuild or test with Node 22 from `web/build/`:
 
 ```sh
 npm ci --ignore-scripts
@@ -10,7 +10,7 @@ npm run build
 npm test
 ```
 
-Tests use a local Chrome/Chromium via Playwright Core. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` if the browser is not in a standard location. Browser requests are intercepted and unexpected loads fail the tests. The build removes upstream font imports and generates `NOTICES.txt` from the pinned production packages. The `marked-footnote` license is copied from the upstream repository because npm omits it.
+The browser tests in `tests/browser/` use a local Chrome/Chromium via Playwright Core. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` if the browser is not in a standard location. Browser requests are intercepted and unexpected loads fail the tests. The build removes upstream font imports and generates `NOTICES.txt` from the pinned production packages. The `marked-footnote` license is copied from the upstream repository because npm omits it.
 
 The host needs `script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-src 'self'`. Inline **styles** are for the static HTML preview, which inherits the parent CSP. Scripts do not need inline or eval permissions. Ordinary HTTP(S) links use native anchors for the host's delegated click handler. Remote Markdown images become links rather than tracking requests.
 

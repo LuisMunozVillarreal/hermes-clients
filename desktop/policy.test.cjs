@@ -11,7 +11,7 @@ test('serve only enumerated local runtime files, including nested vendor fonts',
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const allowed = ['workspace.html', 'workspace.js', 'vendor/rich/dist/a.mjs',
     'vendor/katex/fonts/Math-Italic.woff2', 'vendor/img/a b.png', 'style.css', 'vendor/NOTICES.txt'];
-  const denied = ['index.html', 'vendor/other.html', 'client.test.mjs', 'build-rich.js', 'node_modules/private.js', 'package-lock.json',
+  const denied = ['index.html', 'vendor/other.html', 'client.test.mjs', 'build-rich.js', 'build/build.mjs', 'build/dependency.js', 'node_modules/private.js', 'package-lock.json',
     'tools/build.js', 'tests/demo.js', '.git/file.js', 'vendor/test.js', 'rich.js.map', 'secret.env'];
   for (const file of [...allowed, ...denied]) {
     mkdirSync(join(dir, file, '..'), { recursive: true });

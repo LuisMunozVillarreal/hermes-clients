@@ -59,6 +59,13 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
             transport=httpx.ASGITransport(app=app), base_url='https://local.test'))
         self.payload = {'session': 'one', 'text': 'hello', 'requestId': str(uuid.uuid4())}
 
+    async def test_renderer_excludes_build_files(self):
+        ui = '/api/plugins/hermes-clients/ui/'
+        for path, status in [('workspace.html', 200), ('vendor/markdown.js', 200),
+                             ('build/node_modules/marked/lib/marked.esm.js', 404)]:
+            response = await self.client.get(ui + path, headers=self.headers)
+            self.assertEqual(response.status_code, status, path)
+
     async def send(self, **changes):
         return await self.client.post('/api/plugins/hermes-clients/v1/send', json={**self.payload, **changes}, headers=self.headers)
 
@@ -211,7 +218,7 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_upload_limit_and_invalid_body(self):
         from unittest.mock import patch
-        with patch('companion.server.MAX_UPLOAD', 3):
+        with patch('plugin.backend.server.MAX_UPLOAD', 3):
             r = await self.client.post('/api/plugins/hermes-clients/v1/files?name=doc',
                                        content=b'abcd', headers=self.headers)
             self.assertEqual(r.status_code, 413)
@@ -245,7 +252,7 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError('private configuration')
 
         app.include_router(make_router(broken), prefix='/api/plugins/hermes-clients')
-        with self.assertLogs('companion.server') as captured:
+        with self.assertLogs('plugin.backend.server') as captured:
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://local.test') as client:
                     r = await client.get('/api/plugins/hermes-clients/v1/hello')
