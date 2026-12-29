@@ -163,7 +163,11 @@ test('desktop chat aligns the title, controls and footer as the draft grows', as
   for (const name of ['workspace', 'navigation', 'transcript', 'titlebar']) {
     await page.addStyleTag({ content: asset(`${name}.css`) });
   }
+  // The same assets must not mount native controls in an ordinary browser.
+  await page.addScriptTag({ content: asset('titlebar.js') });
+  assert.equal(await page.locator('#desktop-titlebar').count(), 0);
   await page.evaluate(html => {
+    window.bridgeHost = { customWindowControls: true };
     const desk = new DOMParser().parseFromString(html, 'text/html').getElementById('desk');
     window.bridgeHost = { customWindowControls: false };
     desk.hidden = false;
@@ -542,6 +546,8 @@ test('busy delivery sticks across sends, chats and turns with one-off slash over
     await input.fill(text);
     await input.press('Enter');
     await page.waitForSelector('textarea:enabled');
+    // The draft unlocks at enqueue. Finish dispatch before changing the simulated turn.
+    await page.evaluate(() => ctx.flush());
   }
   await selectMode(page, 'Steer');
   await submit('adjust');

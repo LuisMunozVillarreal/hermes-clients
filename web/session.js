@@ -4,9 +4,9 @@ export function createSession(api, identity, notify) {
     online: true, activity: { sessions: {}, commands: [] } };
   const listeners = new Set();
   let view = 0, listRequest = 0, latest = 0, activityRequest = 0, closed = false;
-  function publish(reason) {
+  function publish(reason, detail) {
     if (closed) return;
-    for (const listener of listeners) listener(state, reason);
+    for (const listener of listeners) listener(state, reason, detail);
   }
   let listing;
   async function list(onlyChanges = false) {
@@ -77,7 +77,7 @@ export function createSession(api, identity, notify) {
     state.before = older.before;
     publish('history');
   }
-  async function open(id, jumpId) {
+  async function open(id, jumpId, navigation = 'push') {
     if (closed) return;
     ++view;
     ++latest;
@@ -86,7 +86,7 @@ export function createSession(api, identity, notify) {
     state.messages = [];
     state.delta = '';
     state.before = null;
-    publish(id ? 'open' : 'new');
+    publish(id ? 'open' : 'new', {jumpId, navigation});
     if (id) await history(jumpId);
   }
   // External writers may have no live gateway binding. Check the list first;
@@ -112,7 +112,7 @@ export function createSession(api, identity, notify) {
     const result = await api.post('/send', payload);
     if (!closed) {
       try {
-        if (!payload.session && result.session && initial === view && !state.current) await open(result.session);
+        if (!payload.session && result.session && initial === view && !state.current) await open(result.session, null, 'replace');
         await refresh();
       } catch { notify('Message accepted. Refresh to load the conversation.', true); }
       if (result.warning) notify(result.warning, true);

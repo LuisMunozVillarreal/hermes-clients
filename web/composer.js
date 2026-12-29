@@ -450,7 +450,9 @@ export function mountComposer(root, ctx) {
   window.addEventListener('pagehide', interrupted, { signal: events.signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupted(); }, { signal: events.signal });
 
-  const unsubscribe = ctx.subscribe((_, reason) => {
+  const unsubscribe = ctx.subscribe((_, reason, detail) => {
+    // The phone list and a new draft both have a null session ID.
+    if (detail?.navigation === 'list' && session() === current.id) interrupted();
     if (session() !== current.id) switchChat();
     else if (reason !== 'delta') controls();
     if (reason === 'connection') ctx.flush();

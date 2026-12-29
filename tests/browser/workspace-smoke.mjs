@@ -109,26 +109,45 @@ try {
   await desktop.waitForFunction(() => document.querySelector('#compose textarea').value === '');
   await desktop.context().setOffline(false);
   for (const page of [desktop,mobile]) await page.locator('#transcript').getByText('Received continue here', {exact:true}).first().waitFor();
+  const peer = await client(1200);
+  assert.notEqual(desktop.context(), peer.context());
+  for (const page of [desktop, peer]) assert.equal(await page.evaluate(() => 'bridgeHost' in window), false);
+  const newChat = page => page.locator('.nav-row').filter({hasText:'new conversation'});
+  const reply = page => page.locator('#transcript').getByText('Received new conversation', {exact:true});
+  const unread = page => newChat(page).locator('.nav-unread');
+  await desktop.bringToFront();
   await desktop.click('#start');
   await desktop.fill('#compose textarea', 'new conversation');
   await desktop.click('#compose .compose-primary');
-  await desktop.locator('#transcript').getByText('Received new conversation', {exact:true}).first().waitFor();
+  const processing = desktop.getByRole('img', {name:'Hermes received your message and is processing it'});
+  await processing.waitFor({timeout:8000});
+  assert.equal(await processing.textContent(), '👀');
+  await newChat(peer).getByRole('button', {name:/Answer question/}).click({timeout:8000});
+  const panel = peer.locator('#activity-panel');
+  await panel.getByRole('textbox', {name:'Which route?'}).fill('Seaside');
+  await panel.getByRole('button', {name:'Submit answers'}).click();
+  await panel.getByText('Request accepted.', {exact:true}).waitFor({timeout:8000});
+  await panel.getByRole('button', {name:'Close', exact:true}).click();
+  await reply(desktop).waitFor({timeout:8000});
+  await desktop.getByRole('img', {name:'Hermes completed your request'}).waitFor({timeout:8000});
+  assert.equal(await processing.count(), 0);
+  for (const page of [desktop, peer]) await newChat(page).locator('.nav-request').waitFor({state:'detached',timeout:8000});
   assert.notEqual(desktop.url(), mobile.url());
   await mobile.click('#back');
-  await mobile.locator('.nav-row a').filter({hasText:'new conversation'}).first().waitFor();
-  // The desktop explicitly leaves a marker. Opening that chat on another
-  // signed-in client must clear it on both screens without a manual reload.
-  const newChat = page => page.locator('.nav-row').filter({hasText:'new conversation'}).first();
-  const unread = page => newChat(page).locator('.nav-unread');
-  await desktop.bringToFront();
-  await unread(desktop).waitFor({state:'detached', timeout:8000});
-  await newChat(desktop).locator('a').click({button:'right'});
-  await desktop.getByRole('menuitem', {name:'Mark unread', exact:true}).click();
-  for (const page of [desktop, mobile]) await unread(page).waitFor({state:'attached',timeout:8000});
-  await mobile.bringToFront();
-  await newChat(mobile).locator('a').click();
-  await mobile.locator('#transcript').getByText('Received new conversation', {exact:true}).first().waitFor();
-  for (const page of [desktop, mobile]) await unread(page).waitFor({state:'detached',timeout:8000});
+  // Opening the marked chat on either client must clear both badges without a reload.
+  for (const reader of [peer, mobile]) {
+    await newChat(reader).locator('a').waitFor();
+    await desktop.bringToFront();
+    await unread(desktop).waitFor({state:'detached', timeout:8000});
+    await newChat(desktop).locator('a').click({button:'right'});
+    await desktop.getByRole('menuitem', {name:'Mark unread', exact:true}).click();
+    for (const page of [desktop, reader]) await unread(page).waitFor({state:'attached',timeout:8000});
+    await reader.bringToFront();
+    await newChat(reader).locator('a').click();
+    await reply(reader).waitFor();
+    for (const page of [desktop, reader]) await unread(page).waitFor({state:'detached',timeout:8000});
+    if (reader === peer) await peer.close();
+  }
   await mobile.click('#back');
   await desktop.bringToFront();
   const mic = desktop.locator('.compose-mic');
@@ -153,7 +172,7 @@ try {
   assert.equal(await mobile.evaluate(() => window.archiveOpened), true);
   assert.ok(await mobile.isVisible('#join'));
   assert.deepEqual(errors, []);
-  console.log('Desktop and mobile reads, rich text, offline send, cross-device updates, new chat and activity verified.');
+  console.log('Browser question, processing and shared reads verified alongside mobile reads, rich text, offline send and activity.');
 } catch (e) {
   console.error(errors);
   for (const c of browser.contexts()) for (const p of c.pages()) console.error((await p.locator('body').innerText()).slice(-800));

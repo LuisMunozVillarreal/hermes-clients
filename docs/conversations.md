@@ -46,6 +46,16 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 - Use Activity to see work and requests across conversations. Available details include tools, agents, processes, model, reasoning effort, context and compression counts. Unknown values stay unknown. Process output is a tail, not a complete log. Only observed turns have reliable start times. The gateway may not report cost or past tool activity. An active reader suppresses duplicate reply alerts for that conversation.
 - Use Ctrl+K or slash commands for gateway-supported actions, including model and reasoning settings. The gateway controls permissions. An attached viewer can list cron jobs but cannot change them on the tested gateway. A command that requires a different client action is not silently converted into a chat prompt. The client's own one-off scheduling is separate. While busy, queue a message or use steer or interrupt for text or transcribed voice. Queue other attachments separately.
 
+## Browser controls
+
+Back and Forward revisit chats and message links. On a phone, return to the list with the back button. Hold a chat or message for its menu. On a keyboard, use Shift+F10 on a chat, Ctrl+K for commands and Ctrl+, for Settings. Use Cmd instead of Ctrl on a Mac where the browser allows it.
+
+If you enter a token manually, you can retry after a network or server failure without retyping it. Editing the address clears the retry field. The workspace does not save the token to browser storage.
+
+Allow notifications in the browser and enable them in Settings. If the browser grants permission but does not support creating banners directly, the open workspace shows the alert instead.
+
+[Wide workspace](web/wide.png) · [Phone chat](web/mobile.png) · [Phone chat list](web/chats.png)
+
 ## Verification
 
 From the repository root with Chrome, Node and `HERMES_REPO` pointing to the matching Hermes checkout including its Python environment and test fixtures:

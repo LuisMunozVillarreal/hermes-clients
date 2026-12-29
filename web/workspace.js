@@ -42,6 +42,7 @@ if (browser) {
   const address = $('origin');
   address.value = browser;
   function updateLogin() {
+    $('key').value = '';
     const sameOrigin = URL.parse(address.value)?.origin === browser;
     $('key').required = !sameOrigin;
     $('key-help').textContent = sameOrigin ? 'Leave blank to use your browser sign-in.' :
@@ -87,6 +88,7 @@ document.addEventListener('click', event => {
   const a = event.target.closest?.('a[href]');
   if (!a || event.defaultPrevented || a.hasAttribute('download')) return;
   if (a.getAttribute('href').startsWith('#')) return;
+  if (browser && a.matches('.nav-link') && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
   event.preventDefault();
   external(a.href);
 });
@@ -244,8 +246,13 @@ function mount(ctx, hello, token) {
       cue === 'request' ? 'Hermes is waiting for your answer.' : 'A chat needs your attention.';
     if (host?.notify) host.notify({title, body, session, cue});
     else if (window.Notification?.permission === 'granted') {
-      const notification = new Notification(title, {body, tag:`hermes-clients-${session}`, silent:!!cue});
-      notification.onclick = () => { window.focus(); ctx.open(session).catch(report); };
+      try {
+        const notification = new Notification(title, {body, tag:`hermes-clients-${session}`, silent:!!cue});
+        notification.onclick = () => { window.focus(); ctx.open(session).catch(report); };
+      } catch {
+        // Some mobile browsers only support banners through a service worker.
+        notify(body);
+      }
       ctx.chime(cue);
     }
   });
@@ -354,8 +361,24 @@ function mount(ctx, hello, token) {
   let alertRevision = 0, savingAlerts = false;
   alerts.disabled = false;
   alerts.checked = !host?.alertsEnabled && localStorage.getItem(preference) === 'true';
+  const browserAlerts = browser && !host?.notify && !host?.configureAlerts;
+  const alertHelp = host?.configureAlerts ?
+    'Android keeps an encrypted Hermes server access token for background alerts until you turn them off. Alerts continue after disconnecting.' :
+    'While this window is open, two falling notes mean ready for review. Three rising notes mean Hermes needs your answer.';
   ctx.syncAlerts = async () => {
-    if (stopped || savingAlerts || !host?.alertsEnabled) return;
+    if (stopped || savingAlerts) return;
+    if (browserAlerts) {
+      const permission = window.Notification?.permission;
+      if (permission !== 'granted') {
+        alerts.checked = false;
+        localStorage.removeItem(preference);
+      }
+      alerts.disabled = !window.Notification?.requestPermission;
+      $('alert-detail').textContent = alerts.disabled ? 'Notifications are unavailable in this browser.' :
+        permission === 'denied' ? 'Notifications are blocked. Allow them in your browser settings, then enable alerts here.' : alertHelp;
+      return;
+    }
+    if (!host?.alertsEnabled) return;
     const revision = ++alertRevision;
     alerts.disabled = true;
     try {
@@ -367,12 +390,10 @@ function mount(ctx, hello, token) {
       if (!stopped && revision === alertRevision) alerts.disabled = false;
     }
   };
+  $('alert-detail').textContent = alertHelp;
   ctx.syncAlerts();
   on(window,'focus',ctx.syncAlerts);
   on(document,'visibilitychange',() => { if (!document.hidden) ctx.syncAlerts(); });
-  $('alert-detail').textContent = host?.configureAlerts ?
-    'Android keeps an encrypted Hermes server access token for background alerts until you turn them off. Alerts continue after disconnecting.' :
-    'While this window is open, two falling notes mean ready for review. Three rising notes mean Hermes needs your answer.';
   on(alerts, 'change', async () => {
     const enabled = alerts.checked;
     if (enabled) unlockAudio();
@@ -388,11 +409,25 @@ function mount(ctx, hello, token) {
       if (!stopped) { savingAlerts = alerts.disabled = false; ctx.syncAlerts(); }
     }
   });
-  ctx.subscribe((data, reason) => {
+  // A blank hash is the chat list on phones. A new draft has its own
+  // entry until its first accepted send replaces it with the assigned ID.
+  function restoreLocation() {
+    const {session, message} = deepLink();
+    if (!session && !browser) return;
+    const list = !session && location.hash !== '#new';
+    ctx.open(session, message, list ? 'list' : 'restore').catch(report);
+  }
+  ctx.subscribe((data, reason, detail) => {
     if (['open','new'].includes(reason)) {
-      $('desk').classList.add('reading');
-      const hash = data.current ? '#session=' + encodeURIComponent(data.current.id) : '#';
-      history.replaceState(null, '', hash);
+      const params = new URLSearchParams();
+      if (data.current) params.set('session', data.current.id);
+      if (detail.jumpId != null) params.set('message', detail.jumpId);
+      const hash = data.current ? '#' + params : browser ? '#new' : '#';
+      if (['push','replace'].includes(detail.navigation) && hash !== location.hash) {
+        if (browser && detail.navigation === 'push') history.pushState(null, '', hash);
+        else history.replaceState(null, '', hash);
+      }
+      $('desk').classList.toggle('reading', detail.navigation !== 'list');
       presence(true);
     }
     if (['sessions','open','new'].includes(reason)) $('title').textContent = data.current?.title || 'New chat';
@@ -407,9 +442,15 @@ function mount(ctx, hello, token) {
   }
   on($('start'),'click', () => dispatch({type:'new'}).catch(report));
   on($('back'),'click', () => {
-    $('desk').classList.remove('reading');
-    history.replaceState(null, '', location.pathname + location.search);
-    presence();
+    const list = location.pathname + location.search;
+    if (browser) {
+      history.pushState(null, '', list);
+      restoreLocation();
+    } else {
+      $('desk').classList.remove('reading');
+      history.replaceState(null, '', list);
+      presence();
+    }
   });
   on($('reload'),'click', () => ctx.refresh().catch(report));
   function disconnect() {
@@ -425,12 +466,18 @@ function mount(ctx, hello, token) {
   });
   on($('commands'),'click', () => ctx.palette());
   on($('settings'),'click', () => { ctx.syncAlerts(); $('preferences').showModal(); });
+  if (browser) on(document, 'keydown', event => {
+    if (event.key !== ',' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey ||
+        event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    $('settings').click();
+  });
   for (const id of ['inbox','global']) on($(id),'click', () => ctx.showActivity());
   on($('transcript'),'scroll',trackRead);
   on(window,'blur',() => { presence(); trackRead(); });
   on(window,'focus',() => { presence(); trackRead(); scheduleRefresh(); });
   on(document,'visibilitychange',() => { presence(); if (!document.hidden) scheduleRefresh(); });
-  on(window,'hashchange',() => { const {session,message} = deepLink(); if (session) ctx.open(session,message).catch(report); });
+  on(window,'hashchange',restoreLocation);
   on(window,'offline',() => { state.online = false; ctx.publish('connection'); });
   on(window,'online',async () => {
     try {
@@ -519,12 +566,15 @@ async function connect(origin, token) {
       } catch { notify('Could not save the server address.', true); }
     }
     host?.remember?.({origin:ctx.api.origin, token});
-    if (session) await ctx.open(session,message).catch(report);
+    if (session || (browser && location.hash === '#new')) await ctx.open(session,message,'restore').catch(report);
     for (const action of pending.splice(0)) await dispatch(action).catch(report);
   } catch (error) {
     shutdown?.();
     connecting?.close();
     restoreForRetry();
+    if (browser && $('origin').value.trim() === origin && (error.status === 0 || error.status >= 500)) {
+      $('key').value = token;
+    }
     $('problem').textContent = problem || ([401, 403, 404, 503].includes(error.status) ? error.message :
       'Unable to connect. Check the server address, access token and Hermes Clients plugin permissions.');
   } finally {

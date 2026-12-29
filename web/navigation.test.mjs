@@ -190,6 +190,17 @@ async function exercise(nav, sessions) {
   check(opened[0] === 'pinned', 'open conversation');
   check(root.querySelectorAll('.nav-unread').length === 1, 'one unread conversation');
   const pinned = find('a[title=pinned]');
+  for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey']) {
+    opened = null;
+    let intercepted;
+    // Observe the handler before stopping the browser's own navigation in this fixture.
+    root.addEventListener('click', event => {
+      intercepted = event.defaultPrevented;
+      event.preventDefault();
+    }, {once:true});
+    pinned.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, [modifier]:true}));
+    check(intercepted === false && !opened, `browser handles ${modifier} on chat links`);
+  }
   const field = label => find('[aria-label="' + label + '"]');
   const key = (el, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent('keydown',
     {key, shiftKey, bubbles:true, cancelable:true}));
@@ -221,11 +232,15 @@ async function exercise(nav, sessions) {
   touch('pointerdown');
   await wait(600);
   touch('pointerup');
+  // Chrome light-dismisses the popover before the synthetic click reaches the link.
+  const release = () => pinned.dispatchEvent(new TouchEvent('touchend', {bubbles:true, cancelable:true}));
+  check(!release(), 'suppress the click that dismisses the menu on release');
   pinned.click();
   check(!opened && find('[role=menu]:popover-open'), 'long press opens menu without navigating');
   key(document.activeElement, 'Escape');
   touch('pointerdown');
   touch('pointerup');
+  check(release(), 'allow a regular tap');
   pinned.click();
   check(opened?.[0] === 'pinned', 'a subsequent tap opens the chat');
   key(pinned, 'F10', true);

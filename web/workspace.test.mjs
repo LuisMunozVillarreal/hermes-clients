@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { chromium } from '../tests/browser/driver.mjs';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
 
 test('selecting Conversations goes straight to the full client in the current tab', () => {
@@ -26,8 +23,7 @@ test('selecting Conversations goes straight to the full client in the current ta
 test('plugin workspace loads nested assets and the browser sends its Webapp cookie and Origin', async t => {
   const plugin = '/api/plugins/hermes-clients';
   const ui = plugin + '/ui/';
-  const profile = mkdtempSync(join(tmpdir(), 'clients-login-'));
-  t.after(() => rmSync(profile, {recursive:true, force:true}));
+
   const requests = [];
   const server = createServer((req, res) => {
     if (req.url.startsWith(plugin + '/v1/')) {
@@ -87,7 +83,8 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
             check(!audible(21000), 'chime ends');
           }
           document.body.textContent = 'passed';
-        } catch (error) { document.body.textContent = error.message; }`);
+        } catch (error) { document.body.textContent = error.message; }
+        finally { document.body.dataset.finished = 'true'; }`);
     } else if (/^(?:[a-z]+|vendor\/markdown)\.(?:js|css)$/.test(name)) {
       res.setHeader('Content-Type', name.endsWith('.js') ? 'text/javascript' : 'text/css');
       res.end(readFileSync(new URL(name, import.meta.url)));
@@ -97,11 +94,14 @@ test('plugin workspace loads nested assets and the browser sends its Webapp cook
   t.after(() => server.close());
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const {stdout} = await promisify(execFile)(process.env.CHROME_BIN || 'google-chrome', [
-    '--headless', '--disable-background-networking', '--user-data-dir=' + profile,
-    '--dump-dom', '--virtual-time-budget=5000', origin + ui + 'workspace.html',
-  ], {timeout:20000});
-  assert.equal(stdout.match(/<body>([^<]*)/)?.[1], 'passed');
+  // A virtual-time DOM dump can finish before offline audio rendering does.
+  const executablePath = [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, process.env.CHROME_BIN,
+    '/usr/bin/google-chrome', '/usr/bin/chromium', chromium.executablePath()].find(path => path && existsSync(path));
+  const browser = await chromium.launch({executablePath});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(origin + ui + 'workspace.html');
+  assert.equal(await page.locator('body[data-finished]').textContent({timeout:20000}), 'passed');
   assert.deepEqual(requests.map(([path]) => path), [plugin + '/v1/hello', plugin + '/v1/presence']);
   for (const [, headers] of requests) {
     assert.equal(headers.cookie, 'test=browser');
