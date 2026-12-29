@@ -72,6 +72,7 @@ class MainActivityModernUiTest {
                 assertTrue(bar.isShown && !bar.isIndeterminate)
                 assertEquals(5, bar.max)
                 assertEquals(2, bar.progress)
+                assertEquals(0, bar.trackStopIndicatorSize)
 
                 status.stage("READING")
                 main.idle()
