@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { chromium } from '../tests/browser/driver.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 // Run the module in a throwaway Chromium profile. No service, account or Node DOM shim.
 function browser(name, exercise, flags = []) {
-  test(name, t => {
+  test(name, { timeout: 20000 }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'clients-transcript-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -40,16 +39,17 @@ function browser(name, exercise, flags = []) {
         check(found, 'Missing button: ' + label);
         return found;
       };
-      try {
-        await (${exercise})();
-        document.body.textContent = 'passed';
-      } catch (error) { document.body.textContent = 'Failed: ' + error.message; }
+      window.exercise = ${exercise};
     </script>`);
-    const html = execFileSync(process.env.CHROME_BIN || 'google-chrome', [
-      '--headless', '--disable-background-networking', ...flags, `--user-data-dir=${join(dir,'profile')}`,
-      '--dump-dom', '--virtual-time-budget=2000', pathToFileURL(page).href + '?view=test',
-    ], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
-    assert.equal(html.match(/<body>([^<]*)/s)?.[1], 'passed');
+    // A virtual-time DOM dump can finish before Chromium decodes the audio.
+    const instance = await chromium.launch({
+      executablePath: process.env.CHROME_BIN || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '/usr/bin/google-chrome',
+      args: flags,
+    });
+    t.after(() => instance.close());
+    const tab = await instance.newPage();
+    await tab.goto(pathToFileURL(page).href + '?view=test');
+    await tab.evaluate(() => window.exercise());
   });
 }
 
