@@ -3,7 +3,8 @@ import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 const origin = process.env.WEBAPP;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-const browser = await chromium.launch({ executablePath: process.env.CHROME });
+const browser = await chromium.launch({ executablePath: process.env.CHROME,
+  args:['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const errors = [];
 async function client(width) {
   const page = await browser.newPage({viewport:{width,height:800}});
@@ -59,6 +60,16 @@ try {
   assert.equal(await desktop.locator('.act-suggestions button').first().getAttribute('data-name', {timeout:2500}), '/schedule');
   await desktop.press('#compose textarea', 'Enter');
   await desktop.locator('#compose input[type=datetime-local]').waitFor({timeout:2500});
+  await desktop.fill('#compose input[type=datetime-local]', '2020-01-01T12:00');
+  await desktop.fill('#compose textarea', 'This must not send');
+  await desktop.click('#compose .compose-primary');
+  const notice = desktop.locator('#notice.error');
+  await notice.waitFor({timeout:3000});
+  assert.match(await notice.innerText(), /future time/);
+  const rect = await notice.boundingBox();
+  assert.ok(rect.y + rect.height < (await desktop.locator('#compose').boundingBox()).y,
+    'The error should not cover any composer controls');
+  await desktop.fill('#compose textarea', '');
   await desktop.getByRole('button', {name:'Clear time'}).click();
   await desktop.click('#settings');
   const silence = desktop.locator('#voice-silence');
@@ -101,6 +112,18 @@ try {
   assert.notEqual(desktop.url(), mobile.url());
   await mobile.click('#back');
   await mobile.locator('.nav-row a').filter({hasText:'new conversation'}).first().waitFor();
+  const mic = desktop.locator('.compose-mic');
+  await mic.click();
+  await desktop.locator('.compose-recording time').filter({hasText:/[1-9]/}).waitFor({timeout:5000});
+  const upload = desktop.waitForResponse(r => r.url().includes('/v1/files?') && r.request().method() === 'POST', {timeout:5000});
+  await mic.click();
+  assert.equal((await upload).status(), 200);
+  await desktop.locator('#transcript').getByText('Received voice check', {exact:true}).first().waitFor({timeout:8000});
+  const completed = desktop.getByRole('img', {name:'Hermes completed your request'});
+  await completed.nth(1).waitFor({timeout:5000});
+  assert.deepEqual(await completed.allTextContents(), ['✅', '✅']);
+  await desktop.getByRole('button', {name:'Play audio'}).click({timeout:3000});
+  await desktop.waitForFunction(() => document.querySelector('#transcript audio')?.readyState >= 1, null, {timeout:3000});
   await desktop.click('#reload');
   await desktop.click('#inbox');
   await desktop.locator('dialog[open]').first().waitFor();

@@ -68,13 +68,27 @@ async def exercise():
     seed_messages(db, original, {'role': 'user', 'content': 'Which path?'},
                   {'role': 'assistant', 'content': 'The **coastal route**.'})
     calls = []
+    recordings = []
+
+    def transcribe(path):
+        data = Path(path).read_bytes()
+        assert data.startswith(b'\x1aE\xdf\xa3') and b'OpusHead' in data
+        recordings.append(len(data))
+        return {'success': True, 'transcript': 'voice check'}
+
+    patch('speech.transcription.transcriber.transcribe_audio', transcribe).start()
 
     async def turn(authority, ref, row):
         prompt = row['payload']['text']
+        if prompt == 'voice check':
+            types = row['payload']['attachments_v1']['media_types']
+            assert len(types) == 1 and types[0].startswith('audio/'), types
         calls.append((ref.session_id, prompt))
         answer = 'Received ' + prompt
         authority.publish_execution(ref.session_id, row['generation'], 'message.delta', {'text': answer})
-        seed_messages(db, ref.session_id, {'role': 'user', 'content': prompt},
+        seed_messages(db, ref.session_id, {'role': 'user', 'content': prompt,
+                                           'platform_message_id': row['admission_id'],
+                                           'display_metadata': {'submission_id': row['request_id']}},
                       {'role': 'assistant', 'content': answer})
         return answer
 
@@ -132,10 +146,11 @@ async def exercise():
         browser = await asyncio.create_subprocess_exec(os.environ['NODE'], str(APP/'rich-build/workspace-smoke.mjs'),
             env={**{k: os.environ[k] for k in ('HOME', 'TMPDIR', 'PATH', 'CHROME')}, 'WEBAPP': origin})
         assert await browser.wait() == 0, calls
-        assert len(calls) == 2 and calls[0] == (original, 'continue here'), calls
+        assert len(calls) == 3 and calls[0] == (original, 'continue here'), calls
         assert calls[1][0] != original and calls[1][1] == 'new conversation', calls
+        assert len(recordings) == 1 and calls[2] == (calls[1][0], 'voice check'), calls
         assert owner.register(source).session_id == original
-        print('Verified plugin discovery, Webapp cookies and both native origins; one resume and one new admission.')
+        print('Verified plugin discovery, Webapp cookies and both native origins; one resume, one new chat and one recorded voice submission with stub STT.')
     finally:
         dashboard.should_exit = True
         await task

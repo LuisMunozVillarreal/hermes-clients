@@ -125,6 +125,16 @@ def _message(record, scrub):
     return message
 
 
+def _acknowledge(message, admission):
+    # Execution receipts, not delivery confirmations or Discord reactions.
+    if admission.status == "queued" and admission.outcome is None:
+        message["acknowledgement"] = "queued"
+    elif admission.status == "started" and admission.outcome is None:
+        message["acknowledgement"] = "processing"
+    elif admission.status == "terminal" and admission.outcome in ("completed", "failed"):
+        message["acknowledgement"] = admission.outcome
+
+
 def _validate_session(session):
     if (
         not isinstance(session, str)
@@ -469,26 +479,41 @@ class History:
             "reactions": {},
         }
 
-    async def _gateway_message(self, row, message):
+    async def _gateway_message(self, owner, row, message):
+        from gateway.session_operator import is_viewer_input
         from .media import Media
 
-        # Native gateway admission uses the provider message ID as request ID.
-        # Bind to the original row's session, not the requested lineage tip.
-        request = str(row.platform_message_id)
+        # Native Discord rows carry a provider ID (the request ID). For
+        # prompt.submit, even on a Discord route, session_ingress instead
+        # writes the admission ID (uuid4().hex). Check the client stamp too
+        # when present. Never use a client-chosen ID alone as provenance.
+        inbound = str(row.platform_message_id)
+        submission = (row.display_metadata or {}).get("submission_id")
+        if submission is not None and not isinstance(submission, str):
+            return []
+        viewer = submission is not None or re.fullmatch(r"[0-9a-f]{32}", inbound)
+        # SessionAuthority.logical_owner is this compression root, not the
+        # tip or any other generation grouped under the same Discord thread.
         records = await self._store.aio.call(
-            self._store.admissions.match, session_id=row.session_id, request_id=request,
+            self._store.admissions.match, session_id=owner, request_id=submission if viewer else inbound,
+            admission_id=inbound if viewer else None,
         )
-        if len(records) != 1:
+        if len(records) != 1 or records[0].target_session_id != owner:
             return []
         record = records[0]
-        if record.target_session_id != row.session_id or not record.principal_id.startswith("messaging:"):
+        if viewer:
+            if is_viewer_input({"request_id": record.request_id, "payload": record.payload}):
+                _acknowledge(message, record)
+            return []
+        if not record.principal_id.startswith("messaging:"):
             return []
         envelope = record.payload.get("native_text_v1")
-        if not isinstance(envelope, dict):
+        if not isinstance(envelope, dict) or "automation" in envelope:
             return []
         event = envelope.get("event")
-        if not isinstance(event, dict) or str(event.get("message_id")) != request:
+        if not isinstance(event, dict) or str(event.get("message_id") or "") != inbound:
             return []
+        _acknowledge(message, record)
         source = envelope.get("source")
         speaker = source.get("user_name") if isinstance(source, dict) else None
         if isinstance(speaker, str) and speaker:
@@ -541,7 +566,7 @@ class History:
                 if not message:
                     continue
                 if with_media and message["role"] == "user" and row.platform_message_id:
-                    if files := await self._gateway_message(row, message):
+                    if files := await self._gateway_message(chat.roots[index], row, message):
                         message["files"] = files
                 messages.append(message)
             token = cursor.encode() if cursor else None

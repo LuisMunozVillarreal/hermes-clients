@@ -41,14 +41,20 @@ const dock = `<div class="composer-dock">
   <div class="compose-help" role="status" hidden></div>
   <div class="compose-row compose-recording" hidden>
     <span role="status"></span><time></time><canvas width="240" height="48" aria-hidden="true"></canvas>
+    <button type="button" class="compose-pause">Pause</button>
     <button type="button" class="compose-now">Send now</button>
     <button type="button" class="compose-cancel">Cancel</button>
   </div>
   <div class="compose-row compose-main">
     <input type="file" multiple hidden>
     ${icon('Attach files', 'M21 11l-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6', 'compose-add')}
+    <select class="compose-mode" aria-label="When busy" title="How to send the next message when this chat is busy" disabled>
+      <option value="queue">Queue</option>
+      <option value="steer">Steer</option>
+      <option value="interrupt">Interrupt</option>
+    </select>
     <textarea rows="1" placeholder="Message" aria-label="Message"></textarea>
-    ${icon('Hold to record', 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6', 'compose-mic')}
+    ${icon('Record voice message', 'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6', 'compose-mic')}
     ${icon('Send', 'M12 20V4M5 11l7-7 7 7', 'compose-primary')}
   </div>
 </div>`;
@@ -59,13 +65,13 @@ export function mountComposer(root, ctx) {
   root.innerHTML = dock;
   const $ = selector => root.querySelector(selector);
   const input = $('textarea'), help = $('.compose-help');
-  let mode = 'queue';
+  const mode = $('.compose-mode');
+  mode.onchange = controls;
   const when = $('[type=datetime-local]'), picker = $('[type=file]'), send = $('.compose-primary');
   const details = $('details'), status = $('.compose-status'), chips = $('.compose-chips');
   const storageError = () => {
     if (disposed) return;
-    status.dataset.error = 'storage';
-    status.textContent = 'Local storage failed. Check the outbox before resending.';
+    ctx.notify('Local storage failed. Check the outbox before resending.', true);
   };
   let disposed = false, box, current, activeId, recording;
   const ready = openOutbox(ctx.identity ?? ctx.state.identity).then(store => {
@@ -80,14 +86,13 @@ export function mountComposer(root, ctx) {
     $('.compose-add').disabled = $('.compose-mic').disabled = !!disabled;
     send.disabled = !!disabled || !!recording || !(input.value.trim() || current.draft.files.length);
     const busy = ctx.state.activity.sessions[current.id]?.running;
-    if (!busy) mode = 'queue';
-    help.hidden = input.value === '/' ? !!ctx.palette : mode === 'queue';
-    help.textContent = input.value === '/'
-      ? '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '')
-      : `Next message: /${mode}`;
-    if (box && !status.dataset.error) status.textContent = locked() ? 'This chat is read-only.'
+    mode.disabled = !!disabled || !busy;
+    if (!busy) mode.value = 'queue';
+    help.hidden = input.value !== '/' || !!ctx.palette;
+    help.textContent = '/quickvoice · /schedule' + (busy ? ' · /queue · /steer · /interrupt' : '');
+    if (box) status.textContent = locked() ? 'This chat is read-only.'
       : !ctx.state.online ? 'Offline. Messages will wait in the outbox.' : '';
-    send.title = busy ? mode : 'Send';
+    send.title = busy ? mode.value : 'Send';
   }
 
   function renderDraft() {
@@ -125,7 +130,7 @@ export function mountComposer(root, ctx) {
   function switchChat() {
     recording?.stop('cancel');
     const target = current = { id: session() };
-    mode = 'queue';
+    mode.value = 'queue';
     renderDraft();
     target.loaded = ready.then(async () => {
       if (disposed || current !== target || !box) return;
@@ -183,8 +188,7 @@ export function mountComposer(root, ctx) {
     if (disposed) return;
     const list = details.querySelector('.compose-list');
     list.replaceChildren();
-    details.hidden = !items.length;
-    let review = false;
+    let waiting = false, review = false;
     for (const item of items) {
       const row = document.createElement('div');
       row.className = 'compose-row';
@@ -211,9 +215,14 @@ export function mountComposer(root, ctx) {
         });
         row.append(retry);
       }
-      if (!busy) row.append(button('Discard', () => resolve('discard')));
+      if (!busy) {
+        waiting = true;
+        row.append(button('Discard', () => resolve('discard')));
+      }
       list.append(row);
     }
+    // A single in-flight online delivery needs no outbox controls.
+    details.hidden = !items.length || (ctx.state.online && !waiting);
     $('summary').textContent = `Outbox (${items.length})${review ? ' · Review needed' : ''}`;
   }
   ctx.flush = async () => {
@@ -224,7 +233,7 @@ export function mountComposer(root, ctx) {
     if (disposed) return;
     await box.flush(ctx, refreshOutbox, (receipt, item) => {
       if (disposed) return;
-      if (!receipt.warning) ctx.notify(({ queued: 'Queued', scheduled: 'Scheduled' })[receipt.status] ?? 'Sent');
+      if (!receipt.warning && receipt.status === 'scheduled') ctx.notify('Scheduled');
       if (item.files.some(file => file.voice)) {
         Promise.resolve().then(() => ctx.onVoiceSent?.()).catch(() => {
           if (!disposed) ctx.notify('Voice accepted. Device notification failed.', true);
@@ -238,7 +247,7 @@ export function mountComposer(root, ctx) {
     const { draft, id } = target;
     const text = draft.text.trim();
     const local = /^\/(quickvoice|schedule|queue|steer|interrupt)(?:\s+([\s\S]*))?$/.exec(text);
-    let outgoing = draft, delivery = mode;
+    let outgoing = draft, delivery = mode.value;
     if (local) {
       const [, name, message = ''] = local;
       if (name === 'schedule' || name === 'quickvoice') {
@@ -251,7 +260,7 @@ export function mountComposer(root, ctx) {
       }
       if (!ctx.state.activity.sessions[id]?.running) return ctx.notify('This chat is not busy.', true);
       if (!message) {
-        mode = name;
+        mode.value = name;
         draft.text = '';
         renderDraft();
         save();
@@ -281,9 +290,8 @@ export function mountComposer(root, ctx) {
         if (current === target) await box.save(id, null);
       }
       if (current === target && !disposed) {
-        delete status.dataset.error;
         target.draft = blank();
-        mode = 'queue';
+        mode.value = 'queue';
         renderDraft();
       }
       ctx.flush();
@@ -306,12 +314,12 @@ export function mountComposer(root, ctx) {
   const mic = $('.compose-mic'), meter = $('.compose-recording');
   const modelPicker = document.getElementById('model-effort');
   if (modelPicker) mic.before(modelPicker);
-  ctx.quickVoice = () => startRecording(true);
-  async function startRecording(auto = false) {
+  ctx.quickVoice = () => startRecording('quick');
+  async function startRecording(source) {
     if (disposed || recording || locked() || current.pending) return;
     const target = current;
     let delay = 0;
-    if (auto) {
+    if (source === 'quick') {
       await ready;
       if (disposed || current !== target || recording || !box) return;
       let seconds;
@@ -323,7 +331,7 @@ export function mountComposer(root, ctx) {
     const note = capture(meter, delay, async (outcome, file) => {
       if (disposed || recording !== note) return;
       recording = null;
-      mic.setAttribute('aria-pressed', 'false');
+      mic.setAttribute('aria-label', mic.title = 'Record voice message');
       controls();
       if (outcome === 'error') return ctx.notify('Could not record. Check microphone permission.', true);
       if (!file || current !== target || locked()) return;
@@ -331,35 +339,33 @@ export function mountComposer(root, ctx) {
       await ready;
       if (disposed || !box || current !== target) return;
       try {
-        // Voice shortcuts never implicitly submit another draft, reply or upload.
-        await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, mode, undefined, false);
+        // Sending a recording must not submit or clear the existing draft.
+        const delivery = mode.value;
+        mode.value = 'queue';
+        controls();
+        await box.enqueue(target.id, { text: '', files: [{ file, voice: true }] }, delivery, undefined, false);
         if (!disposed) ctx.flush();
       } catch { storageError(); }
     });
+    note.source = source;
     recording = note;
-    mic.setAttribute('aria-pressed', 'true');
+    mic.setAttribute('aria-label', mic.title = 'Send voice message');
     controls();
     await note.start();
   }
-  ctx.record = async start => start ? startRecording() : recording?.stop('stage');
-  $('.compose-now').onclick = () => recording?.stop('send');
+  ctx.record = async start => {
+    if (start) return startRecording('shortcut');
+    if (recording?.source === 'shortcut') recording.stop('stage');
+  };
+  const sendNow = $('.compose-now');
+  const sendRecording = () => { if (!sendNow.disabled) recording?.stop('send'); };
+  sendNow.onclick = sendRecording;
   const cancel = () => recording?.stop('cancel');
   $('.compose-cancel').onclick = cancel;
-  mic.oncontextmenu = event => event.preventDefault();
-  mic.onpointerdown = event => {
-    if (!event.isPrimary || event.button !== 0 || recording) return;
-    mic.setPointerCapture(event.pointerId);
-    ctx.record(true);
-  };
-  mic.onpointerup = event => { if (mic.hasPointerCapture(event.pointerId)) ctx.record(false); };
-  mic.onpointercancel = mic.onlostpointercapture = cancel;
+  mic.onclick = () => recording ? sendRecording() : startRecording('click');
   mic.onkeydown = event => {
-    if (event.key === ' ' || event.key === 'Enter') {
-      event.preventDefault();
-      if (!event.repeat) ctx.record(true);
-    }
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
   };
-  mic.onkeyup = event => { if (event.key === ' ' || event.key === 'Enter') ctx.record(false); };
   listen('keydown', event => { if (event.key === 'Escape') cancel(); });
   const interrupted = () => recording?.stop('stage');
   window.addEventListener('pagehide', interrupted, { signal: events.signal });
@@ -391,7 +397,7 @@ export function mountComposer(root, ctx) {
 function capture(meter, delay, complete) {
   const label = meter.querySelector('span'), time = meter.querySelector('time');
   const canvas = meter.querySelector('canvas'), pen = canvas.getContext('2d');
-  const sendNow = meter.querySelector('.compose-now');
+  const sendNow = meter.querySelector('.compose-now'), pause = meter.querySelector('.compose-pause');
   const chunks = [];
   let stream, recorder, context, timer, outcome;
   function release() {
@@ -402,6 +408,7 @@ function capture(meter, delay, complete) {
   }
   function finish() {
     release();
+    pause.onclick = null;
     meter.hidden = true;
     if (outcome === 'cancel') return complete('cancel');
     if (!chunks.length) return complete('error');
@@ -419,7 +426,8 @@ function capture(meter, delay, complete) {
   }
   async function start() {
     meter.hidden = false;
-    sendNow.disabled = true;
+    pause.disabled = sendNow.disabled = true;
+    pause.textContent = 'Pause';
     label.textContent = 'Starting microphone…';
     time.textContent = '';
     pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -437,12 +445,29 @@ function capture(meter, delay, complete) {
       recorder.onerror = () => stop('error');
       recorder.onstop = finish;
       recorder.start(1000);
-      const startTime = performance.now();
-      const shouldSend = speechGate(delay);
-      label.textContent = delay ? `Auto-send after ${delay} s of silence` : 'Recording';
-      sendNow.disabled = false;
+      let startTime = performance.now(), pausedAt;
+      let shouldSend = speechGate(delay);
+      const recordingLabel = delay ? `Auto-send after ${delay} s of silence` : 'Recording';
+      label.textContent = recordingLabel;
+      pause.disabled = sendNow.disabled = false;
+      pause.onclick = () => {
+        if (outcome || recorder.state === 'inactive') return;
+        if (recorder.state === 'recording') {
+          recorder.pause();
+          pausedAt = performance.now();
+          label.textContent = 'Paused';
+          pause.textContent = 'Resume';
+        } else {
+          recorder.resume();
+          startTime += performance.now() - pausedAt;
+          shouldSend = speechGate(delay);
+          label.textContent = recordingLabel;
+          pause.textContent = 'Pause';
+        }
+      };
       pen.fillStyle = getComputedStyle(canvas).color;
       timer = setInterval(() => {
+        if (recorder.state !== 'recording') return;
         const elapsed = performance.now() - startTime;
         const seconds = Math.floor(elapsed / 1000);
         time.textContent = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');

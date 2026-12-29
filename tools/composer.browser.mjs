@@ -240,11 +240,15 @@ test('the activity picker stays beside the mic across composer remounts', async 
   assert.equal(await page.getByLabel('Reasoning level').inputValue(), 'high');
 });
 
-test('busy composer shows only attach, Message, mic and send, with local help on slash', async t => {
+test('busy composer offers a compact delivery selector after Attach and local help on slash', async t => {
   const page = await mounted(t);
   await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
   assert.deepEqual(await page.locator('#compose :is(button,textarea,select):visible').evaluateAll(
-    els => els.map(el => el.placeholder || el.getAttribute('aria-label'))), ['Attach files', 'Message', 'Hold to record', 'Send']);
+    els => els.map(el => el.placeholder || el.getAttribute('aria-label'))), ['Attach files', 'When busy', 'Message', 'Record voice message', 'Send']);
+  const mode = page.locator('.compose-add + select');
+  assert.equal(await mode.inputValue(), 'queue');
+  assert.deepEqual(await mode.locator('option').allTextContents(), ['Queue', 'Steer', 'Interrupt']);
+  assert.ok((await mode.boundingBox()).width < 100);
   await page.getByPlaceholder('Message').fill('/');
   const help = await page.locator('#compose').innerText();
   for (const name of ['/schedule', '/quickvoice', '/queue', '/steer', '/interrupt']) assert.ok(help.includes(name));
@@ -304,15 +308,13 @@ test('slash actions never enter the chat queue, even offline', async t => {
   await page.waitForFunction(() => !document.querySelector('textarea').value);
   assert.deepEqual(await page.evaluate(() => [actions, calls]), [[{ session: 'a', action: 'command', text: '/model something' }], []]);
 });
-test('hold releases to a draft, Cancel discards, and Send now sends only the new recording', async t => {
+test('global shortcut stages on release, Cancel discards, and Send now sends only the new recording', async t => {
   const page = await mounted(t);
-  const mic = page.getByRole('button', { name: 'Hold to record' });
   await page.locator('textarea').fill('private draft');
   await page.evaluate(() => { ctx.state.online = true; emit('connection'); });
-  await mic.hover();
-  await page.mouse.down();
+  await page.evaluate(() => ctx.record(true));
   await page.waitForFunction(() => document.querySelector('time')?.textContent === '00:01');
-  await page.mouse.up();
+  await page.evaluate(() => ctx.record(false));
   await page.getByText(/voice-.*webm/).first().waitFor();
   assert.deepEqual(await page.evaluate(() => uploads), []);
   await page.evaluate(() => ctx.record(true));
@@ -328,6 +330,104 @@ test('hold releases to a draft, Cancel discards, and Send now sends only the new
   assert.equal(sent[0].text, '');
   assert.equal(await page.locator('textarea').inputValue(), 'private draft');
   assert.equal(await page.getByText(/voice-.*webm/).count(), 1);
+});
+test('mic clicks record then send one voice note without touching the draft', async t => {
+  const page = await mounted(t);
+  await page.evaluate(async () => {
+    ctx.state.online = true;
+    emit('connection');
+    await ctx.compose('personal draft');
+    await ctx.reply({ id: 'private' });
+    await ctx.attach(new File(['draft'], 'local.txt'));
+  });
+  const mode = page.getByRole('combobox', { name: 'When busy' });
+  await mode.selectOption('interrupt');
+  const mic = page.locator('.compose-mic');
+  await mic.click();
+  await page.getByText('Recording', { exact: true }).waitFor({ timeout: 2000 });
+  await page.evaluate(() => ctx.record(false)); // A stray shortcut release must not stage this note.
+  await page.waitForFunction(() => document.querySelector('time').textContent === '00:01');
+  assert.deepEqual(await page.evaluate(() => [calls, uploads]), [[], []]);
+  await page.getByRole('button', { name: 'Send voice message' }).click();
+  await page.waitForFunction(() => window.voiceSent);
+  await page.evaluate(() => ctx.flush());
+  const [sent, files] = await page.evaluate(() => [calls, uploads]);
+  assert.equal(files.length, 1);
+  assert.ok(files[0][1] > 100 && files[0][2]);
+  assert.deepEqual(sent, [{ requestId: sent[0].requestId, session: 'a', mode: 'interrupt', text: '', files: [files[0][0]] }]);
+  assert.equal(await mode.inputValue(), 'queue');
+  await page.evaluate(() => { cleanup(); mount(); });
+  await page.getByText('local.txt').waitFor();
+  assert.equal(await page.locator('textarea').inputValue(), 'personal draft');
+  assert.equal(await page.getByText('Reply to private').count(), 1);
+});
+test('keyboard controls pause, resume and cancel the live recorder', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => {
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (...args) {
+      window.recorder = this;
+      return start.apply(this, args);
+    };
+    ctx.state.online = true;
+    emit('connection');
+  });
+  await page.getByRole('button', { name: 'Record voice message' }).press('Space');
+  await page.getByText('Recording', { exact: true }).waitFor();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  assert.ok(await pause.isVisible());
+  await pause.press('Enter');
+  assert.equal(await page.evaluate(() => recorder.state), 'paused');
+  await page.getByText('Paused', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Resume' }).press('Space');
+  assert.equal(await page.evaluate(() => recorder.state), 'recording');
+  await page.waitForFunction(() => document.querySelector('time').textContent === '00:01');
+  await pause.press('Space');
+  await page.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await page.getByRole('button', { name: 'Record voice message' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [recorder.state, recorder.stream.getTracks()[0].readyState, calls, uploads]),
+    ['inactive', 'ended', [], []]);
+  assert.equal(await page.locator('.compose-chip').count(), 0);
+});
+test('busy delivery applies once, follows slash actions and resets on chat or activity change', async t => {
+  const page = await mounted(t);
+  const mode = page.getByRole('combobox', { name: 'When busy' });
+  assert.ok(await mode.isVisible());
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    ctx.state.activity.sessions.b = { running: true };
+    emit('connection');
+  });
+  const input = page.locator('textarea');
+  async function submit(text) {
+    await input.fill(text);
+    await input.press('Enter');
+    await page.waitForSelector('textarea:enabled');
+  }
+  await mode.selectOption('steer');
+  await submit('adjust');
+  assert.equal(await mode.inputValue(), 'queue');
+  await submit('/interrupt');
+  assert.equal(await mode.inputValue(), 'interrupt');
+  await page.evaluate(() => chat('b'));
+  await submit('other chat');
+  await mode.selectOption('interrupt');
+  await page.evaluate(() => { ctx.state.activity.sessions.b.running = false; emit('activity'); });
+  assert.ok(await mode.isVisible());
+  assert.ok(await mode.isDisabled());
+  assert.match(await mode.getAttribute('title'), /when .*busy/i);
+  const attach = await page.locator('.compose-add').boundingBox();
+  const idle = await mode.boundingBox();
+  assert.ok(idle.x >= attach.x + attach.width && Math.abs(idle.y - attach.y) < 1);
+  await page.evaluate(() => { ctx.state.activity.sessions.b.running = true; emit('activity'); });
+  assert.equal(await mode.inputValue(), 'queue');
+  await mode.selectOption('interrupt');
+  await submit('stop');
+  await submit('/steer refocus');
+  await page.evaluate(() => ctx.flush());
+  assert.deepEqual(await page.evaluate(() => calls.map(c => [c.session, c.mode, c.text])), [
+    ['a', 'steer', 'adjust'], ['b', 'queue', 'other chat'], ['b', 'interrupt', 'stop'], ['b', 'steer', 'refocus'],
+  ]);
 });
 test('an interrupted recording returns as an unsent draft, never an automatic send', async t => {
   const page = await mounted(t);
@@ -372,10 +472,53 @@ test('quick voice waits through silence, detects sound then sends once after the
   assert.deepEqual(await page.evaluate(() => [haptics.length, calls.length, uploads.length,
     sink.stream.getTracks()[0].readyState]), [1, 1, 1, 'ended']);
 });
-test('failed storage leaves draft intact and a persistent visible warning; nothing is sent', async t => {
+test('ordinary receipts are silent and scheduled delivery still notifies unless the session warned', async t => {
+  const page = await mounted(t);
+  await page.evaluate(() => {
+    ctx.state.online = true;
+    ctx.send = async payload => {
+      calls.push(payload);
+      return payload.text === 'warn' ? { status: 'scheduled', warning: 'Already notified' } : { status: payload.text };
+    };
+    emit('connection');
+  });
+  const input = page.locator('textarea');
+  for (const status of ['queued', 'accepted', 'completed', 'scheduled', 'warn']) {
+    await input.fill(status);
+    await input.press('Enter');
+    await page.waitForSelector('textarea:enabled');
+  }
+  await page.evaluate(() => ctx.flush());
+  assert.deepEqual(await page.evaluate(() => [calls.length, notices]), [5, ['Scheduled']]);
+});
+test('normal online uploads and sends never reveal the outbox, failures still need review', async t => {
+  const page = await mounted(t);
+  const input = page.locator('textarea');
+  await page.evaluate(async () => {
+    ctx.state.online = true;
+    await ctx.flush();
+    window.revealed = false;
+    const details = document.querySelector('#compose details');
+    new MutationObserver(() => { if (!details.hidden) window.revealed = true; })
+      .observe(details, { attributes: true, attributeFilter: ['hidden'] });
+    await ctx.attach(new File(['data'], 'file.txt'));
+  });
+  await input.fill('ordinary');
+  await input.press('Enter');
+  await page.waitForSelector('textarea:enabled');
+  await page.evaluate(() => ctx.flush());
+  assert.deepEqual(await page.evaluate(() => [uploads.length, calls.length, revealed]), [1, 1, false]);
+  await page.evaluate(() => { ctx.send = async () => { throw new Error('rejected'); }; });
+  await input.fill('failed message');
+  await input.press('Enter');
+  await page.getByText(/Review needed/).click();
+  await page.getByText(/failed · failed message/).waitFor();
+});
+test('failed storage notifies outside the dock and leaves the draft unsent', async t => {
   const page = await mounted(t);
   await page.locator('textarea').fill('keep me');
   await page.evaluate(() => {
+    ctx.notify = (text, error) => notices.push([text, error]);
     IDBObjectStore.prototype.add = () => { throw new DOMException('test', 'QuotaExceededError'); };
     ctx.state.online = true;
     emit('connection');
@@ -383,7 +526,8 @@ test('failed storage leaves draft intact and a persistent visible warning; nothi
   await page.locator('textarea').press('Enter');
   await page.waitForSelector('textarea:enabled');
   await page.evaluate(() => emit('activity'));
-  assert.match(await page.locator('.compose-status').innerText(), /storage/i);
+  assert.deepEqual(await page.evaluate(() => notices), [['Local storage failed. Check the outbox before resending.', true]]);
+  assert.doesNotMatch(await page.locator('#compose').innerText(), /storage/i);
   assert.equal(await page.locator('textarea').inputValue(), 'keep me');
   assert.deepEqual(await page.evaluate(() => calls), []);
 });

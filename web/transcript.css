@@ -142,6 +142,17 @@
   align-items: center;
   margin-top: .35rem;
 }
+#transcript .turn-acknowledgement {
+  display: inline-block;
+  margin-top: .25rem;
+  padding: .1rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--soft);
+  font-size: .875rem;
+  line-height: 1.3;
+  vertical-align: middle;
+}
 #transcript .turn-reacted { padding-inline: .3rem; }
 #transcript .turn-reacted:empty { display: none; }
 #transcript .turn-selection {
