@@ -19,11 +19,11 @@ class ShardTests(unittest.TestCase):
             adb.assert_not_called()
 
     def test_journeys_installs_and_evidence_by_shard(self):
-        setup = ['01-configuration', '02-upgrade', '03-connection']
+        setup = ['01-configuration', '02-upgrade', '03-connection', '03-rejection']
         sync = ['04-sync', '05-cancellation', '06-resume', '06-persistence']
         probe = ['07-recording-failure']
         for shard, expected in [(None, setup + sync + probe), ('setup', setup),
-                                ('sync', ['01-bootstrap'] + sync), ('probe', probe)]:
+                                ('sync', ['01-bootstrap'] + sync), ('probe', probe + list(acceptance.vpn.JOURNEYS))]:
             with self.subTest(shard=shard), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 installs = []
@@ -42,14 +42,22 @@ class ShardTests(unittest.TestCase):
                     self.assertTrue((acceptance.ROOT / f'tools/acceptance/flows/{name}.yaml').exists())
                     self.assertEqual(expected_failure, name in probe)
                     self.assertEqual(installs[-1], 'baseline.apk' if name == setup[0] else 'tested.apk')
+                    if name == '03-rejection':
+                        requests.append({'path': '/archive', 'status': 401})
                     if name in setup or name == '01-bootstrap':
                         requests.append({'path': '/archive', 'status': 200})
+                        if name == '03-rejection':
+                            requests.append({'path': '/reconcile', 'status': 200})
                     elif name in ('06-resume', '06-persistence'):
                         requests.append({'path': '/batches' if name == '06-resume' else '/archive',
                                          'status': 200, 'phase': (root / 'phase').read_text()})
                     return {'journey': name, 'passed': True, 'expected_failure_probe': expected_failure}
 
-                with (patch.dict(os.environ), patch.object(acceptance, 'OUT', root),
+                def vpn_suite(state, token, results, journey, events):
+                    results.extend(journey(name, token) for name in acceptance.vpn.JOURNEYS)
+                    return {'verified_call_and_sms': True}
+
+                with (patch.object(acceptance.vpn, 'run_vpn', vpn_suite), patch.dict(os.environ), patch.object(acceptance, 'OUT', root),
                       patch.object(acceptance, 'STATE', root), patch.object(acceptance, 'run', adb),
                       patch.object(acceptance.subprocess, 'check_output', side_effect=device),
                       patch.object(acceptance.subprocess, 'run'), patch.object(acceptance.subprocess, 'Popen') as server,
@@ -67,9 +75,10 @@ class ShardTests(unittest.TestCase):
                 summary = json.loads((root / 'summary.json').read_text())
                 self.assertEqual([row['journey'] for row in summary], expected)
                 self.assertEqual(installs, (['baseline.apk'] if setup[0] in expected else []) + ['tested.apk'])
-                self.assertEqual(server.called, shard != 'probe')
+                self.assertTrue(server.called)
                 checks = json.loads((root / 'receiver-assertions.json').read_text())
                 self.assertTrue(checks['installed_apk_hash_matches'])
+                self.assertEqual('verified_call_and_sms' in checks, shard == 'probe')
                 self.assertEqual('configuration_and_connection_no_upload' in checks, setup[0] in expected)
                 self.assertEqual('bootstrap_no_upload' in checks, shard == 'sync')
                 self.assertEqual('cancellation_no_upload' in checks, sync[0] in expected)

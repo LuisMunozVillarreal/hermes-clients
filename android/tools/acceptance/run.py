@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import hashlib
+import vpn
 import json
 import os
 from pathlib import Path
@@ -220,17 +221,17 @@ def run_sync(record):
             'repeat_sync_no_duplicate_receipt': True}
 
 
-SETUP = ('01-configuration', '02-upgrade', '03-connection')
+SETUP = ('01-configuration', '02-upgrade', '03-connection', '03-rejection')
 SYNC = ('04-sync', '05-cancellation', '06-resume', '06-persistence')
 PROBE = '07-recording-failure'
 JOURNEYS = {None: SETUP + SYNC + (PROBE,), 'setup': SETUP,
-            'sync': ('01-bootstrap',) + SYNC, 'probe': (PROBE,)}
+            'sync': ('01-bootstrap',) + SYNC, 'probe': (PROBE,) + vpn.JOURNEYS}
 
 
 def main():
     shard = os.environ.get('BRIDGE_SHARD')
     if shard not in JOURNEYS:
-        raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for all journeys')
+        raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for local journeys')
     serial = subprocess.check_output(['adb', 'get-serialno'], text=True).strip()
     qemu = subprocess.check_output(['adb', 'shell', 'getprop', 'ro.kernel.qemu'], text=True).strip()
     assert_emulator(serial, qemu)
@@ -272,7 +273,7 @@ def main():
             (OUT / 'journeys').mkdir()
         with (
             (ThreadPoolExecutor(max_workers=1) if background else nullcontext()) as worker,
-            receiver(token) if shard != 'probe' else nullcontext(),
+            receiver(token),
         ):
             upgrade = shard in (None, 'setup')
             if upgrade:
@@ -287,16 +288,25 @@ def main():
             assert hashlib.sha256((STATE / 'installed.apk').read_bytes()).digest() == hashlib.sha256((OUT / 'apk/tested.apk').read_bytes()).digest()
             checks['installed_apk_hash_matches'] = True
             if upgrade:
-                for name in ('02-upgrade', '03-connection'):
+                for name in SETUP[1:]:
+                    start = len(events())
                     no_upload_journey(name)
+                    if name == '03-rejection':
+                        assert [(e['path'], e['status']) for e in events()[start:]] == [
+                            ('/archive', 401), ('/archive', 200), ('/reconcile', 200)
+                        ], 'Expected rejection then original credentials'
+                        checks['rejected_changes_preserved_credentials'] = True
                 checks['configuration_and_connection_no_upload'] = True
             elif shard == 'sync':
                 no_upload_journey('01-bootstrap')
                 checks['bootstrap_no_upload'] = True
+
             if shard in (None, 'sync'):
                 checks.update(run_sync(record))
             if shard in (None, 'probe'):
                 record(PROBE, expected_failure=True)
+            if shard == 'probe':
+                checks.update(vpn.run_vpn(STATE, token, results, journey, events))
             drain()
             assert tuple(r['journey'] for r in results) == JOURNEYS[shard], 'Unexpected journey sequence'
             assert all(r['passed'] for r in results), 'One or more journeys failed'

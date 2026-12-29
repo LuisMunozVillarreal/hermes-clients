@@ -36,6 +36,10 @@ async def app(scope, receive, send):
                 log.write(json.dumps({'path': path, 'status': message['status'], 'phase': phase}) + '\n')
         await send(message)
 
+    if phase == '12-existing-vpn-unavailable' and path == '/archive':
+        await counted_send({'type': 'http.response.start', 'status': 503})
+        await counted_send({'type': 'http.response.body', 'body': b''})
+        return
     if phase == '04-sync' and path == '/batches' and scope['method'] == 'POST':
         try:
             (state / 'fail-first-upload').unlink()  # Only one request can consume the flag.
