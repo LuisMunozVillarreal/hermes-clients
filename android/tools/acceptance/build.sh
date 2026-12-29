@@ -27,5 +27,5 @@ fi
 if [[ -z "${BRIDGE_SHARD:-}" ]]; then
   ./gradlew lintEmulatorDebug -PbridgeCiVersionCode="$code" --max-workers=2
 fi
-HERMES_CLIENTS_APK=build/acceptance/apk/tested.apk python3 tools/test_apk_scope.py
+HERMES_CLIENTS_APK=build/acceptance/apk/tested.apk BRIDGE_CI_VERSION_CODE="$code" python3 tools/test_apk_scope.py
 python3 tools/acceptance/identity.py

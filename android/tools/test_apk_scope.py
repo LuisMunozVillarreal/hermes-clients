@@ -69,6 +69,10 @@ class ApkScopeTest(unittest.TestCase):
     def test_existing_flavor_identity_and_version_are_preserved(self):
         badging = subprocess.check_output([
             str(SDK / "build-tools/35.0.0/aapt"), "dump", "badging", str(APK)], text=True)
+        if APK.name == "tested.apk":
+            code = int(os.environ["BRIDGE_CI_VERSION_CODE"])
+            self.assertIn(f"package: name='com.lm3labs.hermesbridge.ci' versionCode='{code}' versionName='3.1-emulator'", badging)
+            return
         sandbox = APK.name == "app-sandbox-debug.apk"
         package = "com.lm3labs.hermesbridge.testing" if sandbox else "com.lm3labs.hermesbridge"
         version = "3.1-testing" if sandbox else "3.1"
