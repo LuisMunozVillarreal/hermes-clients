@@ -4,6 +4,10 @@ onFlowStart:
 onFlowComplete:
   - stopRecording
 ---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
 - runFlow: shared/save-receiver.yaml
 - back
 - tapOn:

@@ -4,8 +4,6 @@ import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.View
 import android.widget.*
 import androidx.core.view.doOnNextLayout
@@ -36,7 +34,10 @@ private class ThreadMessage(data: JSONObject) {
     val time = data.optDouble("time").takeIf { it.isFinite() }?.let {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((it * 1000).toLong()))
     }
-    val key = data.toString()
+    val acknowledgement = data.string("acknowledgement").takeIf { role == "user" }
+    val tools = if (role == "assistant") data.optJSONArray("toolCalls").strings()
+        .filter { it.matches(Regex("[a-zA-Z0-9_.:-]+")) } else emptyList()
+    val key = listOf(role, time, text, data.optJSONArray("files")?.toString(), tools)
     val plain = (listOf(text) + files.map { file ->
         listOf(file.string("name"), file.string("transcript")).filter(String::isNotEmpty).joinToString(": ")
     }).filter(String::isNotEmpty).joinToString("\n")
@@ -57,8 +58,6 @@ internal class NativeThread(private val host: NativeHost, private val target: St
     private var pendingFollow = false
     private var receipt: Job? = null
     private var sent: String? = null
-    private var speech: TextToSpeech? = null
-    private var speaking: String? = null
     private val list = ui.column()
     private val live = ui.label("").apply { isVisible = false; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     private val older = ui.button("Load older messages") { load(true) }.apply { isVisible = false }
@@ -179,7 +178,7 @@ internal class NativeThread(private val host: NativeHost, private val target: St
                 list.removeView(row.node)
                 list.addView(row.node, index)
             }
-            row.update()
+            row.update(m.acknowledgement, messages.getOrNull(index - 1)?.role == m.role && m.id != unread)
         }
         updateSelection()
         bookmarks.isVisible = marks().isNotEmpty()
@@ -262,45 +261,76 @@ internal class NativeThread(private val host: NativeHost, private val target: St
         val check = CheckBox(context)
         val node = ui.column()
         private val id = message.id
-        private val reply = ui.button("Reply") { host.draft("", id) }
-        private val bookmark = ui.button("Bookmark") { mark(id, null, it) }
-        private val reacted = ui.label("")
+        private val reacted = ui.label("", 14f)
+        private val badge = ui.label("", 14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        private val author = ui.label(message.author, 14f).apply { setTypeface(null, Typeface.BOLD) }
+        private val stamp = ui.label(message.time.orEmpty(), 12f)
+        private val header = ui.row().apply {
+            addView(author)
+            addView(stamp, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(badge)
+            addView(reacted)
+        }
         init {
-            node.setPadding(ui.dp(8))
-            node.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(10) }
-            node.background = GradientDrawable().apply {
-                cornerRadius = ui.dp(16).toFloat()
-                setColor(ui.color(if (message.role == "user") R.color.primary_container else R.color.panel))
-                if (id == target) setStroke(ui.dp(2), ui.color(R.color.primary))
+            node.layoutParams = LinearLayout.LayoutParams(-1, -2)
+            if (id == target) node.background = GradientDrawable().apply {
+                setStroke(ui.dp(2), ui.color(R.color.primary))
             }
             if (id == unread) node.addView(ui.label("First unread", 14f))
-            check.contentDescription = "Select message from ${message.author}"
-            check.setOnCheckedChangeListener { _, _ -> updateSelection() }
-            node.addView(ui.row().apply {
-                addView(ui.label(message.author, 14f).apply { setTypeface(null, Typeface.BOLD) })
-                addView(ui.label(message.time.orEmpty(), 12f), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(check)
-            })
+            node.addView(header)
+            if (message.tools.isNotEmpty()) {
+                val names = ui.label(message.tools.joinToString("\n"), 14f).apply { isVisible = false }
+                val count = message.tools.size
+                node.addView(ui.button(if (count == 1) "1 tool call" else "$count tool calls") {
+                    names.isVisible = !names.isVisible
+                })
+                node.addView(names)
+            }
             ui.rich(node, message.text)
             message.files.forEach { ui.attachment(node, it) }
-            node.addView(ui.strip(ui.row().apply {
-                addView(reply)
-                addView(ui.button("Copy") { ui.copy(message.plain) })
-                addView(bookmark)
-                addView(ui.button("More") { more(message) })
-                addView(reacted)
-            }))
+            check.contentDescription = "Select message from ${message.author}"
+            check.setOnCheckedChangeListener { _, _ -> updateSelection() }
+            check.isVisible = false
+            node.addView(check)
+            // Selectable prose consumes touch before the row. Keep links and text selection,
+            // but make a tap on ordinary text open the same actions as the row.
+            for (i in 0 until node.childCount) {
+                val child = node.getChildAt(i) as? TextView ?: continue
+                if (child.isTextSelectable && child.movementMethod !is android.text.method.LinkMovementMethod) {
+                    child.setOnClickListener { more(message) }
+                }
+            }
+            node.minimumHeight = ui.dp(48)
+            node.setOnLongClickListener { more(message); true }
+            node.setOnClickListener { more(message) }
+            node.setOnContextClickListener { more(message); true }
         }
-        fun update() {
-            reply.isVisible = meta.optBoolean("writable")
-            bookmark.text = if (id in marks()) "Bookmarked" else "Bookmark"
+        fun update(state: String?, grouped: Boolean) {
+            val icon = when (state) {
+                "queued" -> "🕓"
+                "processing" -> "👀"
+                "completed" -> "✅"
+                "failed" -> "❌"
+                else -> null
+            }
+            if (badge.text.toString() != icon.orEmpty()) {
+                badge.text = icon.orEmpty()
+                badge.contentDescription = icon?.let { "Hermes $state" }
+            }
+            badge.isVisible = icon != null
             reacted.text = reactions(id).joinToString(" ")
+            reacted.isVisible = reacted.text.isNotEmpty()
+            author.isVisible = !grouped
+            stamp.isVisible = !grouped
+            header.isVisible = !grouped || badge.isVisible || reacted.isVisible
+            node.setPadding(0, if (grouped) 0 else ui.dp(6), 0, 0)
         }
     }
 
     private fun updateSelection() {
         selection.removeAllViews()
         val chosen = messages.filter { rows[it.id]?.check?.isChecked == true }
+        rows.values.forEach { it.check.isVisible = chosen.isNotEmpty() }
         if (chosen.isEmpty()) return
         fun text() = chosen.joinToString("\n\n") { "${it.author}: ${it.plain}" }
         selection.addView(ui.label("${chosen.size} selected", 14f))
@@ -337,6 +367,10 @@ internal class NativeThread(private val host: NativeHost, private val target: St
 
     private fun more(m: ThreadMessage) {
         val choices = mutableListOf<Pair<String, () -> Unit>>()
+        if (meta.optBoolean("writable")) choices.add("Reply" to { host.draft("", m.id) })
+        choices.add("Copy" to { ui.copy(m.plain) })
+        choices.add((if (m.id in marks()) "Remove bookmark" else "Bookmark") to { mark(m.id, null) })
+        choices.add("Select" to { rows[m.id]?.check?.toggle() })
         if (m.role == "user" && meta.optBoolean("writable") && m.text.isNotEmpty()) {
             choices.add("Edit and resend" to { host.draft(m.text) })
         }
@@ -344,7 +378,6 @@ internal class NativeThread(private val host: NativeHost, private val target: St
             val base = host.api.origin.trimEnd('/') + WorkspacePolicy.UI_PATH
             ui.copy("$base#session=${Uri.encode(session)}&message=${Uri.encode(m.id)}")
         })
-        choices.add((if (speaking == m.id) "Stop reading" else "Read aloud") to { read(m) })
         choices.add("Branch here" to {
             ui.runAction("Could not branch here.") {
                 val result = host.api.post("/action", JSONObject().put("action", "branch").put("session", session).put("id", m.id))
@@ -359,44 +392,5 @@ internal class NativeThread(private val host: NativeHost, private val target: St
         choose("Message actions", choices)
     }
 
-    private fun stop() {
-        speaking = null
-        speech?.stop()
-        speech?.shutdown()
-        speech = null
-    }
-    private fun read(m: ThreadMessage) {
-        val same = speaking == m.id
-        stop()
-        if (same) return
-        speaking = m.id
-        var engine: TextToSpeech? = null
-        fun finish(error: Boolean) {
-            ui.scope.launch {
-                if (engine !== speech || !ui.active()) return@launch
-                stop()
-                if (error) host.notify("Speech unavailable.")
-            }
-        }
-        engine = TextToSpeech(context) { status ->
-            ui.scope.launch {
-                val player = engine ?: return@launch
-                if (player !== speech || !ui.active()) return@launch
-                if (status != TextToSpeech.SUCCESS) return@launch finish(true)
-                val parts = m.plain.chunked(TextToSpeech.getMaxSpeechInputLength())
-                player.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) { if (id == parts.lastIndex.toString()) finish(false) }
-                    @Deprecated("Platform callback") override fun onError(id: String?) = finish(true)
-                })
-                for ((index, text) in parts.withIndex()) {
-                    if (player.speak(text, TextToSpeech.QUEUE_ADD, null, index.toString()) == TextToSpeech.ERROR) {
-                        finish(true); break
-                    }
-                }
-            }
-        }
-        speech = engine
-    }
-    override fun dispose() { ui.dispose(); stop() }
+    override fun dispose() = ui.dispose()
 }

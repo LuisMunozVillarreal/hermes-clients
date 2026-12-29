@@ -18,30 +18,37 @@ import org.json.JSONObject
 private val office = setOf("wordprocessingml.document", "spreadsheetml.sheet", "presentationml.presentation")
     .map { "application/vnd.openxmlformats-officedocument.$it" }
 private val pictures = setOf("image/png", "image/gif", "image/jpeg", "image/webp")
-private val playable = setOf("audio/webm", "audio/ogg", "audio/wav", "audio/mpeg", "audio/mp4", "audio/flac", "video/webm", "video/mp4")
+private val playable = setOf("video/webm", "video/mp4")
 private val documents = setOf("text/plain", "text/csv", "text/markdown", "text/tab-separated-values", "application/json", "text/html")
 
 internal fun NativeThreadUi.attachment(parent: LinearLayout, file: JSONObject) {
     val id = file.opt("id") as? String ?: return
     val name = file.opt("name") as? String ?: "Attachment"
     val type = file.opt("type") as? String ?: "application/octet-stream"
+    val mime = type.substringBefore(';').trim().lowercase()
+    val audio = mime.startsWith("audio/")
     val size = (file.opt("size") as? Number)?.let { " · $it bytes" }.orEmpty()
     val card = column().apply {
         setBackgroundColor(color(R.color.surface_container)); setPadding(dp(8))
-        addView(label(name + size, 14f))
+        if (!audio) addView(label(name + size, 14f))
     }
-    val actions = row()
-    if (type in office || type in pictures || type in playable || type in documents || type == "application/pdf") {
-        actions.addView(button("Preview") { preview(name, type, id) })
-    }
-    actions.addView(button("Download") { control ->
+    val download: (View) -> Unit = { control ->
         runAction("Could not download the file.", control) {
             val bytes = host.api.download(id)
             checkActive()
             host.save(name, type, bytes)
         }
-    })
-    card.addView(strip(actions))
+    }
+    if (audio) {
+        card.addView(audioControls(id, name, download))
+    } else {
+        val actions = row()
+        if (type in office || type in pictures || type in playable || type in documents || type == "application/pdf") {
+            actions.addView(button("Preview") { preview(name, type, id) })
+        }
+        actions.addView(button("Download", download))
+        card.addView(strip(actions))
+    }
     (file.opt("transcript") as? String)?.takeIf { it.isNotBlank() }?.let {
         card.addView(label("Transcript\n$it").apply { setTextIsSelectable(true) })
     }
@@ -113,7 +120,7 @@ private fun NativeThreadUi.preview(name: String, type: String, id: String) {
                         val text = String(bytes, 0, minOf(bytes.size, limit), Charsets.UTF_8)
                         showText(if (type == "text/html") nativeThreadHtml(text) else text, bytes.size > limit)
                     }
-                    else -> release = playMedia(body, bytes, type.startsWith("video/"))
+                    else -> release = playVideo(body, bytes)
                 }
                 page = number
                 status.isVisible = pdf
@@ -134,7 +141,7 @@ private fun NativeThreadUi.preview(name: String, type: String, id: String) {
 }
 
 // Supply only the authenticated bytes. Never hand a server URL or bearer to the platform player.
-private class ThreadMedia(private val bytes: ByteArray) : MediaDataSource() {
+internal class ThreadMedia(private val bytes: ByteArray) : MediaDataSource() {
     override fun getSize() = bytes.size.toLong()
     override fun close() {}
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
@@ -146,13 +153,13 @@ private class ThreadMedia(private val bytes: ByteArray) : MediaDataSource() {
     }
 }
 
-private fun NativeThreadUi.playMedia(body: LinearLayout, bytes: ByteArray, video: Boolean): () -> Unit {
+private fun NativeThreadUi.playVideo(body: LinearLayout, bytes: ByteArray): () -> Unit {
     val player = MediaPlayer()
     var released = false
     fun close() { if (!released) { released = true; player.release() } }
     try {
         player.setDataSource(ThreadMedia(bytes))
-        if (video) body.addView(SurfaceView(context).apply {
+        body.addView(SurfaceView(context).apply {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) { if (!released) player.setDisplay(holder) }
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}

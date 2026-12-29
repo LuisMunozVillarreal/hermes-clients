@@ -13,7 +13,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -81,11 +80,6 @@
                 <data android:scheme="${workspaceScheme}" android:host="session" android:pathPrefix="/" />
             </intent-filter>
         </activity>
-        <service android:name=".conversations.WorkspaceTile" android:exported="true"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
-            android:label="@string/workspace_quick" android:icon="@drawable/clients_note">
-            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
-        </service>
         <activity android:name=".vpn.EmbeddedVpnSettingsActivity" android:exported="false" />
         <activity android:name=".vpn.ManualVpnActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTop" />

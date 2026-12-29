@@ -45,7 +45,8 @@ class NativeThreadTest {
         override suspend fun upload(name: String, mime: String, data: ByteArray, voice: Boolean) = error(name)
         override suspend fun events(after: Long, device: String, receive: suspend (JSONObject) -> Unit) = Unit
         override fun close() {}
-        override fun open(id: String?, message: String?) {}
+        var opened: Pair<String?, String?>? = null
+        override fun open(id: String?, message: String?) { opened = id to message }
         override fun list() {}
         override fun settings() {}
         override fun archive() {}
@@ -59,6 +60,39 @@ class NativeThreadTest {
 
     private fun NativePanel.labels() = (view as ViewGroup).descendants.filterIsInstance<TextView>().toList()
 
+    private fun NativePanel.action(message: String, action: String) {
+        val row = labels().first { it.text.toString() == message }.parent as ViewGroup
+        assertTrue(row.performLongClick())
+        val list = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().listView
+        val index = (0 until list.count).first { list.adapter.getItem(it).toString() == action }
+        list.performItemClick(null, index, index.toLong())
+    }
+
+    @Test fun verifiedStatusChangesInPlaceAndToolNamesExpand() {
+        val host = Fixture()
+        val panel = NativeThread(host, null)
+        fun load(state: String) {
+            host.delayed = CompletableDeferred(JSONObject("""{"messages":[
+                {"id":"a","role":"user","text":"question","acknowledgement":"$state"},
+                {"id":"b","role":"assistant","text":"answer","acknowledgement":"completed","toolCalls":["lookup","bad name"]}]}"""))
+            panel.refresh()
+        }
+        load("processing")
+        val badge = panel.labels().single { it.contentDescription == "Hermes processing" }
+        assertEquals("👀", badge.text)
+        assertFalse(panel.labels().any { it.text == "✅" })
+        for ((state, icon) in mapOf("queued" to "🕓", "completed" to "✅", "failed" to "❌")) {
+            load(state)
+            assertSame(badge, panel.labels().single { it.contentDescription == "Hermes $state" })
+            assertEquals(icon, badge.text)
+        }
+        load("unknown")
+        assertEquals(android.view.View.GONE, badge.visibility)
+        panel.labels().single { it.text == "1 tool call" }.performClick()
+        assertEquals(android.view.View.VISIBLE, panel.labels().single { it.text == "lookup" }.visibility)
+        panel.dispose()
+    }
+
     @Test fun opensOlderTargetAndRepliesToCorrectMessage() {
         val host = Fixture()
         val panel = NativeThread(host, "1")
@@ -67,7 +101,7 @@ class NativeThreadTest {
         assertTrue(labels.any { it.text.toString() == "question" })
         assertTrue(labels.any { it.text.toString() == "answer" })
         assertFalse(labels.any { it.text.toString() == "old" })
-        labels.first { it.text == "Reply" }.performClick()
+        panel.action("question", "Reply")
         assertEquals(listOf("" to "1"), host.drafts)
         panel.dispose()
     }
@@ -102,7 +136,7 @@ class NativeThreadTest {
         val host = Fixture()
         val panel = NativeThread(host, null)
         panel.refresh()
-        panel.labels().single { it.text == "Bookmark" }.performClick()
+        panel.action("answer", "Bookmark")
         val (path, body) = host.writes.single()
         assertEquals("/meta", path)
         assertEquals("s", body.getString("session"))
@@ -119,6 +153,18 @@ class NativeThreadTest {
         assertNull(nativeThreadReceipt(meta, "1", true, true))
         assertEquals("2", nativeThreadReceipt(meta, "2", true, true))
         assertNull(nativeThreadReceipt(meta.put("unread", 0), "2", true, true))
+    }
+
+    @Test fun sameServerMessageLinksOpenNatively() {
+        val host = Fixture()
+        val ui = NativeThreadUi(host)
+        val box = ui.column()
+        ui.rich(box, "[jump](${host.origin}${WorkspacePolicy.UI_PATH}#session=abc&message=m%3A2)")
+        val view = box.getChildAt(0) as TextView
+        val text = view.text as android.text.Spanned
+        text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).single().onClick(view)
+        assertEquals("abc" to "m:2", host.opened)
+        ui.dispose()
     }
 
     @Test fun onlyCredentialFreeWebLinksAreActive() {

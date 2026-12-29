@@ -97,6 +97,7 @@ class AlertService : Service() {
     }
 
     private fun monitor(api: AlertApi) {
+        val reviews = ReviewQueue()
         var cursor = alertPrefs().getLong("after", -1)
         var waitMs = 1000L
         while (!workers.isShutdown) {
@@ -109,19 +110,23 @@ class AlertService : Service() {
                 }
                 val snapshot = api.tasks()
                 api.listen(cursor, { publish { status(R.string.alerts_online, snapshot) } }) { event ->
-                    if (event.type in setOf("done", "attention", "refresh", "reset")) {
+                    if (event.type in setOf("done", "attention", "request", "refresh", "reset") ||
+                        (event.type == "ping" && reviews.waiting)) {
                         val tasks = api.tasks()
                         val session = event.session
-                        // A refresh can be a suppressed attention event. Never infer a push from a snapshot.
-                        val present = session != null && event.type in setOf("done", "attention") &&
+                        val attention = session != null && event.type in setOf("attention", "request") &&
                             !api.snoozed(session, System.currentTimeMillis() / 1000)
+                        reviews.receive(event)
+                        val ready = reviews.ready(api, tasks)
                         publish {
                             status(R.string.alerts_online, tasks)
-                            if (present) {
-                                val pending = tasks.pending.filter { it.session == session }
-                                if (event.type == "done" || pending.isEmpty()) show(session, null, event.type == "done")
+                            if (attention) {
+                                val input = event.type == "request"
+                                val pending = tasks.pending.filter { input && it.session == session }
+                                if (pending.isEmpty()) show(session, null, false, input)
                                 else pending.forEach { show(session, it, false) }
                             }
+                            ready.forEach { show(it, null, true) }
                             alertPrefs().edit().putLong("after", event.seq).apply()
                         }
                     }
@@ -144,7 +149,9 @@ class AlertService : Service() {
         }
     }
 
-    private fun show(session: String, task: PendingTask?, done: Boolean) {
+    internal fun show(session: String, task: PendingTask?, done: Boolean, input: Boolean = task != null) {
+        val account = (settings?.get("identity") as? JsonPrimitive)?.content
+        if (ClientsAlerts.readers.active(account, session)) return
         if (task != null && targets.values.any { it.task == task }) return
         val token = UUID.randomUUID()
         val tag = token.toString()
@@ -153,7 +160,7 @@ class AlertService : Service() {
         }
         if (targets.size >= 32) targets.remove(targets.keys.first())?.let { notices.remove(it.tag) }
         targets[token] = Target(session, task, done, tag)
-        notices.post(tag, notices.notice(session, token, task, done))
+        notices.post(tag, notices.notice(session, token, task, done, input))
     }
 
     internal fun review(token: UUID) = targets[token]?.task?.takeIf { it.approval }

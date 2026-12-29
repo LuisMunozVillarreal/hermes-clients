@@ -139,6 +139,8 @@ class WorkspaceActivity : ChatActivity() {
                 client?.close()
                 if (error is CancellationException) throw error
                 ensureActive()
+                if (error is NativeFailure && (error.status in setOf(408, 429) || error.status in 500..599 ||
+                        (error.status == 0 && client != null))) form.retry(origin, token)
                 when (error) {
                     is TrustOffer -> if (active) verify(form, origin, token, error) else form.idle()
                     is CertificateChanged -> form.idle(getString(R.string.trust_changed))
@@ -248,7 +250,6 @@ class WorkspaceActivity : ChatActivity() {
                     "open" -> workspace.open(event.getString("session"))
                     "new" -> workspace.open(null)
                     "activity" -> workspace.activityCentre()
-                    "quickVoice" -> { workspace.open(null); workspace.editor?.voice() }
                 }
             }
             input.getStringExtra("session")?.let { workspace.open(it) }

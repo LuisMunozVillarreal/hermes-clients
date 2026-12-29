@@ -216,7 +216,7 @@ internal class NativeActivityCentre(private val host: NativeHost) : NativePanel 
         }
     }
 
-    private fun detail(id: String) {
+    fun detail(id: String) {
         page()
         body.button(if (close == null) "All activity" else "Commands") {
             if (close != null) palette() else {

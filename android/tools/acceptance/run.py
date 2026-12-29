@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import hashlib
 import vpn
+from conversation_fixture import conversation_server, assert_peer_read
 import json
 import os
 from pathlib import Path
@@ -119,10 +120,10 @@ def prepare_native(name):
             PACKAGE, 'android.permission.' + permission)
 
 
-def maestro(folder, name, token, expected_failure):
+def maestro(folder, name, token, expected_failure, *workspace):
     with (folder / 'maestro.log').open('w') as log:
         process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
-            '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
+            '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}', *workspace,
             str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
             stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
     print((folder / 'maestro.log').read_text(), flush=True)
@@ -148,6 +149,11 @@ def journey(name, token, expected_failure=False, *, defer_video=None):
             from native import execute
             prepare_native(name)
             execute(folder, METHODS[name], token, expected_failure)
+        elif name == '01-bootstrap':
+            chat_token = secrets.token_hex(16)
+            with conversation_server(STATE, token=chat_token) as peer:
+                maestro(folder, name, token, expected_failure, '-e', f'CHAT_TOKEN={chat_token}')
+                result['peer'] = assert_peer_read(peer)
         else:
             maestro(folder, name, token, expected_failure)
         if name == '04-sync':
@@ -358,7 +364,15 @@ def main():
                         checks['rejected_changes_preserved_credentials'] = True
                 checks['configuration_and_connection_no_upload'] = True
             elif shard == 'sync':
-                no_upload_journey('01-bootstrap')
+                if engine() == 'uiautomator':
+                    no_upload_journey('01-bootstrap')
+                else:
+                    # Only the disposable emulator needs a device credential to enter Conversations.
+                    run('adb', 'shell', 'locksettings', 'set-pin', '4826', stdout=subprocess.DEVNULL)
+                    try:
+                        no_upload_journey('01-bootstrap')
+                    finally:
+                        run('adb', 'shell', 'locksettings', 'clear', '--old', '4826', stdout=subprocess.DEVNULL)
                 checks['bootstrap_no_upload'] = True
 
             if shard in (None, 'sync'):

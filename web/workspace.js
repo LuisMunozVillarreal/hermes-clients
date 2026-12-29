@@ -1,5 +1,4 @@
 import { WorkspaceClient, browserOrigin } from './client.js';
-import { openOutbox } from './outbox.js';
 import { createSession } from './session.js';
 import { mountNavigation } from './navigation.js';
 import { mountTranscript } from './transcript.js';
@@ -108,7 +107,6 @@ async function dispatch(action) {
     case 'open': return ctx.open(action.session, action.message);
     case 'new': await ctx.open(null); $('compose').querySelector('textarea')?.focus(); break;
     case 'activity': return ctx.showActivity();
-    case 'quickVoice': await ctx.open(null); return ctx.quickVoice();
     case 'voiceStart': $('desk').classList.add('reading'); return ctx.record(true);
     case 'voiceStop': return ctx.record(false);
     case 'text': $('desk').classList.add('reading'); return ctx.compose(action.text);
@@ -315,40 +313,6 @@ function mount(ctx, hello, token) {
   $('desk').classList.remove('reading');
   $('login').hidden = true;
   $('address').textContent = api.origin;
-  const silence = $('voice-silence');
-  const voiceHelp = $('voice-help');
-  const hint = 'Quick voice waits for speech before counting the pause.';
-  silence.disabled = true;
-  silence.value = '3';
-  voiceHelp.textContent = hint;
-  openOutbox(ctx.identity).then(async box => {
-    if (stopped) return box.close();
-    disposers.push(() => box.close());
-    const saved = await box.silence();
-    if (stopped) return;
-    let seconds = Number.isInteger(saved) && saved >= 1 && saved <= 30 ? saved : 3;
-    silence.value = String(seconds);
-    silence.disabled = false;
-    on(silence, 'change', async () => {
-      if (!silence.checkValidity()) {
-        silence.value = String(seconds);
-        voiceHelp.textContent = 'Choose a whole number from 1 to 30 seconds.';
-        return;
-      }
-      const value = silence.valueAsNumber;
-      silence.disabled = true;
-      try {
-        await box.setSilence(value);
-        seconds = value;
-        if (!stopped) voiceHelp.textContent = hint;
-      } catch {
-        if (!stopped) {
-          silence.value = String(seconds);
-          voiceHelp.textContent = 'Could not save this setting.';
-        }
-      } finally { if (!stopped) silence.disabled = false; }
-    });
-  }).catch(() => { if (!stopped) voiceHelp.textContent = 'Voice settings are unavailable.'; });
   const preference = 'bridge-alerts:' + ctx.identity;
   const alerts = $('alerts');
   let alertRevision = 0, savingAlerts = false;

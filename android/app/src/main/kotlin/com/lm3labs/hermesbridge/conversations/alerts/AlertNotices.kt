@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.widget.RemoteViews
@@ -24,6 +25,8 @@ import kotlinx.serialization.json.put
 private const val CONNECTION = "bridge.alerts.connection"
 private const val REPLIES = "bridge.alerts.completed"
 private const val REQUESTS = "bridge.alerts.requests"
+private const val READY = "bridge.alerts.review"
+private const val INPUT = "bridge.alerts.input"
 internal const val STOP = "hermesclients.alerts.stop"
 internal const val REPLY = "hermesclients.alerts.reply"
 internal const val REVIEW = "hermesclients.alerts.review"
@@ -51,10 +54,20 @@ internal class AlertNotices(private val context: Context) {
             NotificationChannel(id, context.getString(title), importance).apply {
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        // Use resource names, not numeric IDs which can change between APKs. Channel sounds are immutable.
+        fun sound(id: Int) = Uri.parse("android.resource://${context.packageName}/raw/${context.resources.getResourceEntryName(id)}")
         manager.createNotificationChannels(listOf(
             channel(CONNECTION, R.string.alerts_connection, NotificationManager.IMPORTANCE_LOW),
             channel(REPLIES, R.string.alerts_replies, NotificationManager.IMPORTANCE_DEFAULT),
-            channel(REQUESTS, R.string.alerts_requests, NotificationManager.IMPORTANCE_HIGH),
+            channel(REQUESTS, R.string.alerts_attention, NotificationManager.IMPORTANCE_HIGH),
+            channel(READY, R.string.alerts_done, NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(sound(R.raw.alert_review), attributes)
+            },
+            channel(INPUT, R.string.alerts_requests, NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(sound(R.raw.alert_input), attributes)
+            },
         ))
     }
 
@@ -93,14 +106,26 @@ internal class AlertNotices(private val context: Context) {
             if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }.build()
 
-    fun notice(session: String, token: UUID, task: PendingTask?, done: Boolean): Notification {
+    private fun cueChannel(previous: String, cue: String, importance: Int): String {
+        // Don't override a muted, demoted or customised channel from an earlier installation.
+        val legacy = manager.getNotificationChannel(previous) ?: return cue
+        return if (legacy.importance < importance || legacy.sound != android.provider.Settings.System.DEFAULT_NOTIFICATION_URI)
+            previous else cue
+    }
+
+    fun notice(session: String, token: UUID, task: PendingTask?, done: Boolean, input: Boolean = task != null): Notification {
         val title = when {
             done -> R.string.alerts_done
             task == null -> R.string.alerts_attention
             task.approval -> R.string.alerts_approval
             else -> R.string.alerts_question
         }
-        return base(if (done) REPLIES else REQUESTS, title, session)
+        val channel = when {
+            done -> cueChannel(REPLIES, READY, NotificationManager.IMPORTANCE_DEFAULT)
+            input -> cueChannel(REQUESTS, INPUT, NotificationManager.IMPORTANCE_HIGH)
+            else -> REQUESTS
+        }
+        return base(channel, title, session)
             .setCategory(if (done) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_REMINDER)
             .setAutoCancel(true).setContentText(context.getString(R.string.alerts_open)).apply {
                 if (done) addAction(action(token, REPLY, R.string.alerts_reply))

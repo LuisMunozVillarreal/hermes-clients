@@ -246,22 +246,10 @@ async function checkConnections(window, evaluate) {
   assert.equal(await evaluate(`field('settings').getAttribute('aria-label')`), 'Settings');
   assert.ok(await evaluate(`field('settings').querySelector('svg').getBoundingClientRect().width > 0`));
   const preferences = await evaluate(`field('preferences').innerText`);
-  for (const section of ['Settings', 'Quick voice', 'Notifications', 'Connections', 'Connected']) {
+  for (const section of ['Settings', 'Notifications', 'Connections', 'Connected']) {
     assert.ok(preferences.includes(section), section);
   }
-  const ready = () => evaluate(`new Promise(resolve => {
-    const input = field('voice-silence');
-    if (!input.disabled) return resolve();
-    const observer = new MutationObserver(() => {
-      if (!input.disabled) { observer.disconnect(); resolve(); }
-    });
-    observer.observe(input, {attributes:true, attributeFilter:['disabled']});
-  })`);
-  await ready();
-  assert.equal(await evaluate(`field('voice-silence')?.value`), '3');
-  await evaluate(`field('voice-silence').value = '5';
-    field('voice-silence').dispatchEvent(new Event('change', { bubbles: true }))`);
-  await ready();
+  assert.doesNotMatch(preferences, /Quick voice|seconds of silence/i);
   assert.doesNotMatch(await evaluate(`field('preferences').innerText`), /browser|Webapp/i);
   assert.equal(await evaluate(`field('edit-server').click(); document.activeElement.id`), 'origin');
   assert.equal(await evaluate(`field('key').value`), '');
@@ -274,8 +262,7 @@ async function checkConnections(window, evaluate) {
   await evaluate(`joinServer('http://localhost:8011');`);
   assert.equal(await evaluate(`field('key').value`), '');
   await evaluate(`field('settings').click()`);
-  await ready();
-  assert.equal(await evaluate(`field('voice-silence').value`), '5', 'Quick voice delay after reconnect');
+  assert.equal(await evaluate(`field('voice-silence') === null`), true);
   // Test the real stream -> desktop IPC -> renderer path without posting a system notification.
   const { Notification } = require('electron');
   const supported = Notification.isSupported;

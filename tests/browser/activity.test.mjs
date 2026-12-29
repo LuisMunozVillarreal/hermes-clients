@@ -280,7 +280,7 @@ test('composer slash completion never sends, handles keyboard and pointer, and l
   assert.equal(await page.locator('.act-selected').getAttribute('data-name'), '/schedule');
   await editor.press('ArrowDown');
   await editor.press('Enter');
-  assert.equal(await page.evaluate(() => window.draft), '/quickvoice ');
+  assert.equal(await page.evaluate(() => window.draft), '/queue ');
   await editor.fill('/cr');
   await editor.press('Enter');
   assert.equal(await page.evaluate(() => window.draft), '/cron ');

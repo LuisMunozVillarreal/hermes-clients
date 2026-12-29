@@ -62,7 +62,42 @@ internal class NativeWorkspace(
         textSize = 13f
     }
     val connectionStatus get() = status.text
-    private val tasks = activity.textAction(R.string.workspace_tasks, ::activityCentre)
+    private fun icon(label: Int, image: Int, action: () -> Unit) = activity.textAction(label, action).apply {
+        contentDescription = text
+        text = ""
+        setIconResource(image)
+        iconPadding = 0
+        iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
+        tooltipText = contentDescription
+    }
+    private val tasks = icon(R.string.workspace_tasks, R.drawable.ic_chat_pulse, ::activityCentre)
+    private val chats by lazy { NativeList(this) }
+    private val panes = LinearLayout(activity)
+    private val detail = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val sidebar = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private var wide = activity.resources.configuration.screenWidthDp >= 760
+
+    init {
+        view.addView(panes, MATCH_PARENT, MATCH_PARENT)
+        panes.addView(sidebar)
+        panes.addView(detail, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        view.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val expanded = right - left >= activity.space(760)
+            if (wide != expanded) {
+                wide = expanded
+                layoutPanes()
+                if (wide) chats.refresh()
+            }
+        }
+    }
+
+    private fun layoutPanes() {
+        val showList = screen == Screen.HOME || (wide && screen == Screen.THREAD)
+        sidebar.visibility = if (showList) View.VISIBLE else View.GONE
+        sidebar.layoutParams = LinearLayout.LayoutParams(
+            if (screen == Screen.HOME) MATCH_PARENT else activity.space(340), MATCH_PARENT)
+        detail.visibility = if (screen == Screen.HOME) View.GONE else View.VISIBLE
+    }
 
     private fun bar() = LinearLayout(activity).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -82,7 +117,8 @@ internal class NativeWorkspace(
         }
         title.setPaddingRelative(context.space(8), 0, 0, 0)
         addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        if (screen != Screen.ACTIVITY) addView(tasks)
+        if (screen == Screen.HOME) addView(context.textAction(R.string.connections_title) { activity.connections() })
+        if (screen == Screen.THREAD) addView(tasks, context.space(48), WRAP_CONTENT)
         addView(context.textAction(R.string.workspace_more) {}.apply {
             contentDescription = text
             text = "⋮"
@@ -104,33 +140,40 @@ internal class NativeWorkspace(
         editor = null
         panel?.dispose()
         session = nextId
-        (view.getChildAt(0) as? LinearLayout)?.removeAllViews()
+        (title.parent as? LinearLayout)?.removeView(title)
+        (tasks.parent as? LinearLayout)?.removeView(tasks)
         (status.parent as? LinearLayout)?.removeView(status)
-        view.removeAllViews()
+        sidebar.removeAllViews()
+        detail.removeAllViews()
         screen = next
         title.setText(when (next) {
             Screen.HOME -> R.string.workspace_conversations
             Screen.ACTIVITY -> R.string.workspace_tasks
             Screen.THREAD -> if (session == null) R.string.chat_new else R.string.workspace_conversations
         })
-        view.addView(header(), MATCH_PARENT, WRAP_CONTENT)
-        val body = when (next) {
-            Screen.HOME -> NativeList(this)
+        if (next != Screen.ACTIVITY) {
+            if (next == Screen.HOME) sidebar.addView(header(), MATCH_PARENT, WRAP_CONTENT)
+            sidebar.addView(chats.view, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            sidebar.addView(bar().apply {
+                addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(context.textAction(R.string.workspace_archive, ::archive))
+                if (next == Screen.HOME) addView(tasks, context.space(48), WRAP_CONTENT)
+                addView(icon(R.string.nav_settings, R.drawable.ic_settings_24, ::settings), context.space(48), WRAP_CONTENT)
+            }, MATCH_PARENT, WRAP_CONTENT)
+        }
+        panel = when (next) {
+            Screen.HOME -> null
             Screen.THREAD -> NativeThread(this, target)
             Screen.ACTIVITY -> NativeActivityCentre(this)
         }
-        panel = body
-        view.addView(body.view, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        if (next == Screen.THREAD) {
-            editor = NativeComposer(this).also { view.addView(it.view, MATCH_PARENT, WRAP_CONTENT) }
-        } else if (next == Screen.HOME) {
-            view.addView(bar().apply {
-                setBackgroundColor(context.getColor(R.color.surface_container))
-                addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(context.textAction(R.string.workspace_archive, ::archive))
-                addView(context.textAction(R.string.connections_title) { activity.connections() })
-            }, MATCH_PARENT, WRAP_CONTENT)
+        panel?.let {
+            detail.addView(header(), MATCH_PARENT, WRAP_CONTENT)
+            detail.addView(it.view, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
+        if (next == Screen.THREAD) {
+            editor = NativeComposer(this).also { detail.addView(it.view, MATCH_PARENT, WRAP_CONTENT) }
+        }
+        layoutPanes()
         refresh()
         feed.presence()
     }
@@ -146,6 +189,10 @@ internal class NativeWorkspace(
         previous = screen
         display(Screen.ACTIVITY)
     }
+    override fun requestInput(id: String) {
+        activityCentre()
+        (panel as? NativeActivityCentre)?.detail(id)
+    }
     fun back(): Boolean {
         when (screen) {
             Screen.ACTIVITY -> display(previous)
@@ -157,6 +204,7 @@ internal class NativeWorkspace(
     val reading get() = session.takeIf { screen == Screen.THREAD && activity.active }
     override fun refresh() {
         if (!activity.active || !scope.isActive) return
+        if (sidebar.visibility == View.VISIBLE) chats.refresh()
         panel?.refresh()
         editor?.refresh()
         if (pageInfo?.isActive == true || screen == Screen.ACTIVITY) return
@@ -168,10 +216,10 @@ internal class NativeWorkspace(
                 }
                 val sessions = api.get("/activity").optJSONObject("sessions") ?: return@launch
                 val count = sessions.keys().asSequence().sumOf { sessions.optJSONObject(it)?.optJSONArray("requests")?.length() ?: 0 }
-                tasks.text = if (count == 0) activity.getString(R.string.workspace_tasks)
+                tasks.contentDescription = if (count == 0) activity.getString(R.string.workspace_tasks)
                     else activity.getString(R.string.workspace_tasks_count, count)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { tasks.setText(R.string.workspace_tasks) }
+            catch (_: Exception) { tasks.contentDescription = activity.getString(R.string.workspace_tasks) }
         }
     }
     fun event(data: JSONObject) {
@@ -179,7 +227,6 @@ internal class NativeWorkspace(
         editor?.event(data)
     }
     fun online(value: Boolean) {
-        WorkspaceTile.connected = value
         status.setText(if (value) R.string.workspace_connected else R.string.workspace_retrying)
         activity.updateConnectionStatus(status.text)
     }
@@ -217,22 +264,25 @@ internal class NativeWorkspace(
         if (scope.isActive && activity.active) Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
     }
     fun resume() {
+        ClientsAlerts.readers.register(device, account) { reading }
         ClientsAlerts.observers.add(updateAlerts)
         updateAlerts()
         editor?.resume()
         feed.start()
     }
     fun pause(awaitingMicrophone: Boolean) {
+        ClientsAlerts.readers.remove(device)
         ClientsAlerts.observers.remove(updateAlerts)
         feed.stop()
         if (!awaitingMicrophone) editor?.pause()
     }
     fun close() {
+        ClientsAlerts.readers.remove(device)
         ClientsAlerts.observers.remove(updateAlerts)
         editor?.dispose()
         panel?.dispose()
+        chats.dispose()
         scope.cancel()
         api.close()
-        WorkspaceTile.connected = false
     }
 }

@@ -30,6 +30,7 @@ internal interface NativeHost {
     fun settings()
     fun archive()
     fun activityCentre()
+    fun requestInput(id: String) = activityCentre()
     fun commands()
     fun refresh()
     fun notify(text: String)
@@ -47,7 +48,6 @@ internal interface NativePanel {
 internal interface NativeEditor : NativePanel {
     fun draft(text: String, reply: String?)
     fun stage(uris: List<Uri>)
-    fun voice()
     fun pause()
     fun resume()
 }

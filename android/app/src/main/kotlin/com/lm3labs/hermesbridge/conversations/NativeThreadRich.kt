@@ -109,6 +109,15 @@ private fun NativeThreadUi.inline(value: String, notes: Map<String, String>): Ch
                 if (nativeThreadLink(url)) out.style(pos, object : ClickableSpan() {
                     override fun onClick(widget: View) {
                         if (!active()) return
+                        val base = host.api.origin.trimEnd('/') + WorkspacePolicy.UI_PATH + "#"
+                        if (url.startsWith(base)) {
+                            val params = Uri.parse("?" + url.removePrefix(base))
+                            val session = params.getQueryParameter("session")
+                            if (!session.isNullOrBlank()) {
+                                host.open(session, params.getQueryParameter("message"))
+                                return
+                            }
+                        }
                         dialog(AlertDialog.Builder(context).setTitle("Open external link?").setMessage(url)
                             .setNegativeButton("Cancel", null).setPositiveButton("Open") { _, _ ->
                                 runAction("Could not open the link.") {

@@ -42,6 +42,7 @@ object ClientsAlerts {
     private val storage = Executors.newSingleThreadExecutor()
     private var pending: JsonObject? = null
     private var completion: ((Boolean) -> Unit)? = null
+    internal val readers = AlertReaders()
     internal val observers = mutableSetOf<() -> Unit>()
     internal var epoch = UUID.randomUUID()
         private set

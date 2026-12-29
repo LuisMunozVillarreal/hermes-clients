@@ -178,6 +178,8 @@ class RecordingPipelineTests(unittest.TestCase):
     def test_cancellation_still_requires_valid_video_before_release_and_resume(self):
         os.environ['BRIDGE_SHARD'] = 'sync'
         self.bad_video = '05-cancellation'
+        peer = self.enterContext(patch.object(acceptance, 'conversation_server')).return_value.__enter__.return_value
+        peer.return_value = {'sessions': [{'id': 'lunch', 'lastId': '2', 'readId': '2', 'unread': 0}]}
         with patch.object(acceptance, 'assert_archive'), patch.object(acceptance, 'finish_cancellation') as finish:
             with self.assertRaisesRegex(AssertionError, 'Cancellation UI journey failed'):
                 acceptance.main()
@@ -186,6 +188,7 @@ class RecordingPipelineTests(unittest.TestCase):
         rows = self.summary()
         self.assertEqual([row['journey'] for row in rows], ['01-bootstrap', '04-sync', '05-cancellation'])
         self.assertIn('decoder failed with zero exit', rows[-1]['video_error'])
+        self.assertEqual(rows[0]['peer']['readId'], '2')
 
     def test_actions_refuses_previous_journey_output_instead_of_reusing_evidence(self):
         previous = self.root / 'journeys/01-configuration'

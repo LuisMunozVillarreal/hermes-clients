@@ -40,6 +40,14 @@ class AlertSurfacesTest {
         try {
             assertTrue(ClientsAlerts.enabled("one"))
             assertFalse(ClientsAlerts.enabled("two"))
+            ClientsAlerts.readers.register("phone", "one") { "active" }
+            try {
+                service.show("active", null, true)
+                service.show("active", null, false, input = true)
+                service.show("other", null, true)
+                val manager = context.getSystemService(NotificationManager::class.java)!!
+                assertNotNull(manager.activeNotifications.single().notification.actions.single().remoteInputs)
+            } finally { ClientsAlerts.readers.remove("phone") }
             app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
             assertFalse(ClientsAlerts.enabled("one"))
             app.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -114,8 +122,7 @@ class AlertSurfacesTest {
         try {
             shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
             val task = PendingTask("one", "a", true, "Private request")
-            AlertService::class.java.getDeclaredMethod("show", String::class.java, PendingTask::class.java,
-                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(service, "one", task, false)
+            service.show("one", task, false)
             val notice = context.getSystemService(NotificationManager::class.java)!!.activeNotifications.single().notification
             val intent = shadowOf(notice.actions.single().actionIntent).savedIntent
             assertNull(intent.extras)
@@ -142,6 +149,22 @@ class AlertSurfacesTest {
                 assertFalse(ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true)
             } finally { screen.pause().stop().destroy() }
         } finally { listener.destroy() }
+    }
+
+    @Test fun reviewAndInputUseDistinctNativeSoundsWithoutChangingReplyResults() {
+        val notices = AlertNotices(context)
+        val token = java.util.UUID.randomUUID()
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        fun sound(notification: Notification) = manager.getNotificationChannel(notification.channelId).sound.toString()
+        val done = notices.notice("one", token, null, true)
+        val approval = PendingTask("one", "a", true, "private")
+        val prefix = "android.resource://${context.packageName}/raw/"
+        assertEquals(prefix + "alert_review", sound(done))
+        assertEquals(prefix + "alert_input", sound(notices.notice("one", token, approval, false)))
+        assertEquals(prefix + "alert_input", sound(notices.notice("one", token, approval.copy(approval = false), false)))
+        assertEquals(prefix + "alert_input", sound(notices.notice("one", token, null, false, input = true)))
+        assertNotEquals(sound(done), sound(notices.result("one", true)))
+        assertNotEquals(prefix + "alert_input", sound(notices.notice("one", token, null, false)))
     }
 
     @Test fun onlyReplyIsMutableAndRequiresUnlock() {

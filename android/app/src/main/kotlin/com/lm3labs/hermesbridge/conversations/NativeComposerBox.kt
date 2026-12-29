@@ -46,7 +46,8 @@ private fun key(session: String?) = session?.let { "chat:$it" } ?: "new"
 @Serializable
 internal data class ComposerState(
     val drafts: Map<String, ComposerDraft> = emptyMap(),
-    val pending: List<ComposerItem> = emptyList(), val silence: Int = 3,
+    val pending: List<ComposerItem> = emptyList(),
+    val busyMode: String = "queue",
 ) {
     fun draft(session: String?) = drafts[key(session)] ?: ComposerDraft()
     fun attachments() = (drafts.values + pending.map { it.draft }).flatMap { it.files }.map { it.local }.toSet()
@@ -60,6 +61,7 @@ internal class NativeComposerBox(root: File, account: String) {
     init { require(account.isNotBlank()) }
 
     companion object {
+        private val json = Json { ignoreUnknownKeys = true }
         private val disk = Dispatchers.IO.limitedParallelism(1)
         private val draining = Mutex()
         val isDraining get() = draining.isLocked
@@ -72,7 +74,7 @@ internal class NativeComposerBox(root: File, account: String) {
         return File(directory, UUID.fromString(ref.local).toString())
     }
 
-    private fun load(): ComposerState = if (metadata.exists()) Json.decodeFromString(metadata.readText()) else ComposerState()
+    private fun load(): ComposerState = if (metadata.exists()) json.decodeFromString(metadata.readText()) else ComposerState()
     suspend fun read() = withContext(disk) { load() }
 
     private suspend fun update(change: (ComposerState) -> ComposerState) = withContext(disk) {
@@ -82,7 +84,7 @@ internal class NativeComposerBox(root: File, account: String) {
         check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
         val temp = File(directory, "state.tmp")
         FileOutputStream(temp).use {
-            it.write(Json.encodeToString(next).toByteArray())
+            it.write(json.encodeToString(next).toByteArray())
             it.fd.sync()
         }
         Files.move(temp.toPath(), metadata.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -90,7 +92,7 @@ internal class NativeComposerBox(root: File, account: String) {
         if (old.pending != next.pending) changes.update { it + 1 }
     }
 
-    suspend fun silence(seconds: Int) = update { it.copy(silence = seconds.coerceIn(1, 30)) }
+    suspend fun busyMode(mode: String) = update { it.copy(busyMode = mode) }
     suspend fun save(session: String?, draft: ComposerDraft) = update {
         it.copy(drafts = if (draft == ComposerDraft()) it.drafts - key(session) else it.drafts + (key(session) to draft))
     }
@@ -176,21 +178,15 @@ internal class NativeComposerBox(root: File, account: String) {
     }
 }
 
-internal suspend fun drainNativeOutbox(host: NativeHost) = flushComposer(host) { }
-
-internal suspend fun flushComposer(host: NativeHost, accepted: (ComposerItem) -> Unit) {
+internal suspend fun drainNativeOutbox(host: NativeHost) {
     val account = host.account
     try {
         NativeComposerBox(host).drain(host.api) { item, receipt ->
             if (!host.scope.isActive || account != host.account) return@drain
             val id = receipt.opt("session") as? String
-            val status = when (receipt.optString("status")) {
-                "scheduled" -> "Scheduled"
-                "queued" -> "Queued"
-                else -> "Sent"
-            }
-            accepted(item)
-            host.notify(receipt.optString("warning").ifBlank { status })
+            val warning = receipt.optString("warning")
+            if (warning.isNotBlank()) host.notify(warning)
+            else if (receipt.optString("status") == "scheduled") host.notify("Scheduled")
             if (item.session == null && id != null && host.session == null) host.open(id) else host.refresh()
         }
     } catch (cancelled: CancellationException) {

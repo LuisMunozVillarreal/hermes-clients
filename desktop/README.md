@@ -44,7 +44,7 @@ Use **Toggle always on top** to pin the current window. Adjust opacity under **W
 
 ## Tray and settings
 
-In a connected workspace, open **Settings** to change the Quick voice silence delay (3 seconds by default), manage notifications or edit and disconnect the current server under **Connections**. The delay survives reconnecting. The tray’s **Desktop** menu controls system integration and shortcuts.
+In a connected workspace, open **Settings** to manage notifications or edit and disconnect the current server under **Connections**. The tray’s **Desktop** menu controls system integration and shortcuts.
 
 The tray reports activity for the active window. Open **Chat activity and requests** for running tasks, approvals and questions or **Switch window** for individual window counts. Enable reply alerts in the workspace. Clicking a notification opens its chat in the originating connected window. OS notification policies and tray support apply. Windows may require an installed Start menu shortcut with the matching application ID for toasts.
 

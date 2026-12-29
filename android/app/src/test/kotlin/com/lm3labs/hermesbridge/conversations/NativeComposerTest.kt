@@ -48,7 +48,7 @@ class NativeComposerTest {
         assertTrue(box("second").read().pending.isEmpty())
     }
 
-    @Test fun voiceShortcutKeepsDraftAndExplicitRetryReusesUpload() = runBlocking {
+    @Test fun manualVoiceKeepsDraftAndExplicitRetryReusesUpload() = runBlocking {
         val store = box()
         val draft = ComposerDraft("keep", reply = "12", at = 9999999999L)
         store.save("chat", draft)
@@ -114,12 +114,16 @@ class NativeComposerTest {
         assertEquals(sent.first().getString("requestId"), sent.last().getString("requestId"))
     }
 
-    @Test fun gateRequiresSustainedSoundAndObservedSilence() {
-        val gate = ComposerSpeechGate(1)
-        assertFalse(gate.sample(0, 1.0))
-        for (t in 100L..1400L step 100) assertFalse(gate.sample(t, 0.0))
-        for (t in 1500L..1700L step 100) assertFalse(gate.sample(t, 0.1))
-        for (t in 4000L..4900L step 100) assertFalse(gate.sample(t, 0.0))
-        assertTrue(gate.sample(5000, 0.0))
+    @Test fun storedDraftAndOutboxSurviveRetiredPreferences() = runBlocking {
+        val store = box()
+        val draft = ComposerDraft("keep", reply = "12", at = 9999999999L)
+        store.save("chat", draft)
+        val item = store.enqueue("other", ComposerDraft("queued"), "queue")
+        val metadata = tmp.root.listFiles()!!.single().resolve("state.json")
+        metadata.writeText(JSONObject(metadata.readText()).put("retiredPreference", 5).toString())
+        assertEquals(draft, box().read().draft("chat"))
+        assertEquals(listOf(item), box().read().pending)
+        store.busyMode("steer")
+        assertFalse(JSONObject(metadata.readText()).has("retiredPreference"))
     }
 }

@@ -147,6 +147,10 @@ internal class NativeConnections(
         inputType = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
 
+    fun retry(origin: String, key: String) {
+        if (address.text.toString().trim() == origin) token.setText(key)
+    }
+
     fun busy() {
         forget.isEnabled = false
         submit.isEnabled = false

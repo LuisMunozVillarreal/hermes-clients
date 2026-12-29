@@ -17,7 +17,7 @@ import okio.BufferedSink
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
 
-internal data class Signal(val type: String, val session: String?, val seq: Long)
+internal data class Signal(val type: String, val session: String?, val seq: Long, val quiet: Boolean = false)
 
 private fun JsonObject.string(name: String) = (get(name) as? JsonPrimitive)
     ?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
@@ -28,7 +28,9 @@ internal fun readEvents(source: BufferedSource, after: Long, consume: (Signal) -
     val data = StringBuilder()
     while (!source.exhausted()) {
         val line = try { source.readUtf8LineStrict(1024 * 1024L) } catch (_: java.io.EOFException) { return }
-        if (line.startsWith("data:")) {
+        if (line == ": ping" && data.isEmpty()) {
+            consume(Signal("ping", null, cursor))
+        } else if (line.startsWith("data:")) {
             if (data.length + line.length > 1024 * 1024) throw IOException()
             data.appendLine(line.substring(5))
         } else if (line.isEmpty() && data.isNotEmpty()) {
@@ -37,8 +39,13 @@ internal fun readEvents(source: BufferedSource, after: Long, consume: (Signal) -
             val seq = event.getValue("seq").jsonPrimitive.long
             val type = event.string("type") ?: throw IOException()
             if (seq < 0 || (type != "reset" && seq <= cursor)) continue
-            val quiet = event["quiet"] == JsonPrimitive(true) && (type == "attention" || type == "done")
-            consume(Signal(if (quiet) "refresh" else type, event.string("session"), seq))
+            val quiet = event["quiet"] == JsonPrimitive(true) && type in setOf("attention", "done", "refresh")
+            val signal = when {
+                quiet || type == "request" -> "refresh"
+                type == "attention" && event["request"] == JsonPrimitive(true) -> "request"
+                else -> type
+            }
+            consume(Signal(signal, event.string("session"), seq, quiet))
             cursor = seq
         }
     }
@@ -86,6 +93,16 @@ internal data class PendingTask(
 
 internal class Tasks(body: JsonObject) {
     private val sessions = body.getValue("sessions").jsonObject.mapValues { it.value.jsonObject }
+    fun idle(session: String): Boolean {
+        val work = sessions[session] ?: return false
+        fun finished(key: String) = (work[key] as? JsonArray)?.all {
+            (it as? JsonObject)?.string("status")?.lowercase() in terminalStates
+        } == true
+        return work["running"] == JsonPrimitive(false) && work.string("status") == "idle" &&
+            work.string("tool") == null && (work["requests"] as? JsonArray)?.isEmpty() == true &&
+            finished("agents") && finished("processes")
+    }
+
     val running = sessions.values.count { it["running"] == JsonPrimitive(true) }
     val agents = sessions.values.sumOf { (it["agents"] as? JsonArray)?.size ?: 0 }
     val processes = sessions.values.sumOf { (it["processes"] as? JsonArray)?.size ?: 0 }
@@ -102,6 +119,58 @@ internal class Tasks(body: JsonObject) {
         }
     }
 }
+internal class AlertReaders {
+    // Main thread only. Read the live selection at delivery, including during presence network delays.
+    private val readers = mutableMapOf<String, Pair<String, () -> String?>>()
+    fun register(device: String, account: String, reading: () -> String?) { readers[device] = account to reading }
+    fun remove(device: String) { readers.remove(device) }
+    fun active(account: String?, session: String) = readers.values.any { (identity, reading) ->
+        account == identity && reading() == session
+    }
+}
+
+private val terminalStates = setOf("completed", "finished", "failed", "exited", "stopped", "cancelled", "killed", "done")
+
+private fun JsonObject.snoozed(now: Long) = ((get("snooze") as? JsonPrimitive)?.doubleOrNull ?: 0.0) > now
+
+// Only an explicit completion can arm a review. Activity snapshots alone never do.
+internal class ReviewQueue {
+    private val sent = mutableMapOf<String, String>()
+    private val pending = linkedSetOf<String>()
+    val waiting get() = pending.isNotEmpty()
+
+    fun receive(event: Signal) {
+        if (event.type == "reset") pending.clear()
+        val session = event.session ?: return
+        if (event.quiet) {
+            pending.remove(session)
+            return
+        }
+        when (event.type) {
+            "done" -> pending.add(session)
+            "attention", "request" -> pending.remove(session)
+        }
+    }
+
+    fun ready(api: AlertApi, tasks: Tasks): List<String> {
+        val rows = pending.associateWith { api.session(it) }
+        val now = System.currentTimeMillis() / 1000
+        return buildList {
+            for ((session, row) in rows) {
+                val tail = row?.string("lastId")
+                if (row == null || row.snoozed(now) || tail == null || sent[session] == tail ||
+                    ((row["unread"] as? JsonPrimitive)?.intOrNull ?: 0) <= 0) {
+                    pending.remove(session)
+                } else if (row.string("firstUnreadId") != null && tasks.idle(session)) {
+                    sent[session] = tail
+                    pending.remove(session)
+                    add(session)
+                }
+            }
+        }
+    }
+}
+
 internal class AlertRejected : IOException()
 
 internal class AlertApi(private val config: AlertConfig, client: OkHttpClient) {
@@ -152,10 +221,9 @@ internal class AlertApi(private val config: AlertConfig, client: OkHttpClient) {
 
     fun tasks() = Tasks(json("activity"))
 
-    fun snoozed(session: String, now: Long): Boolean = json("sessions", session = session)
-        .getValue("sessions").jsonArray.any {
-            ((it.jsonObject["snooze"] as? JsonPrimitive)?.doubleOrNull ?: 0.0) > now
-        }
+    fun session(id: String) = json("sessions", session = id).getValue("sessions").jsonArray.singleOrNull()?.jsonObject
+
+    fun snoozed(session: String, now: Long): Boolean = session(session)?.snoozed(now) == true
 
     fun listen(after: Long, connected: () -> Unit = {}, consume: (Signal) -> Unit) {
         stream.newCall(config.events(after)).execute().use { response ->
