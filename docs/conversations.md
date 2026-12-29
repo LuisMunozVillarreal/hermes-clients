@@ -10,9 +10,9 @@ Conversations does not use the calls/SMS receiver or its credentials. Recording 
 
 Select **Coordinator** beside **Chats** on desktop. This replaces the chat list with active workers and notices. A single coordinator session handles messages. Its numbered topics are native Kanban tasks created in this workspace's profile, not imported chats or Discord threads. Install the matching plugin and keep the native Kanban dispatcher enabled for execution.
 
-Choose **New topic** to save a plan in triage, or check **Start immediately** to queue it. You can also say “Create a topic: review the build” and later “Start topic one”. **Steer** sends a message to the coordinator and adds a task comment. A comment is not a guaranteed live interruption. Refer back with “Regarding topic 1, version 2…” or “Regarding message 7…”. The coordinator receives a fresh, bounded board summary with each message.
+Choose **New topic** to save a plan in triage, or check **Start immediately** to queue it. You can also say “Create a topic: review the build” and later “Start topic one”. **Steer** sends a message to the coordinator and posts guidance to the selected task. Open a worker session on its card to inspect the transcript or send guidance directly. A running worker can pick up queued guidance at its next tool result, not in the middle of an operation. If it finishes first, the comment remains on the task. A message to a closed session is a comment only. It does not start another run. Refer back with “Regarding topic 1, version 2…” or “Regarding message 7…”. For other requests the configured auxiliary model can identify the intended topic, distinguish a plan from a request to begin work, or ask for clarification. The coordinator receives a fresh, bounded board summary and recent numbered evidence on each submitted turn. The `hermes-clients:coordinator-mode` skill guides recovery after compaction. Topic links and revisions live outside the model context.
 
-**Pin for reading** freezes the current version. Changes appear underneath it until **Mark read** releases the pin. If updates arrived, the newest version is unread. Earlier versions remain in history. New progress, status, blocker and result labels replace superseded facts. Free-form notes aren't automatically fact-checked.
+**Pin for reading** freezes the current version. Changes appear underneath it until **Mark read** releases the pin. If updates arrived, the newest version is unread. Earlier versions remain in history. The native facts appear first. After a change, a background model call combines earlier decisions, current information and the latest reply into a revised brief. Repeated polls reuse the result. If the model is unavailable, the card retains the native facts. Use version history to check the original wording.
 
 **Send as I speak** keeps the microphone open until stopped or you leave the view. Four seconds of silence after speech sends a segment. Wait for pending sends before leaving. Voice messages require server transcription; the numbered log keeps the text. Busy-turn steering uses the transcript rather than a second audio attachment.
 
@@ -43,32 +43,6 @@ Disconnect clears the window's in-memory token, not the Webapp login. Sign out o
 - **Android:** build `android/gradlew -p android assembleSandboxDebug` using the [Android toolchain](../README.md). Launch Hermes Clients and unlock Conversations with biometrics or your device PIN, pattern or password. **Calls & SMS** is available on both the connection screen and the conversation list. Without a device lock, Hermes Clients opens the phone archive instead. The share sheet stages content for review. Launcher shortcuts and the Quick Settings tile provide quick access. Voice notes require microphone consent and an active signed-in workspace.
 - **Alerts:** enable them in **Settings** on the conversation list. Web and desktop need an open workspace. Two falling notes mean a chat is ready for review. Three rising notes mean a question or approval needs your answer. Android can keep a separate Keystore-encrypted Webapp credential for its opt-in foreground listener. It uses authenticated server-sent events over HTTPS, not Firebase. It supports inline replies, unlocked approval review and a task widget. Turning off alerts stops background access. Disconnecting the chat alone does not. No automatic restart after a reboot. Network restrictions and Android power management can delay alerts.
 
-## Optional Discord coordinator
-
-Hermes Clients also ships the [coordinator skill](../plugin/skills/coordinator-mode/SKILL.md) and a local Kanban helper. They do not add a client screen or mirror conversations. By default Hermes Clients registers neither the skill nor the coordinator hook. To opt in, use the default Hermes profile with Discord, the default Kanban board, the native dispatcher and notification delivery configured. The gateway must support `register_skill`, `pre_llm_call` and native Kanban subscriptions.
-
-Create `bridge-coordinator.json` in the active Hermes home, **outside** the repository and plugin directory. Restrict it to the profile owner. Replace all four placeholders with decimal strings. The parent is the channel containing the thread, not the thread itself.
-
-```json
-{
-  "owner_id": "<Discord user ID>",
-  "thread_id": "<Discord thread ID>",
-  "guild_id": "<Discord server ID>",
-  "parent_chat_id": "<Discord parent channel ID>"
-}
-```
-
-If migrating, stop the gateway before switching. Disable the old `thread-coordinator` plugin and move its directory and the old unqualified `skills/coordinator-mode` directory outside discovery paths. Stage and install the single `hermes-clients` package as described above. Keep the same route, profile and board. Existing subscriptions and message keys still apply. Do not recreate cards or enable both hooks. Start the gateway with Hermes Clients enabled. Restart after changing the route or removing the file to opt out. Disabling coordination does not cancel tasks or remove their native subscriptions.
-
-Only the configured owner's Discord thread gets the `hermes-clients:coordinator-mode` prompt and a fresh digest each turn, including after compaction. Workers and delegated sessions do not. The digest uses native notification subscriptions, not session IDs. To check without starting work, run the following with the same profile and Python environment that can import Hermes:
-
-```sh
-python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-clients/manage.py" status
-python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-clients/manage.py" list
-```
-
-`list` includes IDs omitted from the digest. `start` accepts the skill's JSON request on stdin, assigns `default` and subscribes the thread to native task notifications. It is a local board write, not a way to test routing. Only the hook checks the active Discord session. Keep helper access private.
-
 ## Use and limits
 
 - Above the chat list, **Chats** counts distinct chats matching the current filters and search. The live counts of unread messages, main agents, subagents and processes cover the whole workspace. Right-click a chat for its menu. Use the reply button on highlighted chats to see pending questions and approvals. Read markers sync between Hermes Clients on the same profile. Discord does not expose your personal read position to the bot. **Closed** includes manually closed chats, Hermes archives and confirmed Discord archives. **Discord archived** shows only confirmed Discord archives. The composer shows the model name and reasoning level, with a dash for unknown values. Select them to change settings.
@@ -84,7 +58,7 @@ python "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-clients/manage.py" list
 
 ## Verification
 
-For the packaged coordinator, use a Hermes Python environment from the repository root. The tests use disposable homes and check the default board path before connecting. They need no Discord account or live dispatcher.
+For the packaged coordinator, use a Hermes Python environment from the repository root. The package test checks skill discovery in a disposable profile without a Discord account or live dispatcher.
 
 ```sh
 (

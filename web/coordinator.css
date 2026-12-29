@@ -45,3 +45,12 @@
 .co-mic {border-color:var(--line); font-size:.85rem; padding:.38rem .6rem}
 .co-mic[aria-pressed=true] {color:var(--danger); border-color:currentColor}
 .co-state {color:var(--muted)}
+.co-delivery:not(:empty) {margin-top:.6rem; color:var(--accent); white-space:pre-wrap; font-size:.86rem}
+.co-runs:not(:empty),.co-pages {display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.6rem; font-size:.85rem}
+.co-runs button,.co-pages button {border-color:var(--line)}
+.co-worker {width:min(46rem,90vw); height:min(44rem,90vh); padding:0; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:1rem}
+.co-worker[open] {display:flex; flex-direction:column}
+.co-worker header {justify-content:space-between; padding:.75rem 1rem; border-bottom:1px solid var(--line)}
+.co-worker h2 {color:var(--ink); flex:1}
+.co-worker .co-log {flex:1; overflow-anchor:none; padding:1rem}
+.co-worker [role=status]:not(:empty),.co-pages {padding:.4rem 1rem; color:var(--muted); font-size:.85rem}

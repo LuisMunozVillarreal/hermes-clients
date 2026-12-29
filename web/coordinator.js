@@ -92,7 +92,7 @@ export function mountCoordinator({ root, api, voice }) {
     target.disabled = !!current;
     mic.setAttribute('aria-pressed', String(!!current));
     mic.textContent = current ? 'Stop microphone' : 'Send as I speak';
-    for (const btn of cards.querySelectorAll('.co-steer')) btn.disabled = !!current;
+    for (const btn of cards.querySelectorAll('.co-steer, .co-runs button')) btn.disabled = !!current;
   }
 
   mic.onclick = async () => {
@@ -168,10 +168,114 @@ export function mountCoordinator({ root, api, voice }) {
     if (!closed && document.activeElement === document.body) input.focus();
   };
 
+  let syncWorker;
+  function runLabel(sessions, session) {
+    return `Run ${sessions.indexOf(session) + 1} · ${session.active ? 'Active' : 'Inactive'}`;
+  }
+
+  function openWorker(topic, session) {
+    const address = { topic: topic.id, session: session.id };
+    const dialog = document.createElement('dialog');
+    dialog.className = 'co-worker';
+    dialog.setAttribute('aria-label', 'Worker conversation');
+    dialog.innerHTML = `<header><h2></h2><button>Close</button></header>
+      <div class="co-pages"><button hidden>Earlier messages</button><button>Latest messages</button></div>
+      <div role="status"></div>
+      <div class="co-log" role="log" aria-label="Worker messages" tabindex="0"></div>
+      <div class="co-result" role="status"></div>
+      <form><textarea rows="2" aria-label="Message worker" placeholder="Message this worker"></textarea>
+        <button class="primary" type="submit"></button></form>`;
+    const history = dialog.querySelector('.co-log');
+    const status = dialog.querySelector('[role=status]');
+    const [close, earlier, latest] = dialog.querySelectorAll('button');
+    close.onclick = () => dialog.close();
+    dialog.onclose = () => {
+      if (syncWorker === updateWorker) syncWorker = null;
+      dialog.remove();
+    };
+    panel.append(dialog);
+    dialog.showModal();
+
+    const composer = dialog.querySelector('form');
+    const draft = composer.querySelector('textarea');
+    const send = composer.querySelector('button');
+    const result = dialog.querySelector('.co-result');
+    function updateWorker() {
+      const current = topics.find(t => t.id === address.topic);
+      const run = current?.sessions?.find(s => s.id === address.session);
+      if (!run) return dialog.close();
+      text(dialog.querySelector('h2'), `#${current.id} ${current.title} · ${runLabel(current.sessions, run)}`);
+      text(send, run.active ? 'Steer worker' : 'Send follow-up');
+    }
+    syncWorker = updateWorker;
+    updateWorker();
+    draft.onkeydown = event => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      composer.requestSubmit();
+    };
+    composer.onsubmit = async event => {
+      event.preventDefault();
+      const value = draft.value.trim();
+      if (!value || send.disabled || closed || !dialog.open) return;
+      send.disabled = draft.readOnly = true;
+      text(result, 'Sending…');
+      try {
+        const { delivery, detail } = await api.post(path, { action: 'steer', ...address, text: value });
+        if (closed || !dialog.open) return;
+        if (typeof delivery !== 'string' || !delivery.trim()) throw Error();
+        text(result, detail ? `${delivery}: ${detail}` : delivery);
+        draft.value = '';
+      } catch {
+        text(result, 'Delivery unconfirmed. Check the conversation before retrying.');
+      } finally {
+        send.disabled = draft.readOnly = false;
+      }
+    };
+
+    async function load(before) {
+      latest.disabled = earlier.disabled = true;
+      text(status, 'Loading…');
+      try {
+        const body = { action: 'session', ...address };
+        if (before != null) body.before = before;
+        const page = await api.post(path, body);
+        if (closed || !dialog.open) return;
+        const rows = page.messages.map(message => {
+          const row = document.createElement('div');
+          row.innerHTML = '<strong></strong><span></span>';
+          text(row.firstChild, message.role);
+          text(row.lastChild, message.text);
+          return row;
+        });
+        earlier.hidden = page.before == null;
+        const cursor = page.before;
+        earlier.onclick = () => load(cursor);
+        text(status, '');
+        if (before == null) {
+          history.replaceChildren(...rows);
+          if (!rows.length) text(status, 'No messages yet.');
+          history.scrollTop = history.scrollHeight;
+        } else {
+          const offset = history.scrollHeight - history.scrollTop;
+          history.prepend(...rows);
+          history.scrollTop = history.scrollHeight - offset;
+        }
+      } catch {
+        text(status, 'Could not load worker messages.');
+      } finally {
+        latest.disabled = earlier.disabled = false;
+      }
+    }
+    latest.onclick = () => load();
+    load();
+  }
+
   function card(node, topic) {
     if (!node.children.length) {
       node.innerHTML = `<header><h3></h3><span></span></header>
         <div class="co-body"></div><div class="co-updates"></div>
+        <div class="co-delivery"></div><div class="co-runs"></div>
         <details><summary>Version history</summary><div></div></details>
         <footer><button data-action="reading">Pin for reading</button>
           <button data-action="read">Mark read</button><button data-action="start">Start</button>
@@ -191,6 +295,13 @@ export function mountCoordinator({ root, api, voice }) {
     reconcile(node.querySelector('.co-updates'), topic.updates, 'p', (item, update) => {
       item.dataset.version = `v${update.id}`;
       text(item, update.text);
+    });
+    text(node.querySelector('.co-delivery'), topic.delivery ?? '');
+    const sessions = topic.sessions ?? [];
+    reconcile(node.querySelector('.co-runs'), sessions, 'button', (btn, session) => {
+      text(btn, runLabel(sessions, session));
+      btn.disabled = !!recorder;
+      btn.onclick = () => openWorker(topic, session);
     });
     node.querySelector('details').hidden = !topic.history.length;
     reconcile(node.querySelector('details div'), topic.history.map(h => ({...h, id: h.version})), 'p',
@@ -218,6 +329,7 @@ export function mountCoordinator({ root, api, voice }) {
 
   function render(snapshot) {
     topics = snapshot.topics;
+    syncWorker?.();
     const selected = target.value;
     reconcile(find('optgroup'), topics, 'option', (option, t) => {
       option.value = String(t.id);

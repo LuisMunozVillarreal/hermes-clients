@@ -1,4 +1,7 @@
 """Keep desktop topics on the native board, scoped to this Bridge profile."""
+import json
+import re
+import time
 from contextlib import closing
 from hashlib import sha256
 
@@ -55,6 +58,30 @@ def comment(task_id, text):
         return db.add_comment(conn, task_id, 'user', text)
 
 
+def _attempts(conn, task):
+    """The dispatcher records one immutable admission per run. tasks.session_id is the creator."""
+    from hermes_cli import kanban_db as db
+    runs = {run.id: run for run in db.list_runs(conn, task.id)}
+    seen = set()
+    now = int(time.time())
+    for event in reversed(db.list_events(conn, task.id)):
+        if event.kind != 'owner_admitted' or event.run_id not in runs or event.run_id in seen:
+            continue
+        seen.add(event.run_id)
+        run = runs[event.run_id]
+        data = event.payload if isinstance(event.payload, dict) else {}
+        request = 'kanban:' + json.dumps(['default', task.id, run.id], separators=(',', ':'))
+        sid = data.get('session_id')
+        if (data.get('request_id') != request or not isinstance(sid, str)
+                or not re.fullmatch(r'local-[0-9a-f]{64}', sid)):
+            continue
+        active = (task.status == run.status == 'running' and run.ended_at is None
+                  and task.current_run_id == run.id and bool(task.claim_lock)
+                  and task.claim_lock == run.claim_lock and (task.claim_expires or 0) >= now
+                  and (run.claim_expires or 0) >= now)
+        yield run, data, active
+
+
 def list_tasks():
     from hermes_cli import kanban_db as db
     with _connection() as conn:
@@ -77,5 +104,7 @@ def list_tasks():
             tasks.append(dict(task_id=task.id, title=task.title, status=task.status,
                               text=f'{brief}\n\n{detail}' if detail else brief,
                               worker=(task.assignee or '') if task.status == 'running' else '',
+                              sessions=[{'id': data['session_id'], 'active': active}
+                                        for _, data, active in _attempts(conn, task)],
                               updates=[c.body for c in db.list_comments(conn, task.id)]))
         return tasks

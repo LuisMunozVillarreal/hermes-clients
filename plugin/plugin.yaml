@@ -1,5 +1,6 @@
 name: hermes-clients
 version: 0.1.0
-description: Conversation workspace for Hermes Webapp, Android and desktop with optional Discord coordination.
 provides_hooks:
   - pre_llm_call
+  - transform_tool_result
+description: Conversation workspace for Hermes Webapp, Android and desktop with desktop Kanban coordination.

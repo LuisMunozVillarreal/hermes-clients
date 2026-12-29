@@ -147,3 +147,106 @@ test('a late poll cannot undo a read, and failed posts retain the draft', async 
   await page.getByText('Offline').waitFor();
   assert.equal(await input.inputValue(), 'Keep me');
 });
+
+async function workers(t) {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    data.topics[0].sessions = [{ id: 'opaque-A', active: true }, { id: 'opaque-B', active: false }];
+    data.topics[0].delivery = 'Waiting for worker <img>';
+    const post = api.post;
+    api.post = async (path, body) => {
+      if (body.action !== 'session') return post(path, body);
+      calls.push([path, body]);
+      if (body.before) return { messages: [{ role: 'user', text: 'Earlier question' }], before: null };
+      return { messages: Array.from({ length: 50 }, (_, i) => ({ role: 'assistant', text: `Result ${i} <img>` })), before: 'cursor/1' };
+    };
+  });
+  await page.clock.fastForward(5000);
+  return page;
+}
+
+test('worker history opens on demand and keeps the reading position when paging', async t => {
+  const page = await workers(t);
+  assert.equal(await page.evaluate(() => calls.filter(Array.isArray).length), 0);
+  assert.match(await page.locator('article').innerText(), /Waiting for worker <img>/);
+  await page.getByLabel('Message or topic').fill('Coordinator draft');
+  await button(page, 'Run 1 · Active').click();
+  const dialog = page.getByRole('dialog');
+  const log = dialog.getByRole('log');
+  assert.match(await log.innerText(), /assistant.*Result 49 <img>/s);
+  assert.equal(await page.locator('img').count(), 0);
+  assert.ok(await log.evaluate(el => el.scrollTop > 0));
+  await log.evaluate(el => { el.scrollTop = 30; });
+  const top = () => dialog.getByText('Result 1 <img>', { exact: true }).evaluate(el => el.getBoundingClientRect().top);
+  const before = await top();
+  await button(dialog, 'Earlier messages').click();
+  await page.clock.fastForward(5000);
+  assert.match(await log.innerText(), /Earlier question.*Result 0/s);
+  assert.ok(Math.abs(await top() - before) < 1);
+  assert.equal(await button(dialog, 'Earlier messages').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.getByLabel('Message or topic').inputValue(), 'Coordinator draft');
+  const request = { action: 'session', topic: 7, session: 'opaque-A' };
+  assert.deepEqual(await page.evaluate(() => calls.filter(Array.isArray)), [
+    ['/coordinator', request], ['/coordinator', { ...request, before: 'cursor/1' }],
+  ]);
+});
+
+test('worker steering and follow-ups show actual delivery and keep uncertain drafts', async t => {
+  const page = await workers(t);
+  await page.evaluate(() => {
+    const post = api.post;
+    api.post = async (path, body) => {
+      if (body.action !== 'steer') return post(path, body);
+      calls.push([path, body]);
+      if (body.text === 'Retry later') throw Error('private transport details');
+      return { delivery: 'queued', detail: 'Awaiting pickup <img>' };
+    };
+  });
+  const dialog = page.getByRole('dialog');
+  const draft = dialog.getByRole('textbox');
+  await button(page, 'Run 1 · Active').click();
+  await draft.fill('Check failures');
+  await button(dialog, 'Steer worker').click();
+  assert.match(await dialog.innerText(), /queued.*Awaiting pickup <img>/);
+  assert.equal(await draft.inputValue(), '');
+  await button(dialog, 'Close').click();
+  await button(page, 'Run 2 · Inactive').click();
+  assert.doesNotMatch(await dialog.innerText(), /Awaiting pickup/);
+  await draft.fill('Retry later');
+  await button(dialog, 'Send follow-up').click();
+  assert.match(await dialog.innerText(), /Delivery unconfirmed/);
+  assert.doesNotMatch(await dialog.innerText(), /private transport/);
+  assert.equal(await draft.inputValue(), 'Retry later');
+  await draft.fill('Recheck');
+  await draft.press('Enter');
+  assert.match(await dialog.innerText(), /queued.*Awaiting pickup <img>/);
+  assert.equal(await page.locator('img').count(), 0);
+  assert.deepEqual(await page.evaluate(() => calls.filter(c => c[1]?.action === 'steer')), [
+    ['/coordinator', { action: 'steer', topic: 7, session: 'opaque-A', text: 'Check failures' }],
+    ['/coordinator', { action: 'steer', topic: 7, session: 'opaque-B', text: 'Retry later' }],
+    ['/coordinator', { action: 'steer', topic: 7, session: 'opaque-B', text: 'Recheck' }],
+  ]);
+});
+
+test('worker dialog follows run state and discards revoked history even if a refresh arrives late', async t => {
+  const page = await workers(t);
+  await button(page, 'Run 1 · Active').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('Private draft');
+  await page.evaluate(() => {
+    data.topics[0].sessions[0].active = false;
+    api.post = () => new Promise(resolve => { window.finish = resolve; });
+  });
+  await page.clock.fastForward(5000);
+  assert.ok(await button(dialog, 'Send follow-up').isVisible());
+  assert.equal(await dialog.getByRole('textbox').inputValue(), 'Private draft');
+  await button(dialog, 'Latest messages').click();
+  await page.evaluate(() => { data.topics[0].sessions.shift(); });
+  await page.clock.fastForward(5000);
+  await page.evaluate(() => finish({ messages: [{ role: 'assistant', text: 'Private reply' }], before: null }));
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.doesNotMatch(await page.locator('body').textContent(), /Private reply|Result 49/);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});

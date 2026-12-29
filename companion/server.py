@@ -391,7 +391,8 @@ def make_router(create=configured_workspace, authenticate=require_owner):
                 worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
             if space is not None:
-                await asyncio.gather(space.gateway.close(), space.history.close(), return_exceptions=True)
+                await asyncio.gather(space.coordinator.close(), space.gateway.close(), space.history.close(),
+                                     return_exceptions=True)
                 space.db.close()
 
     router = APIRouter(lifespan=lifespan)

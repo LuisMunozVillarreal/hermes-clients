@@ -16,6 +16,8 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
+        self.interpret = AsyncMock(return_value={'action':'message', 'topic':None})
+        self.consolidate = AsyncMock(return_value='')
         self.gateway, self.activity, self.history, self.media = [AsyncMock() for _ in range(4)]
         self.gateway.send.return_value = {'session': 'main', 'status': 'accepted'}
         self.history.history.return_value = {'messages': [], 'before': None}
@@ -39,6 +41,8 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         space = Workspace(self.directory, self.gateway, self.activity, self.history, self.media)
         self.addCleanup(space.db.close)
         space.coordinator._board = self.board
+        space.coordinator.interpret = self.interpret
+        space.coordinator.consolidate = self.consolidate
         self.app.state.hermes_clients_runtime = (self.app.state.session_authority, space)
 
     async def api(self, status=200, **body):
@@ -46,6 +50,69 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
                                              json=body, headers={'Authorization': 'Bearer test'})
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
+
+    async def test_natural_routing_and_clarification(self):
+        self.interpret.return_value = {'action':'clarify', 'text':'Which topic?'}
+        view = await self.api(action='message', text='What about the other one?')
+        self.assertEqual(view['messages'][-1]['text'], 'Which topic?')
+        self.gateway.send.assert_not_called()
+        self.interpret.return_value = {'action':'message', 'topic':1}
+        await self.api(action='message', text='Use arrows for navigation')
+        self.board.comment.assert_called_once_with('native', 'Use arrows for navigation')
+        self.interpret.return_value = {'action':'create', 'text':'Consider mouse support', 'run':False}
+        self.board.create.side_effect = lambda *args: self.board.list_tasks.return_value.append(
+            dict(self.task, task_id='next', status='triage')) or 'next'
+        view = await self.api(action='message', text='Put mouse support on my backlog')
+        self.assertEqual(view['messages'][-1]['topic'], 2)
+        self.assertEqual(self.board.create.call_args.args[:2], ('Consider mouse support', False))
+        self.interpret.return_value = {'action':'start','topic':2}
+        await self.api(action='message', text='Go ahead with mouse support')
+        self.board.start.assert_called_once_with('next')
+
+    async def test_merge_is_cached_and_never_rewrites_a_reading_card(self):
+        original, = (await self.api())['topics']
+        await self.api(action='reading', topic=1, version=1)
+        self.consolidate.return_value = 'Blue instead of red, because of contrast.'
+        self.task['updates'].extend(['Use red', 'Change to blue for contrast'])
+        await self.api()
+        await asyncio.sleep(0)
+        pinned, = (await self.api())['topics']
+        self.assertEqual(pinned['text'], original['text'])
+        self.assertIn('Blue instead', pinned['updates'][-1]['text'])
+        current, = (await self.api(action='read', topic=1, version=1))['topics']
+        self.assertEqual(current['text'], self.consolidate.return_value)
+        self.restart()
+        reopened, = (await self.api())['topics']
+        self.assertEqual(reopened, current)
+        self.consolidate.assert_awaited_once()
+
+    async def test_routing_after_context_loss(self):
+        await self.api(action='message', text='Regarding topic one, keep the original colours')
+        self.restart()
+        self.history.history.return_value = {'messages':[], 'before':None}
+        view = await self.api(action='message', text='What is outstanding?')
+        prompt = self.gateway.send.await_args.args[1]
+        self.assertIn('hermes-clients:coordinator-mode', prompt)
+        self.assertIn('keep the original colours', prompt)
+        self.assertIn('native', prompt)
+        self.assertEqual(len(view['messages']), 2)
+
+    async def test_worker_session_and_steering(self):
+        self.task['sessions'] = [{'id': 'run-1', 'active': True}]
+        view = await self.api()
+        self.assertEqual(view['topics'][0].get('sessions'), self.task['sessions'])
+        with patch('companion.coordinator_workers.inspect_session', return_value={'messages': [], 'before': None}) as inspect:
+            await self.api(404, action='session', topic=1, session='unrelated')
+            inspect.assert_not_called()
+            await self.api(action='session', topic=1, session='run-1')
+            inspect.assert_awaited_once()
+        with patch('companion.coordinator_workers.steer', return_value={'delivery':'queued', 'detail':'Pending'}) as steer:
+            result = await self.api(action='steer', topic=1, session='run-1', text='Pause')
+            self.assertEqual(result['delivery'], 'queued')
+            self.gateway.send.assert_not_called()
+            view = await self.api(action='message', topic=1, text='Use Ctrl')
+            self.assertIn('Pending', view['topics'][0]['delivery'])
+            self.assertEqual(steer.await_count, 2)
 
     async def test_native_topic_end_to_end(self):
         from hermes_cli import kanban_db as db

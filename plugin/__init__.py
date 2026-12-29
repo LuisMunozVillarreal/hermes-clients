@@ -1,12 +1,10 @@
-"""The dashboard manifest owns Conversations. Discord coordination is opt-in."""
+"""The desktop workspace supplies the coordinator context on each submission."""
 from pathlib import Path
-
-from .coordinator import configured_route
 
 
 def register(ctx):
-    route = configured_route()
-    if route is not None:
-        skill = Path(__file__).parent / 'skills/coordinator-mode/SKILL.md'
-        ctx.register_skill('coordinator-mode', skill, 'Use only in the opted-in Discord coordinator thread.')
-        ctx.register_hook('pre_llm_call', route.context)
+    from .companion.coordinator_workers import register_worker
+
+    register_worker(ctx)
+    ctx.register_skill('coordinator-mode', Path(__file__).parent / 'skills/coordinator-mode/SKILL.md',
+                       'Use only in the Hermes Clients desktop Coordinator.')
