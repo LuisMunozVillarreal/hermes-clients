@@ -9,6 +9,15 @@ from unittest.mock import AsyncMock, Mock, patch
 import run as acceptance
 
 
+AUTOMATION = acceptance.ROOT / 'automation/src/main/java/com/lm3labs/automation'
+
+
+def kotlin_body(cls, method):
+    source = (AUTOMATION / f'{cls}.kt').read_text()
+    body = source.split(f'fun {method}(', 1)[1].split('{', 1)[1].split('\n    }', 1)[0]
+    return '\n'.join(line.partition('//')[0] for line in body.splitlines()).strip()
+
+
 class RetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_first_sync_upload_fails_before_archive_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -39,6 +48,25 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(backend.await_count, 5)
                 acceptance.assert_automatic_retry(acceptance.events()[1:-1])
 
+    def test_wait_for_inbox_even_when_modem_accepts_sms_immediately(self):
+        body = acceptance.CANCEL_SMS_BODY
+        with (patch('evidence.subprocess.check_output', side_effect=[
+                'NOT_READY', 'LOADED', 'OK', 'No result found.',
+                'Row: 0 body=' + acceptance.SMS_BODY, 'Row: 1 body=' + body]) as adb,
+              patch('evidence.time.sleep')):
+            acceptance.send_sms(body)
+        calls = [c.args[0] for c in adb.call_args_list]
+        self.assertEqual([c[1] for c in calls], ['shell', 'shell', 'emu', 'shell', 'shell', 'shell'])
+        self.assertEqual(calls[2][-1], body)
+        self.assertIn('content://sms/inbox', calls[-1])
+
+    def test_missing_sms_does_not_allow_empty_sync_or_reinject(self):
+        with (patch('evidence.subprocess.check_output', side_effect=['LOADED', 'OK', 'No result found.']) as adb,
+              patch('evidence.time.monotonic', side_effect=[0, 90]),
+              self.assertRaisesRegex(TimeoutError, 'inbox')):
+            acceptance.send_sms(acceptance.SMS_BODY)
+        self.assertEqual(adb.call_count, 3)
+
     def test_rejects_missing_reordered_or_duplicate_attempts(self):
         identity = {'path': '/archive', 'phase': '04-sync', 'status': 200}
         failed = {'path': '/batches', 'phase': '04-sync', 'status': 503}
@@ -51,17 +79,32 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
                 acceptance.assert_automatic_retry(requests)
 
     def test_sync_launches_target_app_home_not_android_launcher_home(self):
+        device = (AUTOMATION / 'DeviceFlow.kt').read_text()
+        self.assertIn(f'val app = "{acceptance.PACKAGE}"', device)
+        self.assertIn('fun id(name: String): BySelector = By.res(app, name)', device)
+        self.assertIn('fun control(name: String): UiObject2 = visible(id(name)', device)
         for journey in ('04-sync', '10-vpn-sync', '11-existing-vpn'):
             with self.subTest(journey=journey):
-                flow = Path(__file__).with_name('flows').joinpath(f'{journey}.yaml').read_text()
-                first_tap = flow.split('- launchApp:', 1)[1].split('- tapOn:', 1)[1].split('\n-', 1)[0]
-                self.assertIn('id: nav_overview', first_tap)
+                cls, method = acceptance.METHODS[journey].split('#')
+                body = kotlin_body(cls, method)
+                if cls == 'Sync':
+                    self.assertRegex(body, r'^launch\(\)\s+openHome\(\)')
+                    self.assertTrue(kotlin_body(cls, 'openHome').startswith('tapTab("nav_overview", "Home")'))
+                    self.assertIn('val tab = control(name)', kotlin_body(cls, 'tapTab'))
+                else:
+                    self.assertRegex(body, r'^launch\(\)\s+syncFromHome\(\)')
+                    self.assertTrue(kotlin_body(cls, 'syncFromHome').startswith(
+                        'visible(id("nav_overview").desc("Home").enabled(true)).click()'))
 
-    def test_maestro_waits_for_retry_then_success_without_another_tap(self):
-        flow = Path(__file__).with_name('flows').joinpath('04-sync.yaml').read_text()
-        sync = flow.split('- tapOn:\n    id: btn_sync', 1)[1]
-        self.assertIn('Waiting to retry', sync)
-        waiting, completed = sync.split('Sync completed successfully', 1)
-        self.assertNotIn('tapOn:', waiting)
-        self.assertEqual(waiting.count('- extendedWaitUntil:'), 2)
-        self.assertIn('History', completed)
+    def test_sync_waits_for_retry_then_success_without_another_tap(self):
+        start = kotlin_body('Sync', 'startSync')
+        self.assertRegex(start, r'control\("btn_sync"\)\.click\(\)\s+observe\(\)')
+        self.assertEqual(start.count('.click('), 1)
+        sync = kotlin_body('Sync', 'sync')
+        self.assertEqual(sync.count('startSync'), 1)
+        self.assertRegex(sync, r'startSync\s*\{\s*visible\(id\("tv_status"\)\.textContains\("Waiting to retry"\), 30_000\)'
+                               r'\s*\}\s*completed\(90_000\)')
+        self.assertEqual(kotlin_body('Sync', 'completed'),
+                         'visible(id("tv_status").textContains("Sync completed successfully"), timeout)')
+        self.assertIn('verifyHistory()', sync.split('completed(90_000)', 1)[1])
+        self.assertIn('tapTab("nav_synced", "History")', kotlin_body('Sync', 'verifyHistory'))

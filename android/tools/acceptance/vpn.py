@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import time
 
-from evidence import SMS_ADDRESS, SMS_BODY, assert_archive, assert_no_uploads
+from evidence import send_sms, SMS_BODY, assert_archive, assert_no_uploads
 
 DEVICE = 'wg-accept'
 HOST = '10.77.0.1'
@@ -104,7 +104,7 @@ def tunnels():
     return {name for name in names if name.startswith('tun') and name[3:].isdigit()}
 
 
-def run_vpn(state, token, results, journey, events):
+def run_vpn(state, record, events):
     import external
     checks = {}
     archive = state / 'archive.sqlite'
@@ -117,8 +117,9 @@ def run_vpn(state, token, results, journey, events):
             (state / 'phase').write_text(name)
             start = len(events())
             before = counters()
-            results.append(journey(name, token))
-            assert results[-1]['passed'], name
+            result = record(name)
+            # A pending video is not a pass. The caller drains and checks all results.
+            assert not {'error', 'video_error', 'result_error'}.intersection(result), name
             trace = events()[start:]
             assert all(e['phase'] == name for e in trace)
             verify_route(trace, before, counters(), external=existing, upload=upload, unavailable=unavailable)
@@ -127,7 +128,7 @@ def run_vpn(state, token, results, journey, events):
 
         exercise('08-vpn-setup')
         exercise('09-vpn-test')
-        cmd('adb', 'emu', 'sms', 'send', SMS_ADDRESS, SMS_BODY)
+        send_sms(SMS_BODY)
         exercise('10-vpn-sync', upload=True)
         assert_archive(archive)
         # Add a different category so the existing-VPN run cannot be a no-op.

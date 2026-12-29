@@ -1,6 +1,8 @@
 """Assertions against the real isolated receiver's durable SQLite archive."""
 import json
 import sqlite3
+import subprocess
+import time
 import xml.etree.ElementTree as ET
 
 CANCEL_SMS_BODY = 'Hermes synthetic pending cancellation message'
@@ -10,6 +12,27 @@ SMS_ADDRESS = '15555550123'
 
 def assert_emulator(serial, qemu):
     assert serial.startswith('emulator-') and qemu == '1', 'Refusing non-emulator device'
+
+
+def send_sms(body):
+    # A freshly booted modem can acknowledge a send before Messages has
+    # stored it. Never start a sync against an empty inbox or send twice.
+    def adb(*args):
+        return subprocess.check_output(['adb', *args], text=True, timeout=10).strip()
+
+    deadline = time.monotonic() + 60
+    while adb('shell', 'getprop', 'gsm.sim.state').split(',')[0] not in ('READY', 'LOADED'):
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Emulator SIM did not become ready')
+        time.sleep(0.5)
+    adb('emu', 'sms', 'send', SMS_ADDRESS, body)
+    while True:
+        rows = adb('shell', 'content', 'query', '--uri', 'content://sms/inbox', '--projection', 'body')
+        if any(row.partition(' body=')[2] == body for row in rows.splitlines()):
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Synthetic SMS missing from Android inbox')
+        time.sleep(0.5)
 
 
 def assert_archive(path, resumed=False):

@@ -23,4 +23,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "HermesClients"
 include(":app")
-if (System.getenv("BRIDGE_ENGINE") == "uiautomator") include(":automation")
+// Only acceptance builds request this standalone driver. Keep it out of normal app builds.
+if (gradle.startParameter.taskNames.any { it.removePrefix(":").startsWith("automation:") }) {
+    include(":automation")
+}
