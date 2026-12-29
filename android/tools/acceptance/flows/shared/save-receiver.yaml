@@ -1,9 +1,5 @@
 appId: com.lm3labs.hermesbridge.ci
 ---
-- launchApp:
-    clearState: true
-    permissions:
-      all: deny
 - extendedWaitUntil:
     visible:
       id: btn_receiver_setup

@@ -159,6 +159,40 @@ class WorkspaceActivityTest {
         return fixture
     }
 
+    @Test @Config(qualifiers = "w900dp-h600dp")
+    fun wideLayoutKeepsListBesideConversationAndRetriesTransientLogin() {
+        val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
+        val activity = screen.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        screen.setup()
+        try {
+            requireNotNull(PromptShadow.latest).succeed()
+            val fixture = Fixture()
+            var attempts = 0
+            activity.clientFactory = { _, key ->
+                assertEquals("retry-token", key)
+                if (++attempts == 1) throw NativeFailure("Retry", status = 503)
+                fixture
+            }
+            val (address, token) = activity.controls().filterIsInstance<android.widget.EditText>().toList()
+            address.setText(fixture.origin)
+            token.setText("retry-token")
+            activity.tap("Connect")
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("retry-token", token.text.toString())
+            assertFalse(token.isSaveEnabled)
+            activity.tap("Connect")
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("", token.text.toString())
+            fun list() = activity.findViewById<ViewGroup>(android.R.id.content).descendants.filterIsInstance<android.widget.ListView>().single()
+            val row = list().adapter.getView(1, null, list()) as ViewGroup
+            (row.descendants.filterIsInstance<android.widget.TextView>().first { it.text == "Earlier conversation" }.parent as ViewGroup).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(activity.controls().any { it.text.contains("Welcome back") })
+            assertTrue(list().isShown)
+        } finally { screen.pause().stop().destroy() }
+    }
+
     @Test fun `native home opens history and new chats with back to list and separate archive`() {
         val screen = Robolectric.buildActivity(WorkspaceActivity::class.java)
         val activity = screen.get()

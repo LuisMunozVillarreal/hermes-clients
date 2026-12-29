@@ -11,6 +11,7 @@ rendering and recording load on the hosted runner.
 
 | Journey | Assertions |
 | --- | --- |
+| 01 sync bootstrap | The sync shard unlocks the native workspace, uses a separate disposable HTTPS conversation fixture, sends a message, opens Activity, answers a question and checks the reply and read position through a second HTTP client. It then configures Calls & SMS without uploading. This does not test a live model or gateway. |
 | 01 configuration | Save synthetic credentials, leave and reopen; encrypted saved state visible; receiver identity verified with no upload |
 | 02 upgrade | `adb install -r` of the higher-version APK, retained encrypted credentials, edit/discard, blank-token save, process restart |
 | 03 connection | Saved receiver authenticated without phone-data permissions; no upload |

@@ -10,6 +10,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -32,6 +33,8 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 internal class NativeList(private val host: NativeHost) : NativePanel {
+    private var activity = NativeListActivity(null, 0)
+    private var loaded = false
     private val context = host.activity
     private val scope = CoroutineScope(host.scope.coroutineContext + SupervisorJob(host.scope.coroutineContext[Job]))
     private var loading: Job? = null
@@ -44,7 +47,8 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
     private var folders = emptyList<String>()
     private var folder = ""
     private var filter = NativeListFilter.ALL
-    private var tab = "Open"
+    private var chosenTab: String? = null
+    private val tab get() = chosenTab ?: if (results == null) "Open" else "All"
     private var limit = 60
     private var error = ""
     private var target: NativeListSession? = null
@@ -78,7 +82,7 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         isSingleLine = true
         imeOptions = EditorInfo.IME_ACTION_SEARCH
         setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_SEARCH) { search(); true } else false
+            if (action == EditorInfo.IME_ACTION_SEARCH) { search(submitted = true); true } else false
         }
     }
     private val scopeButton = button(modes.getValue(mode)) {
@@ -91,18 +95,24 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             resetSearch()
         }
     }
-    private val searchOptions = line().apply {
-        flex(scopeButton)
-        addView(button("Clear") { clear() }.apply { contentDescription = "Clear search" })
+    private val advanced: MaterialButton = button("Advanced search") {
+        controls.isVisible = !controls.isVisible
+    }
+    private val clearButton = button("Clear") { clear() }.apply {
+        contentDescription = "Clear search"
         isVisible = false
     }
-    private val tabs = listOf("Open", "Closed", "Snoozed", "All").map { title ->
+    private val searchOptions = line().apply {
+        flex(advanced)
+        addView(clearButton)
+    }
+    private val tabs = listOf("All", "Open", "Closed", "Snoozed", "Discord archived").map { title ->
         Chip(context).apply {
             text = title
             isCheckable = true
             isChecked = title == tab
             isCheckedIconVisible = false
-            setOnClickListener { tab = title; reset() }
+            setOnClickListener { chosenTab = title; reset() }
         }
     }
     private val folderButton = button("All folders") {
@@ -116,11 +126,16 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         }
     }
     private val controls = column().apply {
+        isVisible = false
+        addView(scopeButton)
         addView(HorizontalScrollView(context).apply {
             addView(line().apply { tabs.forEach { addView(it) } })
         })
         addView(line().apply { flex(folderButton); flex(filterButton) })
     }
+    private val count = label(14f).apply { setTypeface(null, Typeface.BOLD) }
+    private val totals = label()
+    private val freshness = label().apply { setTextColor(context.getColor(R.color.error)) }
     private val summary = label().apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setPadding(0, dp(8), 0, dp(4))
@@ -132,13 +147,16 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         divider = null
         addHeaderView(column().apply {
             setPadding(dp(16), dp(4), dp(16), 0)
+            addView(this@NativeList.count)
+            addView(totals)
+            addView(freshness)
             addView(MaterialButton(context).apply {
                 text = "New conversation"
                 setOnClickListener { open(null) }
             })
             addView(line().apply {
                 flex(field)
-                addView(button("Search") { search() })
+                addView(button("Search") { search(submitted = true) })
             })
             addView(searchOptions)
             addView(controls)
@@ -148,11 +166,23 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         adapter = rows
     }
 
+    private val delayedSearch = Runnable {
+        val text = field.text ?: return@Runnable
+        if (scope.isActive && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) < 0) search()
+    }
+
     init {
         field.doAfterTextChanged { resetSearch() }
+        field.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN) {
+                clear()
+                true
+            } else false
+        }
     }
 
     override fun dispose() {
+        field.removeCallbacks(delayedSearch)
         scope.cancel()
         dialog?.dismiss()
     }
@@ -160,26 +190,35 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
     override fun refresh() {
         if (!scope.isActive) return
         loading?.cancel()
-        if (sessions.isEmpty() && results == null) summary.text = "Loading conversations…"
+        if (!loaded && results == null) {
+            summary.isVisible = true
+            summary.text = "Loading conversations…"
+        }
         loading = scope.launch {
             try {
                 val data = host.api.get("/sessions").getJSONArray("sessions").nativeListObjects()
                 ensureActive()
-                val activity = try {
-                    host.api.get("/activity").getJSONObject("sessions")
+                val snapshot = try {
+                    host.api.get("/activity")
                 } catch (failure: Exception) {
                     ensureActive()
                     null
                 }
                 ensureActive()
-                sessions = data.map { NativeListSession(it, activity?.optJSONObject(it.getString("id"))) }
+                activity = NativeListActivity(snapshot, now())
+                loaded = true
+                sessions = data.map { NativeListSession(it, activity.work(it.getString("id"))) }
                     .sortedWith(compareByDescending<NativeListSession> { it.pinned }.thenByDescending { it.updated })
                     .associateBy { it.id }
                 folders = sessions.values.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
                 if (folder !in folders) folder = ""
-                error = if (activity == null) "Activity unavailable." else ""
+                results = results?.map { entry ->
+                    entry.copy(session = sessions[entry.session.id] ?: entry.session.withoutActivity())
+                }
+                error = if (snapshot?.optJSONObject("sessions") == null) "Activity unavailable." else ""
             } catch (failure: Exception) {
                 ensureActive()
+                activity = NativeListActivity(null, 0)
                 error = "Could not refresh conversations."
             }
             render()
@@ -192,10 +231,17 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         view.setSelection(0)
     }
 
+    private fun updateClear() {
+        clearButton.isVisible = !field.text.isNullOrEmpty() || mode != "all" || chosenTab != null ||
+            folder.isNotEmpty() || filter != NativeListFilter.ALL
+    }
+
     private fun resetSearch() {
         searching?.cancel()
         scopeButton.text = modes[mode] ?: "In: ${target?.title}"
-        searchOptions.isVisible = !field.text.isNullOrEmpty() || mode != "all"
+        updateClear()
+        field.removeCallbacks(delayedSearch)
+        if (!field.text.isNullOrBlank()) field.postDelayed(delayedSearch, 250)
         if (results != null) {
             results = null
             reset()
@@ -205,11 +251,16 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
     private fun clear() {
         mode = "all"
         target = null
+        chosenTab = null
+        filter = NativeListFilter.ALL
+        folder = ""
         field.setText("")
-        resetSearch()
+        reset()
+        field.requestFocus()
     }
 
-    private fun search() {
+    private fun search(submitted: Boolean = false) {
+        field.removeCallbacks(delayedSearch)
         val text = field.text.toString().trim()
         if (text.isEmpty()) { field.requestFocus(); return }
         val params = mutableMapOf("query" to text, "scope" to mode)
@@ -217,8 +268,10 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             params["scope"] = "message"
             params["session"] = target?.id ?: return
         }
-        field.clearFocus()
-        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
+        if (submitted) {
+            field.clearFocus()
+            context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
+        }
         searching?.cancel()
         query = text
         results = emptyList()
@@ -228,19 +281,16 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             try {
                 val data = host.api.get("/sessions", params)
                 ensureActive()
-                val found = data.getJSONArray("sessions").nativeListObjects().associateBy { it.getString("id") }
+                val found = data.getJSONArray("sessions").nativeListObjects().associate { row ->
+                    val id = row.getString("id")
+                    id to NativeListSession(row, activity.work(id))
+                }
                 val hits = data.getJSONArray("matches").nativeListObjects().map { hit ->
                     val id = hit.getString("session")
-                    Entry(NativeListSession(found[id] ?: JSONObject().put("id", id), null), hit)
+                    Entry(found[id] ?: sessions[id] ?: NativeListSession(JSONObject().put("id", id), activity.work(id)), hit)
                 }
-                val titles = if (params["scope"] == "message") emptyList() else
-                    found.values.map { Entry(NativeListSession(it, null)) }
-                results = hits + titles
-                searchStatus = when (val count = hits.size + titles.size) {
-                    0 -> "No results"
-                    1 -> "1 result"
-                    else -> "$count results"
-                }
+                results = if (params["scope"] == "message") hits else hits + found.values.map { Entry(it) }
+                searchStatus = ""
             } catch (failure: Exception) {
                 ensureActive()
                 searchStatus = "Search unavailable. Try again."
@@ -266,7 +316,8 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
     private fun render() {
         val time = now()
         wake?.cancel()
-        val next = sessions.values.map { it.snooze }.filter { it > time }.minOrNull()
+        val candidates = results ?: sessions.values.map { Entry(it) }
+        val next = (candidates.map { it.session.snooze } + activity.expires).filter { it > time }.minOrNull()
         if (next != null) wake = scope.launch {
             delay((next * 1000 - System.currentTimeMillis()).coerceIn(1L, 2_000_000_000L))
             render()
@@ -274,27 +325,36 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         tabs.forEach { it.isChecked = it.text.toString() == tab }
         folderButton.text = folder.ifEmpty { "All folders" }
         filterButton.text = filter.label
-        controls.isVisible = results == null
-        retry.isVisible = results == null && error.isNotEmpty()
-        val entries = results ?: sessions.values.filter { s ->
-            (folder.isEmpty() || s.folder == folder) &&
-                (filter == NativeListFilter.ALL || filter in s.flags) && when (tab) {
-                    "Open" -> !s.closed && s.snooze <= time
-                    "Closed" -> s.closed
-                    "Snoozed" -> s.snooze > time
-                    else -> true
-                }
-        }.map { Entry(it) }
-        summary.text = if (results != null) searchStatus else buildString {
-            if (error.isNotEmpty()) appendLine(error)
-            when (entries.size) {
-                0 -> if (error.isEmpty()) append("No conversations in this view.")
-                1 -> append("1 conversation")
-                else -> append("${entries.size} conversations")
-            }
-            val unread = entries.count { it.session.unread > 0 }
-            if (unread > 0) append(" · $unread unread")
+        updateClear()
+        retry.isVisible = error.isNotEmpty()
+        val expired = time >= activity.expires
+        val stale = expired || activity.stale(sessions.keys)
+        val filtered = candidates.map { if (expired) it.copy(session = it.session.withoutActivity()) else it }
+            .filter { (folder.isEmpty() || it.session.folder == folder) &&
+                (filter == NativeListFilter.ALL || filter in it.session.flags) }
+        val entries = filtered.filter { it.session.matches(tab, time) }
+        val unknown = filtered.any { it.session.uncertain(tab, time) }
+        val chats = entries.map { it.session.id }.toSet().size
+        count.text = when {
+            results != null && searchStatus.isNotEmpty() -> searchStatus
+            !loaded && results == null -> "Chats unavailable"
+            chats == 0 && unknown -> "Chat count unknown"
+            chats == 1 -> "1 chat"
+            else -> "$chats chats"
         }
+        totals.isVisible = loaded
+        totals.text = activity.totals(sessions, !stale)
+        freshness.isVisible = loaded && stale
+        freshness.text = "Activity stale"
+        summary.text = when {
+            error.isNotEmpty() -> error
+            unknown -> "Discord archive status unavailable for some chats."
+            entries.isNotEmpty() -> ""
+            results == null -> "No conversations in this view."
+            searchStatus.isNotEmpty() -> ""
+            else -> "No results"
+        }
+        summary.isVisible = summary.text.isNotEmpty()
         rows.entries = entries
         rows.notifyDataSetChanged()
     }
@@ -318,7 +378,7 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             val group = heading(entry)
             row.heading.isVisible = position == 0 || heading(entries[position - 1]) != group
             row.heading.text = group
-            row.bind(sessions[entry.session.id] ?: entry.session, entry.hit)
+            row.bind(entry.session, entry.hit)
             return row
         }
     }
@@ -337,29 +397,49 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         }
         private val details = label()
         private val link = column().apply {
-            setPadding(0, dp(12), dp(4), dp(12))
-            minimumHeight = dp(52)
+            setPadding(dp(6), dp(4), dp(4), dp(4))
+            minimumHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
             isFocusable = true
             addView(name)
             addView(details)
         }
         private val badge = button("") {}
-        private val more = button("•••") {}
+        private val request = button("") {}
         init {
             orientation = VERTICAL
             setPadding(dp(16), 0, dp(12), 0)
             addView(heading)
-            addView(line().apply { flex(link); addView(badge); addView(more) })
+            addView(line().apply { flex(link); addView(badge) })
+            addView(request)
             addView(View(context).apply { setBackgroundColor(context.getColor(R.color.hairline)) }, MATCH_PARENT, dp(1))
         }
         fun bind(s: NativeListSession, hit: JSONObject?) {
             name.text = s.title
             name.setTypeface(null, if (s.unread > 0) Typeface.BOLD else Typeface.NORMAL)
             link.isActivated = host.session == s.id
-            link.setBackgroundColor(if (link.isActivated) context.getColor(R.color.surface_container) else 0)
+            val needsInput = NativeListFilter.REQUESTS in s.flags
+            link.setBackgroundColor(when {
+                needsInput -> context.getColor(R.color.primary_container)
+                link.isActivated -> context.getColor(R.color.surface_container)
+                else -> 0
+            })
             link.setOnClickListener { open(s, hit?.getString("id")) }
-            badge.isVisible = hit == null && s.unread > 0
-            more.isVisible = hit == null
+            link.setOnLongClickListener { options(s); true }
+            link.setOnContextClickListener { options(s); true }
+            link.setOnKeyListener { _, key, event ->
+                val menu = key == KeyEvent.KEYCODE_MENU || (key == KeyEvent.KEYCODE_F10 && event.isShiftPressed)
+                if (menu && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) options(s)
+                menu
+            }
+            request.isVisible = needsInput
+            request.text = s.requestLabel
+            request.contentDescription = "${s.requestLabel} in ${s.title}"
+            request.setOnClickListener { navigation?.cancel(); host.requestInput(s.id) }
+            badge.isVisible = s.unread > 0
+            badge.text = s.unread.toString()
+            badge.contentDescription = "${s.unread} unread in ${s.title}. Jump to first unread"
+            badge.setOnClickListener { open(s, unread = true) }
             if (hit != null) {
                 val snippet = SpannableString(hit.optString("text"))
                 val at = snippet.indexOf(query, ignoreCase = true)
@@ -370,11 +450,6 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
             } else {
                 details.text = s.details(now())
                 link.contentDescription = null
-                badge.text = s.unread.toString()
-                badge.contentDescription = "${s.unread} unread in ${s.title}. Jump to first unread"
-                badge.setOnClickListener { open(s, unread = true) }
-                more.contentDescription = "Options for ${s.title}"
-                more.setOnClickListener { options(s) }
             }
             details.isVisible = details.text.isNotEmpty()
         }
@@ -406,48 +481,47 @@ internal class NativeList(private val host: NativeHost) : NativePanel {
         }
     }
 
-    private fun options(s: NativeListSession) {
-        if (saving) { host.notify("Saving changes…"); return }
+    private fun edit(s: NativeListSession, title: Boolean) {
         val body = column().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
-        fun input(title: String, field: EditText, value: String) {
-            field.isSingleLine = true
-            field.setText(value)
-            field.filters = arrayOf(InputFilter.LengthFilter(256))
-            body.addView(TextInputLayout(context).apply {
-                hint = title
-                addView(field, MATCH_PARENT, WRAP_CONTENT)
-                setPadding(0, 0, 0, dp(8))
-            })
-        }
-        val name = TextInputEditText(context)
-        val group = MaterialAutoCompleteTextView(context).apply {
+        val initial = if (title) s.title else s.folder
+        val input: EditText = if (title) TextInputEditText(context) else MaterialAutoCompleteTextView(context).apply {
             setAdapter(ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, folders))
             setOnClickListener { showDropDown() }
         }
-        input("Title", name, s.title)
-        input("Folder name", group, s.folder)
+        input.isSingleLine = true
+        input.setText(initial)
+        input.filters = arrayOf(InputFilter.LengthFilter(256))
+        body.addView(TextInputLayout(context).apply {
+            hint = if (title) "Title" else "Folder name"
+            addView(input, MATCH_PARENT, WRAP_CONTENT)
+        })
         body.addView(MaterialButton(context).apply {
             text = "Save"
             setOnClickListener {
-                val title = name.text.toString().trim()
-                val folder = group.text.toString().trim()
-                if (title.isEmpty()) {
-                    name.error = "Enter a title."
-                    name.requestFocus()
-                    return@setOnClickListener
-                }
-                val patch = JSONObject()
-                if (title != s.title) patch.put("title", title)
-                if (folder != s.folder) patch.put("folder", folder)
-                save(s, patch)
+                val value = input.text.toString().trim()
+                if (title && value.isEmpty()) {
+                    input.error = "Enter a title."
+                    input.requestFocus()
+                } else if (initial == value) dialog?.dismiss()
+                else save(s, JSONObject().put(if (title) "title" else "folder", value))
             }
         })
+        dialog = MaterialAlertDialogBuilder(context).setTitle(if (title) "Rename" else "Move to folder")
+            .setView(body).setNegativeButton("Cancel", null).show()
+    }
+
+    private fun options(s: NativeListSession) {
+        if (saving) { host.notify("Saving changes…"); return }
+        val body = column().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        body.addView(button("Rename") { dialog?.dismiss(); edit(s, true) })
+        body.addView(button("Move to folder") { dialog?.dismiss(); edit(s, false) })
         fun update(key: String, value: Any) = save(s, JSONObject().put(key, value))
         body.addView(button("Search here") {
             dialog?.dismiss()
             clear()
             target = s
             mode = "session"
+            controls.isVisible = true
             resetSearch()
             view.setSelection(0)
             field.post {

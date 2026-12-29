@@ -30,6 +30,7 @@ internal interface NativeHost {
     fun settings()
     fun archive()
     fun activityCentre()
+    fun requestInput(id: String) = activityCentre()
     fun commands()
     fun refresh()
     fun notify(text: String)

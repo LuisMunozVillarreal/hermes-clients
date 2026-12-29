@@ -31,6 +31,22 @@ internal class NativeComposerVoice(
 ) {
     @Suppress("DEPRECATION")
     private val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+    private var pausedAt: Long? = null
+    private var pausedDuration = 0L
+    val paused get() = pausedAt != null
+
+    fun togglePause() {
+        val since = pausedAt
+        if (since == null) {
+            recorder.pause()
+            pausedAt = SystemClock.elapsedRealtime()
+        } else {
+            recorder.resume()
+            pausedDuration += SystemClock.elapsedRealtime() - since
+            pausedAt = null
+        }
+    }
+
     private var ticker: Job? = null
     val ref = ComposerFile("voice-${System.currentTimeMillis()}.m4a", "audio/mp4", voice = true, local = output.name)
 
@@ -53,7 +69,8 @@ internal class NativeComposerVoice(
         ticker = scope.launch {
             while (isActive) {
                 delay(50)
-                val elapsed = SystemClock.elapsedRealtime() - start
+                if (paused) continue
+                val elapsed = SystemClock.elapsedRealtime() - start - pausedDuration
                 val peak = runCatching { recorder.maxAmplitude }.getOrElse { stop(false); return@launch }
                 meter(elapsed / 1000, peak)
                 if (quick && gate.sample(elapsed, peak / 32768.0)) {
@@ -71,5 +88,33 @@ internal class NativeComposerVoice(
         if (!discard && success && output.length() in 1L..(32L * 1024 * 1024)) return ref
         output.delete()
         return null
+    }
+}
+internal class ComposerSoundBars(context: Context) : android.view.View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(com.lm3labs.hermesbridge.R.color.primary)
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    private val peaks = FloatArray(24)
+
+    init { contentDescription = "Sound level" }
+
+    fun sample(peak: Int) {
+        if (peak < 128) peaks.fill(0f) else {
+            peaks.copyInto(peaks, endIndex = peaks.lastIndex, destinationOffset = 1)
+            peaks[0] = kotlin.math.sqrt(peak.coerceAtMost(32767) / 32767f)
+        }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val step = width.toFloat() / peaks.size
+        val mid = height / 2f
+        paint.strokeWidth = step * .6f
+        peaks.forEachIndexed { index, level ->
+            val x = width - (index + .5f) * step
+            val extent = level * mid * .85f
+            canvas.drawLine(x, mid - extent, x, mid + extent, paint)
+        }
     }
 }

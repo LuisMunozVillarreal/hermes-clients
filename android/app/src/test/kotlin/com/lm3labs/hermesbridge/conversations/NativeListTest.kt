@@ -66,6 +66,8 @@ class NativeListTest {
         override suspend fun upload(name: String, mime: String, data: ByteArray, voice: Boolean): JSONObject = error(name)
         override suspend fun events(after: Long, device: String, receive: suspend (JSONObject) -> Unit) = Unit
 
+        val requests = mutableListOf<String>()
+        override fun requestInput(id: String) { requests.add(id) }
         val panel = NativeList(this)
         private val list get() = panel.view
         fun views() = sequence {
@@ -93,6 +95,94 @@ class NativeListTest {
         assertFalse(NativeListFilter.IDLE in NativeListSession(row, null).flags)
         val idle = NativeListSession(row, JSONObject("""{"running":false,"outcome":"completed"}"""))
         assertTrue(NativeListFilter.IDLE in idle.flags && NativeListFilter.COMPLETED in idle.flags)
+    }
+
+    @Test fun archiveCoverageAppliesToMessageHitsAndCountsDistinctChats() = with(Fixture()) {
+        sessions = JSONArray("""[{"id":"current","threadId":"1","discordArchived":false},
+            {"id":"unknown","threadId":"2"},{"id":"manual","closed":true},
+            {"id":"both","threadId":"3","discordArchived":true,"snooze":3000000000}]""")
+        panel.refresh()
+        fun visible(title: String) = views().filterIsInstance<TextView>().any { it.text.toString() == title }
+        text("Open").performClick()
+        assertFalse(visible("unknown"))
+        text("current")
+        fetch = { _, _ -> JSONObject().put("sessions", sessions).put("matches",
+            JSONArray("""[{"session":"both","id":"m","text":"found needle"}]""")) }
+        views().filterIsInstance<EditText>().single().setText("needle")
+        text("Search").performClick()
+        text("Closed").performClick()
+        text("manual")
+        text("found needle")
+        text("2 chats")
+        text("Snoozed").performClick()
+        text("found needle")
+        text("Discord archived").performClick()
+        text("1 chat")
+        text("Discord archive status unavailable for some chats.")
+        assertFalse(visible("manual"))
+        text("All").performClick()
+        text("unknown")
+        text("4 chats")
+        panel.dispose()
+    }
+
+    @Test fun workspaceTotalsIncludeHiddenChatsButNeverQueuedOrStaleWork() = with(Fixture()) {
+        sessions = JSONArray("""[{"id":"s","unread":3},{"id":"hidden","closed":true,"unread":4}]""")
+        work = JSONObject("""{"s":{"running":true,"status":"queued","agents":[{"status":"queued"}]},
+            "hidden":{"running":true,"agents":[{"status":"waiting"}],"processes":[{"status":"working"}]}}""")
+        panel.refresh()
+        text("1 chat")
+        text("7 unread · 1 main · 1 subagent · 1 process")
+        work.getJSONObject("hidden").put("agents", JSONObject.NULL)
+        panel.refresh()
+        text("7 unread · 1 main · ? subagents · 1 process")
+        work.getJSONObject("hidden").put("stale", true)
+        panel.refresh()
+        text("7 unread · ? main · ? subagents · ? processes")
+        text("Activity stale")
+        panel.dispose()
+    }
+
+    @Test fun firstUnreadUsesServerAnchorEvenForManualUnread() = with(Fixture()) {
+        sessions.put(JSONObject("""{"id":"s","unread":1,"lastId":"tail","firstUnreadId":"actual"}"""))
+        panel.refresh()
+        action("1 unread in s. Jump to first unread")
+        assertEquals("s" to "actual", opens.single())
+        panel.dispose()
+    }
+
+    @Test fun requestActionsAreSeparateFromUnreadAndHiddenWhenStale() = with(Fixture()) {
+        sessions = JSONArray("""[{"id":"s","unread":1},{"id":"waiting"}]""")
+        work = JSONObject("""{"s":{"requests":[{"kind":"clarify"}]},"waiting":{"status":"waiting","requests":null}}""")
+        panel.refresh()
+        text("Review requests")
+        action("Answer question in s")
+        assertEquals(listOf("s"), requests)
+        assertTrue(opens.isEmpty())
+        work.getJSONObject("s").put("requests", JSONArray("""[{"kind":"approval"}]"""))
+        panel.refresh()
+        text("Review approval")
+        work.getJSONObject("s").put("stale", true)
+        panel.refresh()
+        assertFalse(views().any { it.contentDescription == "Review approval in s" })
+        panel.dispose()
+    }
+
+    @Test fun typingSearchesAfterDebounceAndAdvancedControlsRemainAvailable() = with(Fixture()) {
+        activity.setContentView(panel.view)
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        looper.idle()
+        val input = views().filterIsInstance<EditText>().single()
+        input.setText("one")
+        input.setText("two")
+        assertTrue(calls.isEmpty())
+        looper.idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals("two", calls.single().second["query"])
+        text("Advanced search").performClick()
+        assertTrue(text("All folders").isShown)
+        text("Clear").performClick()
+        assertTrue(input.text.isEmpty())
+        panel.dispose()
     }
 
     @Test fun explicitRefreshShowsPinnedFirstAndPagesAllRows() = with(Fixture()) {
@@ -161,10 +251,16 @@ class NativeListTest {
     @Test fun optionsPostOnlyChangedFieldsThenReloadSessions() = with(Fixture()) {
         sessions.put(JSONObject("""{"id":"s","title":"Title before","folder":"Old"}"""))
         panel.refresh()
-        action("Options for Title before")
+        assertFalse(views().filterIsInstance<TextView>().any { it.text == "•••" })
+        val link = text("Title before").parent as View
+        assertTrue(link.performLongClick())
+        val menu = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView as ViewGroup
+        menu.descendants.filterIsInstance<TextView>().first { it.text == "Move to folder" }.performClick()
         val window = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!
         val controls = (window.decorView as ViewGroup).descendants
-        controls.filterIsInstance<EditText>().first { it.text.toString() == "Old" }.setText("  New  ")
+        val folder = controls.filterIsInstance<EditText>().single()
+        assertEquals("Old", folder.text.toString())
+        folder.setText("  New  ")
         controls.filterIsInstance<TextView>().first { it.text.toString() == "Save" }.performClick()
         val (path, body) = posts.single()
         assertEquals("/meta", path)

@@ -4,4 +4,64 @@ onFlowStart:
 onFlowComplete:
   - stopRecording
 ---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
+# The sync shard temporarily secures its fresh emulator for the system credential prompt.
+- extendedWaitUntil:
+    visible: ".*(Unlock Hermes Clients|PIN).*"
+    timeout: 60000
+- inputText: "4826"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Server address"
+    timeout: 30000
+- tapOn: "Server address"
+- inputText: "https://10.0.2.2:8444"
+- hideKeyboard
+- tapOn: "Access token"
+- inputText: ${CHAT_TOKEN}
+- hideKeyboard
+- tapOn: "Connect"
+- tapOn: "(?i)Trust and connect"
+- extendedWaitUntil:
+    visible: "New conversation"
+    timeout: 30000
+- tapOn: "New conversation"
+- tapOn: "Message"
+- inputText: "Plan lunch"
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Hermes processing"
+    timeout: 30000
+- assertVisible: "Plan lunch"
+- takeScreenshot: native-processing
+- tapOn: 'Activity \(1\)'
+- assertVisible: "Needs attention"
+- tapOn: "Lunch plans"
+- assertVisible: 'When for lunch\?'
+- takeScreenshot: native-clarification
+- tapOn: "Noon"
+- scrollUntilVisible:
+    element: "Submit answers"
+    direction: DOWN
+- tapOn: "Submit answers"
+- assertVisible: "Answer accepted"
+- tapOn: "Open thread"
+- extendedWaitUntil:
+    visible: "Lunch at noon"
+    timeout: 30000
+- assertVisible: "Hermes completed"
+- assertNotVisible: "Hermes processing"
+# Keep the visible tail at the bottom through the read dwell, then check it again.
+- swipe:
+    start: 50%, 48%
+    end: 50%, 30%
+    duration: 1500
+- assertVisible: "Lunch at noon"
+- takeScreenshot: native-reply
+- back
+- tapOn: "Calls & SMS"
 - runFlow: shared/save-receiver.yaml

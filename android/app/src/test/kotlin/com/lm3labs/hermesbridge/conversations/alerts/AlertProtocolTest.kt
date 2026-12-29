@@ -8,6 +8,74 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AlertProtocolTest {
+    @Test fun onlyExplicitInputEventsGetQuestionSoundsEvenBeforeRequestDetailsArrive() {
+        val stream = Buffer().writeUtf8("""
+            data: {"type":"attention","session":"s","seq":1,"request":true}
+
+            data: {"type":"attention","session":"s","seq":2}
+
+            data: {"type":"refresh","session":"s","seq":3,"request":true,"quiet":true}
+
+            data: {"type":"attention","session":"s","seq":4,"request":true,"quiet":true}
+
+        """.trimIndent() + "\n")
+        val events = mutableListOf<String>()
+        readEvents(stream, 0) { events.add(it.type) }
+        assertEquals(listOf("request", "attention", "refresh", "refresh"), events)
+    }
+
+    @Test fun localPresenceSuppressesOnlyTheCurrentlyReadChatInTheSameAccount() {
+        val readers = AlertReaders()
+        var reading: String? = "s"
+        readers.register("device", "account") { reading }
+        assertTrue(readers.active("account", "s"))
+        assertFalse(readers.active("other", "s"))
+        assertFalse(readers.active("account", "different"))
+        reading = null
+        assertFalse(readers.active("account", "s"))
+        reading = "s"
+        readers.remove("device")
+        assertFalse(readers.active("account", "s"))
+    }
+
+    @Test fun heartbeatRechecksWorkWithoutAdvancingTheCursorOrReplayingQuietCompletions() {
+        val stream = Buffer().writeUtf8("data: {\"type\":\"done\",\"session\":\"s\",\"seq\":1}\n\n" +
+            ": ping\n\ndata: {\"type\":\"refresh\",\"quiet\":true,\"session\":\"s\",\"seq\":2}\n\n")
+        val reviews = ReviewQueue()
+        val events = mutableListOf<Signal>()
+        readEvents(stream, 0) { events.add(it); reviews.receive(it) }
+        assertEquals(Signal("ping", null, 1), events[1])
+        assertFalse(reviews.waiting)
+    }
+
+    @Test fun reviewWaitsForIdleUnreadTailAndNeverReplaysIt() = withServer { server, api ->
+        val reviews = ReviewQueue()
+        fun check(status: String, tail: String, expected: Boolean, unread: Int = 1, snooze: Long = 0) {
+            val tasks = Tasks(Json.parseToJsonElement("""{"sessions":{"s":{"running":false,"status":"idle",
+                "requests":[],"agents":[],"processes":[{"status":"$status"}]}}}""").jsonObject)
+            server.enqueue(MockResponse().setBody("""{"sessions":[{"id":"s","unread":$unread,"snooze":$snooze,
+                "firstUnreadId":"first","lastId":"$tail"}]}"""))
+            assertEquals(if (expected) listOf("s") else emptyList<String>(), reviews.ready(api, tasks))
+        }
+        reviews.receive(Signal("done", "s", 1))
+        check("running", "message", false)
+        assertTrue(reviews.waiting)
+        check("completed", "message", true)
+        reviews.receive(Signal("done", "s", 2))
+        check("completed", "message", false)
+        reviews.receive(Signal("done", "s", 3))
+        check("completed", "next", true)
+        reviews.receive(Signal("done", "s", 4))
+        check("completed", "read", false, unread = 0)
+        assertFalse(reviews.waiting)
+        reviews.receive(Signal("done", "s", 5))
+        check("completed", "later", false, snooze = Long.MAX_VALUE)
+        assertFalse(reviews.waiting)
+        reviews.receive(Signal("done", "s", 6))
+        reviews.receive(Signal("request", "s", 7))
+        assertFalse(reviews.waiting)
+    }
+
     @Test fun announcesConnectionOnlyAfterSseHeadersAndNeverAlertsOnQuietFrames() = withServer { server, api ->
         val updates = mutableListOf<String>()
         server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("not a stream"))
