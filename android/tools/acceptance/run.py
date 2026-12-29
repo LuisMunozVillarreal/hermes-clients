@@ -13,8 +13,8 @@ import subprocess
 import sys
 import time
 import urllib.request
-import xml.etree.ElementTree as ET
 
+import native
 from evidence import (assert_archive, assert_no_uploads, assert_emulator,
                       assert_cancelled_ui, SMS_ADDRESS, SMS_BODY, CANCEL_SMS_BODY)
 
@@ -33,16 +33,8 @@ def events():
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def engine():
-    value = os.environ.get('BRIDGE_ENGINE', 'maestro')
-    if value not in ('maestro', 'uiautomator'):
-        raise ValueError('BRIDGE_ENGINE must be maestro or uiautomator')
-    return value
-
-
 def verify_video(folder, bounded=False):
-    source = 'capture' if engine() == 'uiautomator' else 'maestro'
-    videos = list((folder / source).rglob('*.mp4'))
+    videos = list((folder / 'capture').rglob('*.mp4'))
     assert len(videos) == 1, f'Expected one finalized MP4, got {len(videos)}'
     video = videos[0]
     threads = ['-threads', '1'] if bounded else []
@@ -119,46 +111,22 @@ def prepare_native(name):
             PACKAGE, 'android.permission.' + permission)
 
 
-def maestro(folder, name, token, expected_failure):
-    with (folder / 'maestro.log').open('w') as log:
-        process = subprocess.run(['maestro', 'test', '--format', 'junit', '--output', str(folder / 'junit.xml'),
-            '--test-output-dir', str(folder / 'maestro'), '-e', f'TOKEN={token}',
-            str(ROOT / f'tools/acceptance/flows/{name}.yaml')],
-            stdout=log, stderr=subprocess.STDOUT, text=True, timeout=240)
-    print((folder / 'maestro.log').read_text(), flush=True)
-    tree = ET.parse(folder / 'junit.xml')
-    cases = tree.findall('.//testcase')
-    assert len(cases) == 1, 'Expected exactly one executed Maestro flow'
-    failed = cases[0].find('failure')
-    if expected_failure:
-        assert process.returncode != 0 and failed is not None, 'Failure probe unexpectedly passed'
-        assert 'RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL' in ET.tostring(failed, encoding='unicode'), 'Probe failed for an unrelated reason'
-    else:
-        assert process.returncode == 0 and failed is None, f'Maestro failed: {name}'
-
-
 def journey(name, token, expected_failure=False, *, defer_video=None):
     folder = OUT / 'journeys' / name
     folder.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    result = {'journey': name, 'engine': engine(), 'expected_failure_probe': expected_failure, 'passed': False}
+    result = {'journey': name, 'engine': 'uiautomator', 'expected_failure_probe': expected_failure, 'passed': False}
     try:
         start = len(events()) if name == '04-sync' else 0
-        if engine() == 'uiautomator':
-            from native import execute
-            prepare_native(name)
-            execute(folder, METHODS[name], token, expected_failure)
-        else:
-            maestro(folder, name, token, expected_failure)
+        prepare_native(name)
+        native.execute(folder, METHODS[name], token, expected_failure)
         if name == '04-sync':
             assert_automatic_retry(events()[start:])
     except Exception as error:
         result['error'] = str(error)
-        if (folder / 'maestro.log').exists():
-            print((folder / 'maestro.log').read_text(), flush=True)
     finally:
         result['journey_seconds'] = round(time.monotonic() - started, 3)
-        print(f"{engine()} {name}: {result['journey_seconds']}s", flush=True)
+        print(f"{result['engine']} {name}: {result['journey_seconds']}s", flush=True)
         if defer_video is None:
             finish_video(folder, result)
         else:
@@ -176,7 +144,7 @@ def finish_cancellation(start, pid):
         time.sleep(0.1)
     # The response is now free to advance a broken/non-cancelled operation.
     # Keep the same process alive, require owner/WorkManager inactivity, and
-    # observe traffic before ANY subsequent launchApp/stopApp or intentional sync.
+    # observe traffic before any relaunch, force-stop or intentional sync.
     deadline = time.monotonic() + 5
     while True:
         assert not any(e['path'] == '/batches' for e in events()[start:]), 'Cancelled sync uploaded a batch after release'
@@ -285,7 +253,6 @@ def verify_installed(package, apk, destination):
 
 
 def main():
-    driver = engine()
     shard = os.environ.get('BRIDGE_SHARD')
     if shard not in JOURNEYS:
         raise ValueError('BRIDGE_SHARD must be setup, sync or probe, or unset for local journeys')
@@ -332,11 +299,10 @@ def main():
             (ThreadPoolExecutor(max_workers=1) if background else nullcontext()) as worker,
             receiver(token),
         ):
-            if driver == 'uiautomator':
-                apk = OUT / 'apk/automation.apk'
-                run('adb', 'install', '-R', '-t', str(apk))
-                verify_installed('com.lm3labs.automation', apk, STATE / 'installed-driver.apk')
-                checks['installed_driver_hash_matches'] = True
+            apk = OUT / 'apk/automation.apk'
+            run('adb', 'install', '-R', '-t', str(apk))
+            verify_installed(native.PACKAGE, apk, STATE / 'installed-driver.apk')
+            checks['installed_driver_hash_matches'] = True
             upgrade = shard in (None, 'setup')
             if upgrade:
                 run('adb', 'install', '-r', '-g', str(OUT / 'apk/baseline.apk'))
@@ -366,7 +332,7 @@ def main():
             if shard in (None, 'probe'):
                 record(PROBE, expected_failure=True)
             if shard == 'probe':
-                checks.update(vpn.run_vpn(STATE, token, results, journey, events))
+                checks.update(vpn.run_vpn(STATE, record, events))
             drain()
             assert tuple(r['journey'] for r in results) == JOURNEYS[shard], 'Unexpected journey sequence'
             assert all(r['passed'] for r in results), 'One or more journeys failed'

@@ -90,7 +90,7 @@ class CallLogSyncWorker(context: Context, params: WorkerParameters, private val 
                     val preparation = RecordProgress(processed, total)
                     live.preparing(preparation)
                     alerts.progress(id.toString(), "PREPARING", preparation = preparation)
-                    // Give Maestro time to inspect both callbacks of the single-page fixture.
+                    // Give UI Automator time to inspect both callbacks of the single-page fixture.
                     // Only the disposable emulator debug APK pauses, never either phone app.
                     if (BuildConfig.DEBUG && BuildConfig.FLAVOR == "emulator" && total == 1) {
                         repeat(50) {

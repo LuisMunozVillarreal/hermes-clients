@@ -1,9 +1,9 @@
 # Emulator acceptance and CI artifacts
 
-`hermes-clients-acceptance` compares free Maestro CLI 2.12.0 and AndroidX UI Automator 2.3.0
+`hermes-clients-acceptance` runs AndroidX UI Automator 2.3.0
 on separate API 35 Android emulators for Android and receiver pull requests, main pushes and manual runs. It installs real
 APKs and talks over authenticated HTTPS to the real receiver backed by a fresh
-SQLite archive. No Maestro Cloud account or organization secret is needed.
+SQLite archive. No paid testing service or organization secret is needed.
 The disposable emulator uses a 720x1280 display at 280 dpi to bound software
 rendering and recording load on the hosted runner.
 
@@ -36,15 +36,15 @@ each recording. The emulator preauthorizes VPN use; this does not test tapping
 Android's system consent dialog. No personal configuration is used.
 
 The emulator debug worker pauses for five seconds at each end of a single-page
-read so either driver can observe the real preparation callbacks. Neither phone flavor
+read so the driver can observe the real preparation callbacks. Neither phone flavor
 pauses. The two synthetic SMS share one encrypted page, so the preparation count
 is separate from the number of phone records.
 
-Maestro finalizes video with `onFlowComplete: stopRecording`. UI Automator uses
+The host uses
 Android `screenrecord` and stops it in a `finally` block, including on assertion
 failure. The separate `com.lm3labs.automation` driver instruments itself rather
 than the installed app. Ending a test therefore does not restart the app between
-sync, cancellation and resume. Both paths verify the test result and decode
+sync, cancellation and resume. The host verifies the test result and decodes
 each MP4 with ffprobe/ffmpeg. Strict decoding uses `-xerror` with passthrough
 frame timing and the input time base, so recoverable corrupt packets fail without
 introducing output timestamp errors on variable-frame-rate Android recordings.
@@ -55,16 +55,19 @@ the runner itself is destroyed.
 
 CI runs setup (01–03), sync (fresh configuration followed by 04–06 including
 persistence) and probe (07 followed by VPN journeys 08–12) on separate emulators.
-Only 07 expects a deliberate failure. Each shard builds its own APK
-pair with a disposable receiver certificate. Match videos to APKs by engine, shard,
+Only 07 expects a deliberate failure. Each shard builds the driver and its own app APK
+with a disposable receiver certificate. Only setup builds the lower-version baseline
+for package replacement. Match videos to APKs by shard,
 source SHA and attempt: hashes can differ across shards. No private TLS key
 crosses runners. Local runs without `BRIDGE_SHARD` run 01–07 serially; VPN requires a separate hosted runner.
-For changes that trigger both workflows, GitHub can schedule 23 independent jobs:
+For changes that trigger both workflows, GitHub can schedule 20 independent jobs:
 nine Android test jobs (each release variant split in two), three lint jobs,
-three assembly and scope checks, receiver tests, host checks and three emulators per engine.
+three assembly and scope checks, receiver tests, host checks and three emulators.
 On each emulator runner, APK preparation overlaps fresh device startup. Both must
 succeed before the driver runs. Stateful journeys stay on the same device in order;
-video validation can overlap the next journey but must finish before the job passes.
+video validation overlaps subsequent journeys, including VPN checks. The host
+finishes outstanding video checks before releasing the held cancellation response
+and again before the job passes.
 
 A new PR revision cancels obsolete runs; a test failure does not cancel siblings.
 
@@ -78,8 +81,9 @@ video validation. Compare full job times separately: they include provisioning,
 compilation, emulator startup, receiver checks and evidence upload.
 GitHub retains the recordings and both evidence bundles for seven days.
 
-`bridge-apk-<shard>-<source SHA>-<attempt>` contains the tested APK,
-lower-version baseline and signature reports. `bridge-journeys-<shard>-<source SHA>-<attempt>`
+`bridge-apk-uiautomator-<shard>-<source SHA>-<attempt>` contains the tested APK,
+driver, signature reports and, for setup only, the lower-version baseline.
+`bridge-journeys-uiautomator-<shard>-<source SHA>-<attempt>`
 contains per-journey named MP4s, JUnit reports, logs, receiver assertions and
 identity metadata. `identity.json` records source SHA, run, attempt, shard, package,
 version codes, signer and APK SHA-256. The runner pulls the installed APK back
@@ -115,14 +119,8 @@ reports or video. Generated TLS/private files are ignored and never uploaded.
 
 ## Running locally
 
-Maestro remains the local default. To use UI Automator instead, export
-`BRIDGE_ENGINE=uiautomator` before both building and running. The driver is
-only included in Gradle under that setting. No Maestro installation is needed
-for that path. Keep the driver tests in `android/automation` aligned with the
-YAML journeys in `android/tools/acceptance/flows`.
-
 Use a fresh, disposable API 35 x86_64 Google APIs AVD, JDK 17, Python 3.12,
-ffmpeg, Maestro CLI 2.12.0 and the SDK/NDK versions pinned in the workflow.
+ffmpeg and the SDK/NDK versions pinned in the workflow.
 Never run this against a personal phone or an existing receiver archive.
 From `android`:
 

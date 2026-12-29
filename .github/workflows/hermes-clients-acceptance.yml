@@ -58,6 +58,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: android
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB_INSTANCE: lintSandboxDebug
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -79,23 +82,19 @@ jobs:
           if-no-files-found: error
 
   emulator:
-    name: Installed APK (${{ matrix.shard }})${{ matrix.engine == 'uiautomator' && ' UI Automator' || '' }}
+    name: Installed APK (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         shard: [setup, sync, probe]
-        engine: [maestro, uiautomator]
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
       run:
         working-directory: android
     env:
-      BRIDGE_ENGINE: ${{ matrix.engine }}
       BRIDGE_SHARD: ${{ matrix.shard }}
       BRIDGE_BUILD_WORKERS: '4'
-      MAESTRO_CLI_NO_ANALYTICS: '1'
-      MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,7 +106,10 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ matrix.shard != 'setup' || matrix.engine != 'maestro' || github.event_name != 'push' }}
+          cache-read-only: true
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: android
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB_INSTANCE: assembleEmulatorDebug
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -115,6 +117,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -128,15 +132,9 @@ jobs:
             sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           fi
           df -h "$HOME"
-      - uses: actions/cache@v4
-        if: matrix.engine == 'maestro'
-        with:
-          path: ${{ runner.temp }}/maestro.zip
-          key: maestro-2.12.0-a6044a84542f522f
       - uses: ./android/tools/setup-android-ci
       - name: Start APK builds and tools in parallel with the emulator
         run: |
-          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
           mkdir "$RUNNER_TEMP/bridge-prepare"
           bash tools/acceptance/ci-prepare.sh > "$RUNNER_TEMP/bridge-prepare/log" 2>&1 < /dev/null &
       - name: Run recorded installed-APK journeys
@@ -147,20 +145,23 @@ jobs:
           arch: x86_64
           profile: pixel_2
           cores: 4
-          # Leave room for Maestro and screenrecord during cold-start memory pressure.
+          # Leave room for UI Automator and screenrecord during cold-start memory pressure.
           ram-size: 4096M
           disable-animations: true
           force-avd-creation: true
           emulator-boot-timeout: 240
           disk-size: 2048M
-          emulator-options: -no-window -wipe-data -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # Custom options replace v2 defaults. Never load or save guest RAM or test state.
+          emulator-options: >-
+            -no-window -wipe-data -no-snapshot -gpu swiftshader_indirect
+            -noaudio -no-boot-anim -camera-back none -camera-front none
           working-directory: android
           script: bash tools/acceptance/ci-run.sh
       - name: Publish exact APKs and identity (seven days)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-apk-${{ matrix.engine == 'uiautomator' && 'uiautomator-' || '' }}${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-apk-uiautomator-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/apk/
             android/build/acceptance/identity.json
@@ -171,7 +172,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bridge-journeys-${{ matrix.engine == 'uiautomator' && 'uiautomator-' || '' }}${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: bridge-journeys-uiautomator-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: |
             android/build/acceptance/journeys/
             android/build/acceptance/*.json

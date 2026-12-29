@@ -17,6 +17,12 @@ class ShardTests(unittest.TestCase):
         expected = [name for shard, names in acceptance.JOURNEYS.items() if shard for name in names]
         self.assertCountEqual([s.split('journey: ')[-1].strip() for s in uploads], expected)
 
+    def test_one_driver_per_shard(self):
+        workflow = (acceptance.ROOT.parent / '.github/workflows/hermes-clients-acceptance.yml').read_text()
+        self.assertIn('shard: [setup, sync, probe]', workflow)
+        self.assertNotIn('matrix.engine', workflow)
+        self.assertNotIn('BRIDGE_ENGINE', workflow)
+
     def test_invalid_shard_fails_before_device_access(self):
         with patch.object(acceptance.subprocess, 'check_output', return_value='') as adb:
             for bad in ('', 'full', 'Sync', 'setup ', 'setup,sync'):
@@ -35,18 +41,19 @@ class ShardTests(unittest.TestCase):
                 root = Path(directory)
                 installs = []
                 requests = []
-                device = iter(['emulator-5554', '1', 'package:/installed.apk', '123'])
+                device = iter(['emulator-5554', '1', 'package:/driver.apk', 'package:/installed.apk', '123'])
                 (root / 'apk').mkdir()
                 (root / 'apk/tested.apk').write_bytes(b'tested')
+                (root / 'apk/automation.apk').write_bytes(b'driver')
 
                 def adb(*args, **kwargs):
                     if args[1] == 'install':
                         installs.append(Path(args[-1]).name)
                     if args[1] == 'pull':
-                        Path(args[-1]).write_bytes(b'tested')
+                        Path(args[-1]).write_bytes(b'driver' if args[-2] == '/driver.apk' else b'tested')
 
                 def flow(name, token, expected_failure=False, *, defer_video=None):
-                    self.assertTrue((acceptance.ROOT / f'tools/acceptance/flows/{name}.yaml').exists())
+                    self.assertIn(name, acceptance.METHODS)
                     self.assertEqual(expected_failure, name in probe)
                     self.assertEqual(installs[-1], 'baseline.apk' if name == setup[0] else 'tested.apk')
                     if name == '03-rejection':
@@ -60,8 +67,9 @@ class ShardTests(unittest.TestCase):
                                          'status': 200, 'phase': (root / 'phase').read_text()})
                     return {'journey': name, 'passed': True, 'expected_failure_probe': expected_failure}
 
-                def vpn_suite(state, token, results, journey, events):
-                    results.extend(journey(name, token) for name in acceptance.vpn.JOURNEYS)
+                def vpn_suite(state, record, events):
+                    for name in acceptance.vpn.JOURNEYS:
+                        record(name)
                     return {'verified_call_and_sms': True}
 
                 with (patch.object(acceptance.vpn, 'run_vpn', vpn_suite), patch.dict(os.environ), patch.object(acceptance, 'OUT', root),
@@ -81,10 +89,11 @@ class ShardTests(unittest.TestCase):
                     acceptance.main()
                 summary = json.loads((root / 'summary.json').read_text())
                 self.assertEqual([row['journey'] for row in summary], expected)
-                self.assertEqual(installs, (['baseline.apk'] if setup[0] in expected else []) + ['tested.apk'])
+                self.assertEqual(installs, ['automation.apk'] + (['baseline.apk'] if setup[0] in expected else []) + ['tested.apk'])
                 self.assertTrue(server.called)
                 checks = json.loads((root / 'receiver-assertions.json').read_text())
                 self.assertTrue(checks['installed_apk_hash_matches'])
+                self.assertTrue(checks['installed_driver_hash_matches'])
                 self.assertEqual('verified_call_and_sms' in checks, shard == 'probe')
                 self.assertEqual('configuration_and_connection_no_upload' in checks, setup[0] in expected)
                 self.assertEqual('bootstrap_no_upload' in checks, shard == 'sync')

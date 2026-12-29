@@ -16,9 +16,7 @@ runs:
         # A failed shard may have stopped before this journey.
         if [[ -s "$source" ]]; then
           # Unarchived artifacts use the filename, not the action's name input.
-          prefix=''
-          if [[ ${BRIDGE_ENGINE:-maestro} == uiautomator ]]; then prefix=uiautomator-; fi
-          file="$RUNNER_TEMP/$prefix$JOURNEY-$BRIDGE_SHARD-attempt-$GITHUB_RUN_ATTEMPT.mp4"
+          file="$RUNNER_TEMP/uiautomator-$JOURNEY-$BRIDGE_SHARD-attempt-$GITHUB_RUN_ATTEMPT.mp4"
           cp "$source" "$file"
           echo "path=$file" >> "$GITHUB_OUTPUT"
         fi

@@ -1,5 +1,5 @@
 """Exercise the journey evidence gate with real clean/corrupt encoded packets."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -12,6 +12,22 @@ import unittest
 from unittest.mock import patch
 
 import run as acceptance
+from test_native import output
+
+
+@contextmanager
+def capture(folder, video):
+    recordings = folder / 'capture'
+    recordings.mkdir()
+    try:
+        yield
+    finally:
+        shutil.copyfile(video, recordings / 'recording.mp4')
+
+
+def instrument(log, method, token):
+    cls, test = method.split('#')
+    log.write_text(output().replace('Setup', cls).replace('configuration', test))
 
 
 class RecordingTests(unittest.TestCase):
@@ -50,17 +66,14 @@ class RecordingTests(unittest.TestCase):
             def execute(args, **kwargs):
                 if zero_exit_error and args[0] == 'ffmpeg':
                     return subprocess.CompletedProcess(args, 0, stderr='Error processing packet in decoder')
-                if args[0] != 'maestro':
-                    return real_run(args, **kwargs)
-                report = Path(args[args.index('--output') + 1])
-                report.write_text('<testsuites><testsuite><testcase name="fixture"/></testsuite></testsuites>')
-                recordings = Path(args[args.index('--test-output-dir') + 1])
-                recordings.mkdir()
-                shutil.copyfile(video, recordings / 'recording.mp4')
-                return subprocess.CompletedProcess(args, 0)
+                return real_run(args, **kwargs)
 
-            with patch.object(acceptance, 'OUT', root / 'out'), patch.object(subprocess, 'run', side_effect=execute):
-                result = acceptance.journey('recording-regression', 'synthetic-token')
+            with (patch.object(acceptance, 'OUT', root / 'out'),
+                  patch.object(acceptance, 'prepare_native'),
+                  patch('native.recording', lambda folder: capture(folder, video)),
+                  patch('native.instrument', instrument), patch.object(subprocess, 'run', side_effect=execute)):
+                result = acceptance.journey('03-connection', 'synthetic-token')
+            self.assertNotIn('error', result)
             self.assertEqual(result['passed'], not (corrupt or zero_exit_error), result)
             if corrupt or zero_exit_error:
                 self.assertIn('video_error', result)
@@ -75,45 +88,47 @@ class RecordingPipelineTests(unittest.TestCase):
         self.root = Path(directory.name)
         (self.root / 'apk').mkdir()
         (self.root / 'apk/tested.apk').write_bytes(b'tested')
+        (self.root / 'apk/automation.apk').write_bytes(b'driver')
         self.video = self.root / 'input.mp4'
         subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
             'testsrc2=size=64x64:rate=10', '-t', '1', '-c:v', 'mpeg4', str(self.video)], check=True)
         self.started = threading.Event()
-        self.next_flow = threading.Event()
+        self.next_journey = threading.Event()
         self.workers = set()
         self.requests = []
         self.bad_video = None
-        self.failed_flow = None
+        self.failed_journey = None
         self.real_run = subprocess.run
         self.enterContext(patch.dict(os.environ, BRIDGE_SHARD='setup', GITHUB_ACTIONS='true'))
         self.enterContext(patch.object(acceptance, 'OUT', self.root))
         self.enterContext(patch.object(acceptance, 'STATE', self.root))
         self.enterContext(patch.object(acceptance, 'receiver', return_value=nullcontext()))
         self.enterContext(patch.object(acceptance, 'events', return_value=self.requests))
+        self.enterContext(patch('native.recording', lambda folder: capture(folder, self.video)))
+        self.enterContext(patch('native.instrument', self.instrument))
         self.enterContext(patch.object(subprocess, 'run', side_effect=self.execute))
+
+    def instrument(self, log, method, token):
+        if log.parent.name in ('02-upgrade', '04-sync'):
+            self.assertTrue(self.started.wait(5))
+            self.next_journey.set()
+        trace = {
+            '03-rejection': [('/archive', 401), ('/archive', 200), ('/reconcile', 200)],
+            '04-sync': [('/archive', 200), ('/batches', 503), ('/archive', 200), ('/batches', 200)],
+        }.get(log.parent.name, [('/archive', 200)])
+        self.requests.extend({'phase': log.parent.name, 'path': path, 'status': code}
+                             for path, code in trace)
+        if log.parent.name == self.failed_journey:
+            raise RuntimeError(f'Instrumentation failed: {method}')
+        instrument(log, method, token)
 
     def execute(self, args, **kwargs):
         if args[0] == 'adb':
             if args[1] == 'pull':
-                Path(args[-1]).write_bytes(b'tested')
+                target = Path(args[-1])
+                target.write_bytes(b'driver' if target.name == 'installed-driver.apk' else b'tested')
             output = {'get-serialno': 'emulator-5554', 'getprop': '1', 'pm': 'package:/installed.apk', 'pidof': '123'}
             return subprocess.CompletedProcess(args, 0, stdout=output.get(args[2] if args[1] == 'shell' else args[1]))
-        if args[0] == 'maestro':
-            report = Path(args[args.index('--output') + 1])
-            if report.parent.name in ('02-upgrade', '04-sync'):
-                self.assertTrue(self.started.wait(5))
-                self.next_flow.set()
-            trace = {
-                '03-rejection': [('/archive', 401), ('/archive', 200), ('/reconcile', 200)],
-                '04-sync': [('/archive', 200), ('/batches', 503), ('/archive', 200), ('/batches', 200)],
-            }.get(report.parent.name, [('/archive', 200)])
-            self.requests.extend({'phase': report.parent.name, 'path': path, 'status': code}
-                                 for path, code in trace)
-            report.write_text('<testsuite><testcase name="fixture"/></testsuite>')
-            recordings = Path(args[args.index('--test-output-dir') + 1])
-            recordings.mkdir()
-            shutil.copyfile(self.video, recordings / 'recording.mp4')
-            return subprocess.CompletedProcess(args, int(report.parent.name == self.failed_flow))
         self.workers.add(threading.current_thread())
         if threading.current_thread() is not threading.main_thread():
             self.assertEqual(args[args.index('-threads') + 1], '1')
@@ -122,7 +137,7 @@ class RecordingPipelineTests(unittest.TestCase):
         if args[0] == 'ffprobe' and not self.started.is_set():
             self.started.set()
             if threading.current_thread() is not threading.main_thread():
-                self.assertTrue(self.next_flow.wait(5), 'Video verification blocked the next flow')
+                self.assertTrue(self.next_journey.wait(5), 'Video verification blocked the next journey')
         if args[0] == 'ffmpeg' and Path(args[args.index('-i') + 1]).parent.parent.name == self.bad_video:
             return subprocess.CompletedProcess(args, 0, stderr='decoder failed with zero exit')
         return self.real_run(args, **kwargs)
@@ -131,6 +146,9 @@ class RecordingPipelineTests(unittest.TestCase):
         rows = json.loads((self.root / 'summary.json').read_text())
         for row in rows:
             folder = self.root / 'journeys' / row['journey']
+            self.assertTrue((folder / 'junit.xml').is_file())
+            self.assertEqual(row['engine'], 'uiautomator')
+            self.assertGreaterEqual(row['journey_seconds'], 0)
             self.assertEqual(row, json.loads((folder / 'result.json').read_text()))
             if 'video' in row:
                 named = folder / f"{row['journey']}.mp4"
@@ -161,9 +179,9 @@ class RecordingPipelineTests(unittest.TestCase):
         self.assertIn('decoder failed with zero exit', first['video_error'])
         self.assertTrue(second['passed'] and third['passed'] and fourth['passed'])
 
-    def test_receiver_guard_failure_still_collects_video_and_maestro_errors(self):
+    def test_receiver_guard_failure_still_collects_video_and_instrumentation_errors(self):
         self.bad_video = '01-configuration'
-        self.failed_flow = '02-upgrade'
+        self.failed_journey = '02-upgrade'
         with patch.object(acceptance, 'assert_no_uploads', side_effect=[None, AssertionError('upload')]):
             with self.assertRaisesRegex(AssertionError, 'upload'):
                 acceptance.main()
@@ -171,7 +189,7 @@ class RecordingPipelineTests(unittest.TestCase):
         self.assertFalse(first['passed'])
         self.assertIn('decoder failed with zero exit', first['video_error'])
         self.assertFalse(second['passed'])
-        self.assertIn('Maestro failed', second['error'])
+        self.assertIn('Instrumentation failed: Setup#upgrade', second['error'])
         self.assertIn('video', second)
         self.assertTrue((self.root / 'android-diagnostics.log').exists())
 

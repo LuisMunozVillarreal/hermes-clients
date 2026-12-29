@@ -1,6 +1,9 @@
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from vpn import tunnels, verify_route
+from vpn import run_vpn, tunnels, verify_route
 
 
 class RouteTests(unittest.TestCase):
@@ -31,3 +34,26 @@ class RouteTests(unittest.TestCase):
         ]:
             with self.subTest(trace=trace, after=after), self.assertRaises(AssertionError):
                 verify_route(trace, before, after, external=external, upload=upload)
+
+class VpnRecordingTests(unittest.TestCase):
+    def test_pending_video_allows_next_journey_but_known_failure_stops_immediately(self):
+        for failure in ('error', 'video_error', 'result_error'):
+            trace = []
+            names = []
+
+            def record(name):
+                names.append(name)
+                if len(names) == 1:
+                    trace.append({'phase': name, 'path': '/archive', 'status': 200})
+                    return {'passed': False}  # Video verification is still pending.
+                return {'passed': False, failure: 'failed'}
+
+            with (
+                self.subTest(failure=failure),
+                TemporaryDirectory() as state,
+                patch('vpn.peers', return_value=nullcontext((None, lambda: (len(trace), 0)))),
+                patch('vpn.cmd', return_value=''),
+            ):
+                with self.assertRaisesRegex(AssertionError, '09-vpn-test'):
+                    run_vpn(Path(state), record, lambda: trace)
+                self.assertEqual(names, ['08-vpn-setup', '09-vpn-test'])
