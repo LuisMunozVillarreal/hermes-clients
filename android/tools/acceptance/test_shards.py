@@ -10,6 +10,13 @@ import run as acceptance
 
 
 class ShardTests(unittest.TestCase):
+    def test_every_ci_journey_has_a_standalone_recording_step(self):
+        workflow = acceptance.ROOT.parent / '.github/workflows/hermes-clients-acceptance.yml'
+        steps = workflow.read_text().split('      - ')[1:]
+        uploads = [s for s in steps if 'uses: ./android/tools/upload-recording' in s]
+        expected = [name for shard, names in acceptance.JOURNEYS.items() if shard for name in names]
+        self.assertCountEqual([s.split('journey: ')[-1].strip() for s in uploads], expected)
+
     def test_invalid_shard_fails_before_device_access(self):
         with patch.object(acceptance.subprocess, 'check_output', return_value='') as adb:
             for bad in ('', 'full', 'Sync', 'setup ', 'setup,sync'):

@@ -65,7 +65,11 @@ video validation can overlap the next journey but must finish before the job pas
 
 A new PR revision cancels obsolete runs; a test failure does not cancel siblings.
 
-Each shard uploads two artifacts with seven-day retention, also on failure.
+Open the Actions run summary and select a journey's MP4 link while signed in.
+Each shard publishes finalized recordings individually without a ZIP, even
+if a later test fails. The filename includes the shard and run attempt.
+GitHub retains the recordings and both evidence bundles for seven days.
+
 `bridge-apk-<shard>-<source SHA>-<attempt>` contains the tested APK,
 lower-version baseline and signature reports. `bridge-journeys-<shard>-<source SHA>-<attempt>`
 contains per-journey named MP4s, JUnit reports, logs, receiver assertions and

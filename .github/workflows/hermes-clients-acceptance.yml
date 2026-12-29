@@ -176,3 +176,63 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'setup'
+        with:
+          journey: 01-configuration
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'setup'
+        with:
+          journey: 02-upgrade
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'setup'
+        with:
+          journey: 03-connection
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'setup'
+        with:
+          journey: 03-rejection
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'sync'
+        with:
+          journey: 01-bootstrap
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'sync'
+        with:
+          journey: 04-sync
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'sync'
+        with:
+          journey: 05-cancellation
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'sync'
+        with:
+          journey: 06-resume
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'sync'
+        with:
+          journey: 06-persistence
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 07-recording-failure
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 08-vpn-setup
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 09-vpn-test
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 10-vpn-sync
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 11-existing-vpn
+      - uses: ./android/tools/upload-recording
+        if: always() && matrix.shard == 'probe'
+        with:
+          journey: 12-existing-vpn-unavailable
