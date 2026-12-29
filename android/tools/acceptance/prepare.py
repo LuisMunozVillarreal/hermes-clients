@@ -16,7 +16,7 @@ def run(*args):
 # This certificate is trusted ONLY by the emulator flavor, not either user app.
 run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
     '-subj', '/CN=Hermes disposable emulator receiver',
-    '-addext', 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1',
+    '-addext', 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1,IP:10.77.0.1',
     '-keyout', str(STATE / 'receiver.key'), '-out', str(STATE / 'receiver.crt'))
 (STATE / 'receiver.key').chmod(0o600)
 resource = ROOT / 'app/src/emulator/res/raw/call_log_receiver_ca.crt'

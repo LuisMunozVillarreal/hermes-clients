@@ -6,7 +6,10 @@ mkdir -p "$state"
 trap 'echo "$?" > "$state/status.tmp"; mv "$state/status.tmp" "$state/status"' EXIT
 
 install_media() {
-  if ! (command -v ffprobe && command -v ffmpeg); then
+  if [[ ${BRIDGE_SHARD:-} == probe ]]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y --no-install-recommends ffmpeg wireguard-tools socat
+  elif ! (command -v ffprobe && command -v ffmpeg); then
     sudo apt-get update -qq
     sudo apt-get install -y --no-install-recommends ffmpeg
   fi

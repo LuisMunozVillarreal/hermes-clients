@@ -1,0 +1,27 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 10-vpn-sync
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    clearState: false
+    permissions:
+      all: deny
+      android.permission.POST_NOTIFICATIONS: allow
+      android.permission.READ_SMS: allow
+- tapOn: "Home"
+- extendedWaitUntil:
+    visible:
+      id: btn_sync
+    timeout: 30000
+- tapOn:
+    id: btn_sync
+    waitToSettleTimeoutMs: 100
+- extendedWaitUntil:
+    visible: ".*Sync completed successfully.*"
+    timeout: 90000
+- assertNotVisible:
+    id: progress_sync
+- assertVisible:
+    id: btn_sync

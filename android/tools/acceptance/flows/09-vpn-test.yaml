@@ -1,0 +1,25 @@
+appId: com.lm3labs.hermesbridge.ci
+onFlowStart:
+  - startRecording: 09-vpn-test
+onFlowComplete:
+  - stopRecording
+---
+- launchApp:
+    clearState: false
+    permissions:
+      all: deny
+      android.permission.POST_NOTIFICATIONS: allow
+- tapOn:
+    id: nav_settings
+- tapOn:
+    id: open_receiver
+- assertVisible:
+    id: settings_receiver_saved
+    text: '(?s)https://10\.77\.0\.1:8443.*Stored and encrypted.*'
+- tapOn:
+    id: btn_test
+- extendedWaitUntil:
+    visible:
+      id: tv_settings_feedback
+      text: 'Connection test passed\..*'
+    timeout: 90000
