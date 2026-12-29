@@ -545,7 +545,7 @@ export function mountTranscript(root, ctx) {
           if (!badge) {
             badge = element('span', 'turn-acknowledgement');
             badge.setAttribute('role', 'img');
-            reacted.before(badge);
+            select.before(badge);
           }
           badge.textContent = status.emoji;
           badge.title = status.label;

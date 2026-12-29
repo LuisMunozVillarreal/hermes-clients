@@ -42,6 +42,46 @@ html.desktop-window {
   gap: 4px;
 }
 #title-tools:empty { display: none; }
+#window-controls {
+  grid-row: 1;
+  grid-column: -1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  app-region: no-drag;
+  margin: 0 3px 0 6px;
+  padding-left: 10px;
+  color: #c8cad4;
+}
+#window-controls::before {
+  content: "";
+  width: 1px;
+  height: 17px;
+  background: #373840;
+  margin-right: 10px;
+}
+#window-controls button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+}
+#window-controls button:hover { background: #ffffff14; }
+#window-controls #desktop-close:hover { background: #c42b36; color: white; }
+#window-controls svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#desktop-maximize[data-maximized] path:first-child,
+#desktop-maximize:not([data-maximized]) path:last-child { display: none; }
 #desktop-menu {
   app-region: no-drag;
   display: grid;

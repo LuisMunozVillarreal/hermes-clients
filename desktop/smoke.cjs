@@ -12,6 +12,7 @@ if (!process.versions.electron) {
   try {
     const xvfb = process.argv.includes('--xvfb');
     const args = [require('electron'), `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream', __filename];
+    if (process.argv.includes('--titlebar-only')) args.push('--titlebar-only');
     const env = { ...process.env };
     if (xvfb) {
       // Never test clipboard, global chords or display capture on a live desktop.
@@ -319,7 +320,9 @@ async function check(window) {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#connect label'), l => l.innerText)`),
     ['Server address', 'Access token']);
   assert.match(await evaluate(`document.querySelector('#connect').innerText`), /Hermes server/);
-  assert.equal(await evaluate('navigator.windowControlsOverlay?.visible'), true);
+  assert.equal(await evaluate('!!navigator.windowControlsOverlay?.visible'), process.platform !== 'linux');
+  assert.equal(await evaluate(`document.querySelectorAll('#window-controls button svg').length`),
+    process.platform === 'linux' ? 3 : 0);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-titlebar')).webkitAppRegion`), 'drag');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#desktop-menu')).webkitAppRegion`), 'no-drag');
   assert.equal(await evaluate(`document.querySelector('#desktop-menu').getAttribute('aria-expanded')`), 'false');
@@ -375,10 +378,43 @@ async function check(window) {
     document.querySelector('#title').textContent = originalTitle`);
   assert.equal(await evaluate(`document.querySelector('#desktop-title').textContent`), 'Hermes Clients');
   if (process.platform !== 'darwin') assert.equal(Menu.getApplicationMenu(), null);
-  if (process.argv.includes('--titlebar-only')) return;
+  if (process.argv.includes('--titlebar-only')) {
+    if (process.platform === 'linux') {
+      assert.equal(window.isResizable(), true);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('#window-controls')).webkitAppRegion`), 'no-drag');
+      await evaluate(`document.querySelector('#desktop-close').click()`);
+      assert.ok(window.isVisible());
+      async function activate(id, event) {
+        const point = await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const rect = document.querySelector('#desktop-${id}').getBoundingClientRect();
+          resolve({ x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) });
+        })))`);
+        const done = once(window, event);
+        for (const type of ['mouseDown', 'mouseUp']) page.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+        await done;
+      }
+      // Bare Xvfb has no window manager to acknowledge state changes.
+      if (process.argv.includes('--with-wm')) {
+        await activate('maximize', 'maximize');
+        assert.equal(await evaluate(`document.querySelector('#desktop-maximize').ariaLabel`), 'Restore');
+        await activate('maximize', 'unmaximize');
+        assert.equal(await evaluate(`document.querySelector('#desktop-maximize').ariaLabel`), 'Maximize');
+        const blurred = once(window, 'blur');
+        await activate('minimize', 'minimize');
+        await blurred;
+        const focused = once(window, 'focus');
+        window.restore();
+        await focused;
+      }
+      click('background', window);
+      await activate('close', 'hide');
+      assert.ok(!window.isDestroyed() && !window.isVisible());
+    }
+    return;
+  }
   assert.equal(await evaluate(`document.querySelector('#connect a[href]') === null`), true);
   assert.equal(await evaluate(`typeof document.getElementById('connect').onsubmit`), 'function');
-  assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['certificate', 'notify', 'onAction', 'openExternal', 'update']);
+  assert.deepEqual(await evaluate('Object.keys(bridgeHost).sort()'), ['certificate', 'customWindowControls', 'notify', 'onAction', 'openExternal', 'update']);
   assert.equal(await evaluate('typeof ipcRenderer'), 'undefined');
   assert.ok((await net.fetch('bridge://app/vendor/markdown.js')).ok);
   assert.equal((await net.fetch('bridge://app/package.json')).status, 404);

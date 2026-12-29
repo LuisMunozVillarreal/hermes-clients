@@ -17,6 +17,24 @@ if (location.protocol === 'bridge:' && window.bridgeHost) {
     <svg aria-hidden="true" width="24" height="24"><use href="#hermes-clients"/></svg>
     <span id="desktop-title" dir="auto">Hermes Clients</span>
     <div id="title-tools"></div>`;
+  if (window.bridgeHost.customWindowControls) {
+    const controls = document.createElement('div');
+    controls.id = 'window-controls';
+    controls.innerHTML = `
+      <button type="button" id="desktop-minimize" aria-label="Minimize" title="Minimize">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M4 12h16"/></svg>
+      </button>
+      <button type="button" id="desktop-maximize" aria-label="Maximize" title="Maximize">
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24">
+          <path d="M5 5h14v14H5z"/>
+          <path d="M4 8h12v12H4zM8 8V4h12v12h-4"/>
+        </svg>
+      </button>
+      <button type="button" id="desktop-close" aria-label="Close" title="Close">
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      </button>`;
+    bar.append(controls);
+  }
   document.documentElement.classList.add('desktop-window');
   document.body.prepend(bar);
 

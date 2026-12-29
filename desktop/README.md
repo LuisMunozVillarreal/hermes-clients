@@ -1,6 +1,6 @@
 # Hermes Clients desktop
 
-Drag the title bar to move a window. Open the menu at the left for **Settings…** (Ctrl+, or Cmd+, on Mac), chat activity and pinning. Use the arrow keys to move through the menu and Escape to close it. The operating system handles the window buttons.
+Drag the title bar to move a window. Open the menu at the left for **Settings…** (Ctrl+, or Cmd+, on Mac), chat activity and pinning. Use the arrow keys to move through the menu and Escape to close it. Linux uses in-app window buttons. macOS and Windows use native controls.
 
 From `desktop/` with Node 22.12 or later, run `npm ci` and then `npm start`. In **Connections**, enter the Hermes server address and access token. Chats opens once connected. Desktop does not use browser cookies. The gateway must have the Hermes Clients plugin enabled and allow `bridge://app` as an exact CORS origin on `/api/plugins/hermes-clients/v1`. Each window signs in separately. Starting at login does not sign you in.
 

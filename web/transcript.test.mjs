@@ -22,6 +22,7 @@ function browser(name, exercise, flags = []) {
     const page = join(dir, 'test.html');
     writeFileSync(page, `<!doctype html><meta charset="utf-8"><style>
       * {box-sizing:border-box} #transcript {height:290px;width:320px}
+      ${source('./rich.css')}
       ${source('./transcript.css')}
     </style><main id="transcript"></main><script type="module">
       import { mountTranscript } from '${moduleURL(transcript)}';
@@ -187,7 +188,7 @@ browser('no unread divider or jump for outgoing, system and tool-only history', 
 
 browser('compact rows share the full transcript width with streaming text', () => {
   root.style.width = '1400px';
-  state.messages = ['user','assistant'].map(role => ({id:role, role, text:'Line'}));
+  state.messages = ['user','assistant'].map(role => ({id:role, role, text:'Line', time:Date.now()/1000, acknowledgement:'completed'}));
   state.delta = 'Next';
   mountTranscript(root, ctx);
   for (const row of root.querySelectorAll('article,.live-turn')) {
@@ -201,9 +202,16 @@ browser('compact rows share the full transcript width with streaming text', () =
     const header = row.querySelector('.turn-info');
     check(getComputedStyle(header).color === color, 'speaker name');
     const avatar = getComputedStyle(header, '::before');
-    check(avatar.width === '42px' && avatar.borderRadius === '50%', 'round avatar');
+    check(avatar.width === '36px' && avatar.borderRadius === '50%', 'round avatar');
     check(avatar.backgroundImage.includes(user ? 'f7a474' : '46518e'), 'speaker artwork');
-    check(row.offsetHeight === 67, 'single line with speaker and padding');
+    check(row.offsetHeight <= 56, 'compact single line including receipt');
+    if (user) check(header.querySelector('.turn-acknowledgement'), 'receipt shares the author line');
+    const body = row.querySelector('.turn-content');
+    if (body) {
+      body.classList.add('clients-rich');
+      body.innerHTML = '<p>First</p><p>Second</p>';
+      check(row.offsetHeight <= 85, 'compact paragraph rhythm');
+    }
   }
 });
 
