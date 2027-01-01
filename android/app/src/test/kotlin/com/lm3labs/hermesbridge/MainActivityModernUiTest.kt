@@ -330,9 +330,9 @@ class MainActivityModernUiTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
         val expectedName = when (BuildConfig.FLAVOR) {
-            "emulator" -> "Hermes Clients Emulator"
-            "sandbox" -> "Hermes Clients Testing"
-            else -> "Hermes Clients"
+            "emulator" -> "Hermes Emulator"
+            "sandbox" -> "Hermes Testing"
+            else -> "Hermes"
         }
         assertEquals(expectedName, context.getString(R.string.app_name))
 

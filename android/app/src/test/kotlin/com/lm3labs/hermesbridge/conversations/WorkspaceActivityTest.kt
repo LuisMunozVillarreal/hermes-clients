@@ -468,7 +468,7 @@ class WorkspaceActivityTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
         assertTrue(android.Manifest.permission.USE_BIOMETRIC in info.requestedPermissions.orEmpty())
-        assertEquals("Unlock Hermes Clients", app.getString(R.string.workspace_unlock))
+        assertEquals("Unlock Hermes", app.getString(R.string.workspace_unlock))
         assertTrue(app.getString(R.string.workspace_voice_rationale).contains("Hermes server"))
         assertTrue(app.getString(R.string.alerts_permissions).contains("Hermes server"))
     }

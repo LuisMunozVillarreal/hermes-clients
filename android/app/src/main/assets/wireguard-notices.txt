@@ -1,4 +1,4 @@
-Hermes Clients embedded WireGuard notices
+Hermes embedded WireGuard notices
 
 com.wireguard.android:tunnel:1.0.20260102
 Source: https://git.zx2c4.com/wireguard-android/

@@ -18,7 +18,7 @@
         <item quantity="other">%d questions</item>
     </plurals>
     <string name="alerts_off">Open the workspace to enable private alerts.</string>
-    <string name="alerts_permissions">Allow notifications to keep private alerts visible and stoppable. Hermes Clients encrypts your Hermes server access token on this device and uses it to listen for alerts in the background. Stop alerts to remove this copy.</string>
+    <string name="alerts_permissions">Allow notifications to keep private alerts visible and stoppable. Hermes encrypts your Hermes server access token on this device and uses it to listen for alerts in the background. Stop alerts to remove this copy.</string>
     <string name="alerts_disabled">Private alerts need notification permission and the connection channel enabled.</string>
     <string name="alerts_error">Private alerts could not start. Check your connection settings.</string>
     <string name="alerts_connection">Private alert connection</string>

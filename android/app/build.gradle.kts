@@ -38,14 +38,14 @@ android {
             applicationIdSuffix = ".ci"
             versionNameSuffix = "-emulator"
             versionCode = providers.gradleProperty("bridgeCiVersionCode").orElse("1").get().toInt()
-            resValue("string", "app_name", "Hermes Clients Emulator")
+            resValue("string", "app_name", "Hermes Emulator")
             buildConfigField("String", "CLIENT_ENVIRONMENT", "\"sandbox\"")
         }
         create("sandbox") {
             dimension = "environment"
             applicationIdSuffix = ".testing"
             versionNameSuffix = "-testing"
-            resValue("string", "app_name", "Hermes Clients Testing")
+            resValue("string", "app_name", "Hermes Testing")
             buildConfigField("String", "CLIENT_ENVIRONMENT", "\"sandbox\"")
         }
     }

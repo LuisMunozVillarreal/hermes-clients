@@ -37,7 +37,7 @@ object EmbeddedVpnLifecycle {
         return try {
             val manager = candidate.getSystemService(NotificationManager::class.java)
             channel(manager)
-            val notification = notification(candidate, "Private connection active", "Hermes Clients owns this temporary VPN. Open Home to cancel active work.")
+            val notification = notification(candidate, "Private connection active", "Hermes owns this temporary VPN. Open Home to cancel active work.")
             if (Build.VERSION.SDK_INT >= 34) {
                 candidate.startForeground(FOREGROUND_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
             } else candidate.startForeground(FOREGROUND_ID, notification)
@@ -94,7 +94,7 @@ object EmbeddedVpnLifecycle {
             val manager = context.getSystemService(NotificationManager::class.java)
             channel(manager)
             if (notificationsAllowed(manager)) manager.notify(CONFLICT_ID,
-                notification(context, "Sync skipped: VPN conflict", "The receiver did not respond. Your other VPN was left unchanged. Open Hermes Clients Settings to retry."))
+                notification(context, "Sync skipped: VPN conflict", "The receiver did not respond. Your other VPN was left unchanged. Open Hermes Settings to retry."))
         } catch (_: Exception) { /* Inline result remains available when Android blocks notifications. */ }
     }
 

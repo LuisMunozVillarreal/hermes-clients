@@ -21,7 +21,7 @@ class EmbeddedNoticesTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val bytes = app.assets.open("wireguard-notices.txt").use { it.readBytes() }
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        assertEquals("610aa1254ac2682dfb2894408f870c6b64a703cc1f6c3bff84cc9bec53d1d852", hash)
+        assertEquals("df59dcc995ae3e5f0763667bd53e2500c26ec72f948223a673f3ad33762f3410", hash)
         val activity = Robolectric.buildActivity(EmbeddedVpnSettingsActivity::class.java).setup()
         fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
         val button = descendants(activity.get().window.decorView).filterIsInstance<Button>().single { it.text.toString() == "Open-source notices" }

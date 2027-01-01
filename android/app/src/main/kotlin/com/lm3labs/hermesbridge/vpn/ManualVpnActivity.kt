@@ -122,7 +122,7 @@ open class ManualVpnActivity : ComponentActivity() {
                 }
                 setSaving(false)
                 if (active) MaterialAlertDialogBuilder(this@ManualVpnActivity).setTitle("Cancel active work and save?")
-                    .setMessage("Wait for Hermes Clients to stop before replacing the saved VPN.")
+                    .setMessage("Wait for Hermes to stop before replacing the saved VPN.")
                     .setNegativeButton("Keep editing", null)
                     .setPositiveButton("Cancel work and save") { _, _ -> save(true, true) }.show()
                 else save(false, true, token, draft)

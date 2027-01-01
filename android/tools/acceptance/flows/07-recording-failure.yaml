@@ -5,7 +5,7 @@ onFlowComplete:
   - stopRecording
 ---
 - launchApp
-- assertVisible: "Hermes Clients Emulator"
+- assertVisible: "Hermes Emulator"
 # Deliberate failure. The runner requires this exact assertion failure and a
 # decodable MP4, proving onFlowComplete finalizes recordings after a failed step.
 - assertVisible: "RECORDING_FAILURE_SENTINEL_NOT_A_REAL_CONTROL"

@@ -17,7 +17,7 @@ test('Debian creates and removes only selected launchers in an isolated profile'
   options.send.set(true);
   assert.ok(options.send.enabled());
   assert.ok(!options.login.enabled());
-  const script = join(data, 'nautilus/scripts/Send to Hermes Clients');
+  const script = join(data, 'nautilus/scripts/Send to Hermes');
   if (process.platform === 'linux') {
     fs.writeFileSync(exe, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
     const file = join(home, 'bad $(echo oops) & name');
@@ -54,29 +54,29 @@ test('Windows shortcuts target Electron directly and keep app path quoted', () =
   options.send.set(true);
   options.login.set(true);
   const [[send, target], [login, startup]] = [...links];
-  assert.match(send, /SendTo[/\\].+\.lnk$/);
-  assert.match(login, /Startup[/\\]Hermes Clients\.lnk$/);
+  assert.match(send, /SendTo[/\\]Send to Hermes\.lnk$/);
+  assert.match(login, /Startup[/\\]Hermes\.lnk$/);
   assert.equal(startup.appUserModelId, 'Hermes.Clients');
   assert.equal(target.target, 'C:\\Electron.exe');
   assert.equal(target.args, '"C:\\App Name" --send-to-hermes');
   assert.equal(startup.args, '"C:\\App Name" --background');
 });
 
-for (const platform of ['linux', 'win32']) {
-  test(`${platform} reuses an owned previous login entry and refuses a conflicting one`, t => {
+for (const platform of ['linux', 'win32']) for (const brand of ['Bridge', 'Clients']) {
+  test(`${platform} reuses an owned Hermes ${brand} login entry and refuses a conflicting one`, t => {
     const home = fs.mkdtempSync(join(tmpdir(), 'clients-login-'));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     const dir = platform === 'linux' ? join(home, '.config/autostart') :
       join(home, 'AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup');
     fs.mkdirSync(dir, { recursive: true });
-    const legacy = join(dir, platform === 'linux' ? 'hermes-bridge.desktop' : 'Hermes Bridge.lnk');
+    const legacy = join(dir, platform === 'linux' ? `hermes-${brand.toLowerCase()}.desktop` : `Hermes ${brand}.lnk`);
     const shell = {
       readShortcutLink: path => JSON.parse(fs.readFileSync(path, 'utf8')),
       writeShortcutLink(path, operation, link) { fs.writeFileSync(path, JSON.stringify(link)); return true; },
     };
     fs.writeFileSync(legacy, platform === 'linux' ?
-      '[Desktop Entry]\nType=Application\nTerminal=false\nName=Hermes Bridge\nExec="electron" --background\n' :
-      JSON.stringify({ target: 'electron', args: '--background', appUserModelId: 'Hermes.Bridge' }));
+      `[Desktop Entry]\nType=Application\nTerminal=false\nName=Hermes ${brand}\nExec="electron" --background\n` :
+      JSON.stringify({ target: 'electron', args: '--background', appUserModelId: `Hermes.${brand}` }));
     const { login } = integrations({ platform, exe: 'electron', env: {}, home, shell });
     assert.ok(login.enabled());
     login.set(true);

@@ -94,7 +94,7 @@ The production `com.lm3labs.hermesbridge` and established sandbox
 signing secrets. PRs must not receive production/vault keys.
 
 The separate `emulator` flavor is `com.lm3labs.hermesbridge.ci`, visibly named
-Hermes Clients Emulator. It uses the intentionally public Android AOSP test key
+Hermes Emulator. It uses the intentionally public Android AOSP test key
 from a pinned source revision. Its certificate SHA-256 is
 `a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`.
 That key is NOT secure for user distribution. CI APKs are emulator fixtures, not

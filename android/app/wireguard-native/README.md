@@ -9,7 +9,7 @@ GoBackend classes and native libraries, excluding unused root-tool executables.
 
 The files `api-android.go`, `jni.c`, `go.mod`, `go.sum`, and
 `goruntime-boottime-over-monotonic.diff` originate in upstream
-`tunnel/tools/libwg-go/`. Hermes Clients modifies the Go adapter to select a silent
+`tunnel/tools/libwg-go/`. Hermes modifies the Go adapter to select a silent
 logger and remove the Android logger and signal-triggered stack dump. The Java
 adapter in `src/main/java/com/wireguard/android/backend/GoBackend.java` changes
 foreground service admission, preparation, teardown, and logging. Protocol and

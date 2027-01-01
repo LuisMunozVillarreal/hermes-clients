@@ -37,7 +37,7 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
             }
             if (config == null) { feedback.setText(R.string.vpn_import_failed); return@launch }
             MaterialAlertDialogBuilder(this@EmbeddedVpnSettingsActivity).setTitle("Save imported VPN?")
-                .setMessage("Replace the saved tunnel. Any active Hermes Clients operation will be cancelled first.")
+                .setMessage("Replace the saved tunnel. Any active Hermes operation will be cancelled first.")
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton("Save") { _, _ -> mutate { token ->
                     // validateImport adds our application allowlist. Reparse the original input contract.
@@ -101,7 +101,7 @@ class EmbeddedVpnSettingsActivity : ComponentActivity() {
         findViewById<MaterialButton>(R.id.vpn_enable_button).text = "Grant VPN permission"
         button(R.id.vpn_forget_button) {
             MaterialAlertDialogBuilder(this).setTitle("Delete saved VPN?")
-                .setMessage("Cancel active Hermes Clients work first. Receiver credentials and other apps' VPNs will not change.")
+                .setMessage("Cancel active Hermes work first. Receiver credentials and other apps' VPNs will not change.")
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton("Delete") { _, _ -> mutate { token ->
                     if (store.clear(token)) R.string.vpn_forgotten else R.string.vpn_unavailable

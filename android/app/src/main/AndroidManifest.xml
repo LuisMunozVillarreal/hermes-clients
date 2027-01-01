@@ -46,7 +46,7 @@
         <service android:name=".conversations.alerts.AlertService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled, stoppable private Hermes Clients event stream for timely conversation completions and approval requests without a cloud push provider" />
+                android:value="User-enabled, stoppable private Hermes event stream for timely conversation completions and approval requests without a cloud push provider" />
         </service>
         <receiver android:name=".conversations.alerts.AlertReceiver" android:exported="false" />
         <activity android:name=".conversations.alerts.ApprovalReviewActivity" android:exported="false"
